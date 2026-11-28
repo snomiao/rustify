@@ -13,7 +13,12 @@
 #
 # The hand-back is rs/src/js_fallback.rs, rustify's helper v6 since ebeebe3
 # (templates/rust/js_fallback.rs at rustify d9f603c, with QQDOCS_PACKAGE_ROOT
-# as ROOT_ENV; v5 before). bin/qqdocs.ts starts with `#!/usr/bin/env bun`.
+# as ROOT_ENV; v5 before).
+# Since 688acb7 the copy is that of rustify f5876ba (#61), which on Windows
+# starts a runtime found as an .exe by the name the #! line gives, as the
+# shims start it, where Windows finds the same file by that name: bun sees
+# `bun` as its argv[0] (its warnings and process.argv0), not the path.
+# bin/qqdocs.ts starts with `#!/usr/bin/env bun`.
 # On Linux and macOS the binary starts it as the system does, through
 # /usr/bin/env, and only so: with no bun on PATH, env says `env: 'bun': No
 # such file or directory` (Linux, GNU coreutils) or `env: bun: No such file

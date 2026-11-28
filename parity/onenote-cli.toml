@@ -16,7 +16,12 @@
 #
 # The hand-back is rs/src/js_fallback.rs, rustify's helper v6 since 225264e
 # (templates/rust/js_fallback.rs at rustify d9f603c, with
-# ONENOTE_CLI_PACKAGE_ROOT as ROOT_ENV; v5 before). src/index.ts starts with
+# ONENOTE_CLI_PACKAGE_ROOT as ROOT_ENV; v5 before).
+# Since 2d04614 the copy is that of rustify f5876ba (#61), which on Windows
+# starts a runtime found as an .exe by the name the #! line gives, as the
+# shims start it, where Windows finds the same file by that name: bun sees
+# `bun` as its argv[0] (its warnings and process.argv0), not the path.
+# src/index.ts starts with
 # `#!/usr/bin/env bun`. On Linux and macOS the binary starts it as the
 # system does, through /usr/bin/env, and only so: with no bun on PATH, env
 # says `env: 'bun': No such file or directory` (Linux, GNU coreutils) or

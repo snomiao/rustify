@@ -129,9 +129,13 @@
 #
 # The hand-back helper is js_fallback v6 since e976f65: rustify d9f603c's
 # templates/rust/js_fallback.rs with DOTENVDOTENC_PACKAGE_ROOT and nothing
-# else changed (the v5 copy before it differed from its template in that
-# line only; dede keeps its own guard in rs/src/main.rs and calls only
-# run). For what goes to dede.ts it changes three things. On Linux and
+# else changed (the v5 copy before it differed from its template in that line
+# only; dede keeps its own guard in rs/src/main.rs and calls only run).
+# Since 01600fa the copy is that of rustify f5876ba (#61), which on Windows
+# starts a runtime found as an .exe by the name the #! line gives, as the
+# shims start it, where Windows finds the same file by that name: bun sees
+# `bun` as its argv[0] (its warnings and process.argv0), not the path.
+# For what goes to dede.ts it changes three things. On Linux and
 # macOS dede.ts is started as the system starts it, `/usr/bin/env bun
 # dede.ts …`, so without bun on PATH a handed-back command ends in env's own
 # report and exit code 127, as it did before the port (v5 said `cannot run

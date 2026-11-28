@@ -113,6 +113,10 @@
 # templates/rust/js_fallback.rs with SNOCOMMIT_PACKAGE_ROOT and nothing else
 # changed (the v5 copy before it differed from its template in that line
 # only); rs/src/gate.rs's comments say what v6 does, and no code changed.
+# Since 183c466 the copy is that of rustify f5876ba (#61), which on Windows
+# starts a runtime found as an .exe by the name the #! line gives, as the
+# shims start it, where Windows finds the same file by that name: bun sees
+# `bun` as its argv[0] (its warnings and process.argv0), not the path.
 # For what goes to dist/cli-<command>.js it changes three things. On Linux
 # and macOS the entry is started as the system starts it, `/usr/bin/env
 # node <entry> …`, and only so: where there is no node on PATH a

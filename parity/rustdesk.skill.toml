@@ -90,7 +90,12 @@
 #
 # Fifth pass, 2026-11-28, at 284e54f: rs/src/js_fallback.rs is rustify's
 # helper v6 (templates/rust/js_fallback.rs at rustify d9f603c, with
-# RUSTDESK_SKILL_PACKAGE_ROOT as ROOT_ENV; v5 before). What the hand-back
+# RUSTDESK_SKILL_PACKAGE_ROOT as ROOT_ENV; v5 before).
+# Since 885fe76 the copy is that of rustify f5876ba (#61), which on Windows
+# starts a runtime found as an .exe by the name the #! line gives, as the
+# shims start it, where Windows finds the same file by that name: bun sees
+# `bun` as its argv[0] (its warnings and process.argv0), not the path.
+# What the hand-back
 # does now with bin/rustdesk-skill.ts, which starts with `#!/usr/bin/env
 # bun`: on Linux and macOS it is started as the system starts it, through
 # /usr/bin/env, and only so. With no bun on PATH env says `env: 'bun': No

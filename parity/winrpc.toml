@@ -76,9 +76,14 @@
 # macOS and Windows are unchanged.
 #
 # The hand-back helper is js_fallback v6 since cee04ee (2026-11-28):
-# rustify d9f603c's templates/rust/js_fallback.rs with WINRPC_PACKAGE_ROOT
-# as ROOT_ENV (the v5 copy before it differed from its template in that
-# name only). It starts src/index.ts, whose first line is
+# rustify d9f603c's templates/rust/js_fallback.rs with WINRPC_PACKAGE_ROOT as
+# ROOT_ENV (the v5 copy before it differed from its template in that name
+# only).
+# Since 37eeecd the copy is that of rustify f5876ba (#61), which on Windows
+# starts a runtime found as an .exe by the name the #! line gives, as the
+# shims start it, where Windows finds the same file by that name: bun sees
+# `bun` as its argv[0] (its warnings and process.argv0), not the path.
+# It starts src/index.ts, whose first line is
 # `#!/usr/bin/env bun`:
 # - on Linux and macOS as the system starts it, through /usr/bin/env, and
 #   only so. With no bun on PATH, node there or not, env says so and exits
