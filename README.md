@@ -21,6 +21,22 @@ The audit only reads: local checkouts, the ledgers in `parity/`, and the public
 npm and crates.io registries. In Claude Code, `/rustify` runs it and then works
 on what it finds.
 
+Which files it reads:
+- **Its `projects.toml` and `parity/`:** those of the rustify checkout that
+  holds the directory it is run from. That is the nearest directory at or
+  above the current one that has a `projects.toml`. To check a ledger you are
+  editing in a rustify worktree, run the audit there, not from `main`.
+- **Each project's checkout:**
+  - by default, `<root>/<name>/tree/main` (or `tree/master`, or `<root>/<name>`),
+    where `<root>` is the directory that holds the rustify checkouts;
+  - a project with `branch` in `projects.toml` is first read at that branch's
+    checkout, `tree/<branch>` or `tree/<branch with / as ->`, when that
+    checkout is on that branch (the port's pull request, until it merges);
+  - `--at <checkout>`, with one project name, reads that checkout instead;
+  - `RUSTIFY_ROOT` moves `<root>`.
+- `--offline` skips the registries, and `--write` also saves the report to
+  `docs/status.md`.
+
 ## Use the release pipeline in a project
 
 ```yaml
