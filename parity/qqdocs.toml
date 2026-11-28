@@ -112,6 +112,12 @@
 #   with the same two dependencies copied in, it reached the JavaScript
 #   (run alone). Not the comparison.
 # - by hand on all three, the hand-back of v6 (see "The hand-back").
+# In CI at 688acb7 (rustify f5876ba's copy), the parity job on win32-x64 (bun
+# 1.4.5) once differed in `ls: --dates on thirty documents when one call
+# fails`: the usage file counted 64 calls on one side and 70 on the other.
+# Both sides are the JavaScript there (Windows hands every command back),
+# and the calls run at once, so how many are counted before the failure ends
+# the command is a matter of timing. Run again, the job passed.
 # What they are:
 # - rs/parity.json (written by rs/parity.gen.mjs; `--check` in the job): 910
 #   cases through rustify's parity runner, TypeScript against TypeScript
