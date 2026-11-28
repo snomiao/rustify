@@ -1,6 +1,6 @@
 # wtx
 
-snomiao/wtx PR #5, read at `e794eec`.
+snomiao/wtx PR #5, read at `afc9af6`.
 
 wtx (`@snomiao/wtx`, command `wtx`) is a terminal server: one bun process
 with `Bun.serve` on 127.0.0.1:3004 by default, a small HTTP API and
@@ -13,7 +13,7 @@ session's output.
   anything is printed or changed, on every system. A server can't hand a
   request back once it listens, so a native server has to answer every
   request exactly before any of it ships.
-- **The hand-back:** rustify's JS fallback v6, the template at d9f603c, with
+- **The hand-back:** rustify's JS fallback v6, the template at f5876ba, with
   `WTX_PACKAGE_ROOT` as the root variable.
   - **Linux and macOS:** `wtx.mjs` is started by its `#!/usr/bin/env bun`
     line, as the system starts it. With no bun, `env` reports it and exits
