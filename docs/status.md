@@ -424,13 +424,13 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/codehost/tree/build-rust-port` on `build/rust-port` at `a0e7dbe`
+- `info` `/code/snomiao/codehost/tree/build-rust-port` on `build/rust-port` at `f512a4e`
 - `info` the port's branch (`branch` in projects.toml), read until it merges
 
 **Code**
 
 - `info` TypeScript/JS to replace: 7,230 lines in 57 files; its tests: 1,877 lines, about 164 cases
-- `info` Rust: 3,792 lines in 15 files, 31 tests
+- `info` Rust: 3,863 lines in 15 files, 32 tests
 - `info` `src/App.tsx` stays TypeScript: legacy web terminal page; runs in a browser
 - `info` `src/components` stays TypeScript: legacy web terminal page (xterm.js); runs in a browser
 - `info` `src/main.tsx` stays TypeScript: page entry; runs in a browser
@@ -489,13 +489,13 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/onenote-cli/tree/build-rust-port` on `build/rust-port` at `ecc2e83`
+- `info` `/code/snomiao/onenote-cli/tree/build-rust-port` on `build/rust-port` at `2d04614`
 - `info` the port's branch (`branch` in projects.toml), read until it merges
 
 **Code**
 
 - `info` TypeScript/JS to replace: 6,273 lines in 9 files; its tests: 0 lines, about 0 cases
-- `info` Rust: 4,109 lines in 8 files, 32 tests
+- `info` Rust: 4,180 lines in 8 files, 33 tests
 - `info` by file name, 9 of 9 TypeScript modules have no Rust module of the same name (6,273 lines). A rough signal only: Rust code is often organised differently. Largest: `src/cache.ts` (1,709), `src/graph.ts` (1,480), `src/index.ts` (1,176), `src/read-render.ts` (621), `src/export.ts` (367), `src/auth.ts` (359), `src/sync-ui.tsx` (220), `src/debug-tags.ts` (207)
 
 **Parity ledger**
@@ -520,13 +520,13 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/dotenvdotenc/tree/build-rust-port` on `build/rust-port` at `e976f65`
+- `info` `/code/snomiao/dotenvdotenc/tree/build-rust-port` on `build/rust-port` at `01600fa`
 - `info` the port's branch (`branch` in projects.toml), read until it merges
 
 **Code**
 
 - `info` TypeScript/JS to replace: 1,084 lines in 1 files; its tests: 1,312 lines, about 97 cases
-- `info` Rust: 6,882 lines in 12 files, 31 tests
+- `info` Rust: 6,953 lines in 12 files, 32 tests
 - `info` by file name, 0 of 1 TypeScript modules have no Rust module of the same name (0 lines). A rough signal only: Rust code is often organised differently.
 
 **Parity ledger**
@@ -551,13 +551,13 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/qqdocs/tree/build-rust-port` on `build/rust-port` at `46c59bf`
+- `info` `/code/snomiao/qqdocs/tree/build-rust-port` on `build/rust-port` at `688acb7`
 - `info` the port's branch (`branch` in projects.toml), read until it merges
 
 **Code**
 
 - `info` TypeScript/JS to replace: 2,191 lines in 4 files; its tests: 372 lines, about 32 cases
-- `info` Rust: 4,881 lines in 20 files, 31 tests
+- `info` Rust: 4,952 lines in 20 files, 32 tests
 - `info` by file name, 3 of 4 TypeScript modules have no Rust module of the same name (2,159 lines). A rough signal only: Rust code is often organised differently. Largest: `src/index.ts` (1,866), `bin/qqdocs.ts` (249), `src/config.ts` (44)
 
 **Parity ledger**
@@ -582,13 +582,13 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/winrpc/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `cee04ee`
+- `info` `/code/snomiao/winrpc/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `37eeecd`
 - `info` the port's branch (`branch` in projects.toml), read until it merges
 
 **Code**
 
 - `info` TypeScript/JS to replace: 1,802 lines in 11 files; its tests: 457 lines, about 34 cases
-- `info` Rust: 3,961 lines in 13 files, 36 tests
+- `info` Rust: 4,032 lines in 13 files, 37 tests
 - `info` by file name, 10 of 11 TypeScript modules have no Rust module of the same name (1,726 lines). A rough signal only: Rust code is often organised differently. Largest: `src/server.ts` (361), `src/lease.ts` (268), `src/tray.ts` (223), `src/index.ts` (199), `src/ocr.ts` (161), `src/ui-lock.ts` (161), `src/ahk.ts` (152), `src/auth.ts` (80)
 
 **Parity ledger**
@@ -663,13 +663,13 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/rustdesk.skill/tree/build-rust-port` on `build/rust-port` at `284e54f`
+- `info` `/code/snomiao/rustdesk.skill/tree/build-rust-port` on `build/rust-port` at `885fe76`
 - `info` the port's branch (`branch` in projects.toml), read until it merges
 
 **Code**
 
 - `info` TypeScript/JS to replace: 1,317 lines in 8 files; its tests: 389 lines, about 45 cases
-- `info` Rust: 6,436 lines in 18 files, 47 tests
+- `info` Rust: 6,507 lines in 18 files, 48 tests
 - `info` by file name, 4 of 8 TypeScript modules have no Rust module of the same name (493 lines). A rough signal only: Rust code is often organised differently. Largest: `bin/rustdesk-skill.ts` (229), `src/screen.ts` (135), `src/passwords.ts` (76), `src/browser.ts` (53)
 
 **Parity ledger**
@@ -692,7 +692,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/wtx/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `6e77a4c`
+- `info` `/code/snomiao/wtx/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `b791c22`
 - `info` the port's branch (`branch` in projects.toml), read until it merges
 
 **Code**
@@ -756,13 +756,13 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/Comfy-AI/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `44c6766`
+- `info` `/code/snomiao/Comfy-AI/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `a20ad67`
 - `info` the port's branch (`branch` in projects.toml), read until it merges
 
 **Code**
 
 - `info` TypeScript/JS to replace: 1,017 lines in 4 files; its tests: 0 lines, about 0 cases
-- `info` Rust: 3,427 lines in 8 files, 20 tests
+- `info` Rust: 3,498 lines in 8 files, 21 tests
 - `info` `ts/extension` stays TypeScript: browser extension; runs in Chrome
 - `info` `ts/mock-spa.ts` stays TypeScript: development stand-in for the browser tab; not in the package
 - `info` `ts/ui` stays TypeScript: the xterm.js panel the extension and the userscript share; runs in the browser
@@ -791,13 +791,13 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/bunto/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `34a83f3`
+- `info` `/code/snomiao/bunto/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `2155cc0`
 - `info` the port's branch (`branch` in projects.toml), read until it merges
 
 **Code**
 
 - `info` TypeScript/JS to replace: 784 lines in 18 files; its tests: 0 lines, about 0 cases
-- `info` Rust: 1,900 lines in 4 files, 17 tests
+- `info` Rust: 1,971 lines in 4 files, 18 tests
 - `info` by file name, 17 of 18 TypeScript modules have no Rust module of the same name (721 lines). A rough signal only: Rust code is often organised differently. Largest: `index.tsx` (454), `globWatch.ts` (65), `createIgnoreFilter.ts` (47), `notneed.ts` (33), `globMapFlow.ts` (31), `bunPMCommand.ts` (22), `mapReads.ts` (18), `arrayDiffs.tsx` (15)
 
 **Parity ledger**
@@ -822,13 +822,13 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/snocommit/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `fc7d469`
+- `info` `/code/snomiao/snocommit/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `183c466`
 - `info` the port's branch (`branch` in projects.toml), read until it merges
 
 **Code**
 
 - `info` TypeScript/JS to replace: 288 lines in 4 files; its tests: 101 lines, about 12 cases
-- `info` Rust: 3,035 lines in 8 files, 30 tests
+- `info` Rust: 3,106 lines in 8 files, 31 tests
 - `info` by file name, 4 of 4 TypeScript modules have no Rust module of the same name (288 lines). A rough signal only: Rust code is often organised differently. Largest: `src/index.tsx` (242), `src/cli.ts` (24), `src/promptT.ts` (19), `src/commitTypes.ts` (3)
 
 **Parity ledger**
