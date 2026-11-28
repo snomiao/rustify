@@ -3,7 +3,9 @@
 # `rustify audit` reads this file. Checkouts are looked up beside this repo:
 # <root>/<name>/tree/main, <root>/<name>/tree/master, then <root>/<name>,
 # where <root> is the directory that holds the rustify checkout. Set `path`
-# on a project, or RUSTIFY_ROOT in the environment, to look elsewhere.
+# on a project, or RUSTIFY_ROOT in the environment, to look elsewhere. A
+# project with `branch` is read at <root>/<name>/tree/<branch> (or with each
+# / as -) first, when that checkout is on that branch.
 #
 # Fields:
 #   name      directory name of the checkout
@@ -15,6 +17,8 @@
 #   rust      directories holding the Rust port
 #   ignore    paths left out of every count (vendored or generated code)
 #   keep_ts   TypeScript that stays TypeScript on purpose, with the reason
+#   branch    the branch the Rust port is on until its pull request merges;
+#             the ledger describes that branch, so the audit reads it
 
 [[project]]
 name = "agent-yes"
@@ -62,6 +66,7 @@ keep_ts = { "web" = "browser app; out of scope until decided" }
 
 [[project]]
 name = "codehost"
+branch = "build/rust-port"
 repo = "snomiao/codehost"
 npm = "codehost"
 crate = "codehost"
@@ -72,6 +77,7 @@ keep_ts = { "worker" = "Cloudflare Worker (signaling room, /cdn proxy); the daem
 
 [[project]]
 name = "fbi-proxy"
+branch = "build/rustify-pipeline"
 repo = "snomiao/fbi-proxy"
 npm = "fbi-proxy"
 crate = "fbi-proxy"
@@ -82,6 +88,7 @@ ignore = ["lab", "e2e"]
 
 [[project]]
 name = "onenote-cli"
+branch = "build/rust-port"
 repo = "snomiao/onenote-cli"
 npm = "onenote-cli"
 crate = "onenote-cli"
@@ -91,6 +98,7 @@ rust = ["rs/src"]
 
 [[project]]
 name = "dotenvdotenc"
+branch = "build/rust-port"
 repo = "snomiao/dotenvdotenc"
 npm = "dotenvdotenc"
 crate = "dotenvdotenc"
@@ -101,6 +109,7 @@ ignore = ["rs", "skills"]
 
 [[project]]
 name = "qqdocs"
+branch = "build/rust-port"
 repo = "snomiao/qqdocs"
 npm = "qqdocs"
 crate = "qqdocs"
@@ -110,6 +119,7 @@ rust = ["rs/src"]
 
 [[project]]
 name = "winrpc"
+branch = "build/rustify-pipeline"
 repo = "snomiao/winrpc"
 npm = "winrpc"
 crate = "winrpc"
@@ -129,6 +139,7 @@ rust = ["rs/src"]
 
 [[project]]
 name = "genvx"
+branch = "feat/rust-port"
 repo = "snomiao/genvx"
 npm = "genvx"
 crate = "genvx"
@@ -138,6 +149,7 @@ rust = ["rs/src"]
 
 [[project]]
 name = "rustdesk.skill"
+branch = "build/rust-port"
 repo = "snomiao/rustdesk.skill"
 npm = "rustdesk-skill"
 crate = "rustdesk-skill"
@@ -148,6 +160,7 @@ ignore = ["rs"]
 
 [[project]]
 name = "wtx"
+branch = "build/rustify-pipeline"
 repo = "snomiao/wtx"
 npm = "@snomiao/wtx"
 crate = "wtx"
@@ -158,6 +171,7 @@ keep_ts = { "lib" = "React component library, runs in the browser" }
 
 [[project]]
 name = "gchat-cli"
+branch = "build/rust-port"
 repo = "snomiao/gchat-cli"
 npm = "gchat-cli"
 crate = "gchat-cli"
@@ -167,6 +181,7 @@ rust = ["rs/src"]
 
 [[project]]
 name = "Comfy-AI"
+branch = "build/rustify-pipeline"
 repo = "snomiao/Comfy-AI"
 npm = "comfy-ai"
 crate = "comfy-ai"
@@ -177,6 +192,7 @@ keep_ts = { "ts/extension" = "browser extension; runs in Chrome", "ts/userscript
 
 [[project]]
 name = "bunto"
+branch = "build/rustify-pipeline"
 repo = "snomiao/bunto"
 npm = "bunto"
 crate = "bunto"
@@ -187,6 +203,7 @@ ignore = ["rs"]
 
 [[project]]
 name = "snocommit"
+branch = "build/rustify-pipeline"
 repo = "snomiao/snocommit"
 npm = "snocommit"
 crate = "snocommit"
