@@ -261,6 +261,70 @@
 # name with a backslash, and a token of 100 KB (a Windows command line holds
 # 32,767 characters).
 #
+# The hand-back helper is js_fallback v6 since a0e7dbe: rustify d9f603c's
+# templates/rust/js_fallback.rs with CODEHOST_PACKAGE_ROOT and nothing else
+# changed (the v5 copy before it differed from its template in that line
+# only).
+# Since f512a4e the copy is that of rustify f5876ba (#61), which on Windows
+# starts a runtime found as an .exe by the name the #! line gives, as the
+# shims start it, where Windows finds the same file by that name: bun sees
+# `bun` as its argv[0] (its warnings and process.argv0), not the path.
+# For what goes to src/cli/index.ts it changes three things. On
+# Linux and macOS the entry is started as the system starts it,
+# `/usr/bin/env bun <entry> …`, so without bun on PATH a handed-back
+# command ends in env's own report and exit code 127, as it did before the
+# port (v5 said `cannot run …: it needs bun, which could not be started
+# (…)`, also 127). On Windows bun is looked up in PATH with PATHEXT, which
+# finds bun.exe and also the bun.cmd that `npm i -g bun` writes (v5 found
+# bun.exe only), and never node, since the #! line names bun; without bun
+# the binary names it and exits 1, as npm's .cmd shim does (v5: 127). And
+# CODEHOST_PACKAGE_ROOT is taken out of the JavaScript's environment when
+# it names the package, as the launcher sets it; a value of the user's own
+# naming another directory stays.
+# That holds where the binary is the command: on a run through rustify's
+# launcher (the first after an install, every run that cannot link, and every
+# run under pnpm) the launcher has set it to the package's directory over the
+# user's value first.
+# Re-proven with it on 2026-11-28 at a0e7dbe, with rs/parity/proof.sh and a
+# release binary built on each machine:
+#   Linux x64 (Debian 13, bun 1.4.0, node 20.19.2, git 2.47.3, Rust
+#     1.97.1): 442 cases, all the same on pipes and on a pseudo-terminal;
+#     302 answered by the binary, 140 handed back, as the cases say; cargo
+#     test: 31 passed (the helper brings 6 tests, v5 had 3); clippy -D
+#     warnings without a word, also for the Windows and macOS targets
+#   macOS 27.0.1 arm64 (bun 1.4.4, `node` a link to it, Apple Git 2.54.0,
+#     Rust 1.99.0): 441 cases (the same 1 skipped), all the same on pipes
+#     and on a pseudo-terminal; 302 answered by the binary, 139 handed back;
+#     cargo test: 31 passed; clippy without a word
+#   Windows 11 x64 (bun 1.4.2, node 24.8.0, Git for Windows 2.50.0, Rust
+#     1.96.1, in Git Bash; a clone with core.autocrlf false): 428 cases (the
+#     same 14 skipped), all the same on pipes; all 428 handed back, as the
+#     cases say; cargo test: 6 passed (the helper's); clippy without a word
+# and by hand on each, with the binary placed as an install places it
+# (<package>/rustify/codehost beside a package.json marker) and
+# CODEHOST_NO_NATIVE=1, before a stand-in entry with the real #! line that
+# prints its runtime, its arguments and CODEHOST_PACKAGE_ROOT:
+#   - no bun on PATH (only node, or nothing): on Linux `env: ‘bun’: No such
+#     file or directory` and 127, on macOS `env: bun: No such file or
+#     directory` and 127, each what the entry started directly printed; on
+#     Windows, node only or neither, `cannot run
+#     <package>\src\cli\index.ts: its #! line names bun; bun was not found
+#     in PATH. See https://bun.sh` and exit 1, where npm's own codehost.cmd
+#     for that entry, started from cmd.exe, gets `'"bun"' is not recognized
+#     as an internal or external command, operable program or batch file.`
+#     and exit 1; only bun on PATH, bun runs it everywhere;
+#   - Windows, only npm's bun.cmd on PATH (written by the cmd-shim of npm
+#     10.8, before a link of bun.exe): bun runs the entry, and `%PATH%`,
+#     quotes, `&`, `^`, `|`, `<>`, `!`, two spaces, an empty argument, a
+#     trailing backslash and non-ASCII text arrive unchanged; an argument
+#     with a line feed is refused with the helper's message naming the
+#     batch file, exit 127 (the cases' line ends reach bun.exe unchanged);
+#   - CODEHOST_PACKAGE_ROOT naming the package (also with a trailing slash,
+#     and on Windows with / and a small drive letter) is gone in the
+#     JavaScript; set by the user to another directory, or to one that does
+#     not exist, it arrives as it was; RUSTIFY_HANDBACK_TRACE writes its line
+#     and does not reach the JavaScript.
+#
 # Found by running the cases on a Mac (2026-11-27): a `git` script without a
 # #! line first on PATH was run through /bin/sh by the binary there (macOS's
 # posix_spawnp does that; bun fails with ENOEXEC, and the TypeScript reports
@@ -283,7 +347,7 @@ name = "codehost (CLI entry point, run by bun)"
 status = "partial"
 ts = "src/cli/index.ts:17; package.json:12 bin"
 rs = "rs/src/main.rs; rs/src/js_fallback.rs; rs/src/runtime.rs"
-note = "The bin `codehost` is ./src/cli/index.ts itself, a TypeScript file starting with `#!/usr/bin/env bun`: no build step, bun must be on PATH, node cannot run it. yargs with the script name fixed to `codehost` and the usage line `codehost <command> [options]` registers setup, init, serve, dev, expose, open, list, stop, update and the hidden __supervise, in that order. Its first import repairs TEMP/TMP; its imports then load the native WebRTC addon before any argument is parsed (see the header), for every command. Bun-only APIs are used throughout (Bun.which, Bun.spawn, Bun.sleep, Bun.listen, Bun.write, Bun.CryptoHasher, import.meta.dir). Port: package.json's `rustify` block (mode hybrid, both bins on the one cargo bin, rootEnv CODEHOST_PACKAGE_ROOT) makes the Rust binary the installed command. On Linux and macOS, the systems on which the parity job compares it, it answers natively `open --print`, `init`, the token check of serve, dev and expose, and dev's registration with a live host daemon; it hands every other invocation, and every invocation on Windows, to src/cli/index.ts (with the runtime its #! line names), before printing or changing anything; a panic before that is a hand-back too (js_fallback v5 `attempt`). With RUSTIFY_HANDBACK_TRACE set it says on stderr that it handed back, which the workflow's smoke lines use to show who answered on each platform. src/cli/index.ts stays where it is. Rust-only, for the owner to bless or remove: CODEHOST_NO_NATIVE=1 hands everything back; CODEHOST_PACKAGE_ROOT tells a binary run from the platform package where the JavaScript is (without a package, a command it does not answer prints `this command is not available in the standalone binary yet; install the npm package to use it` and exits 1); and a native init or dev whose write fails after its first change ends with `[codehost] could not write <path>: <error>. Nothing more was done; run the command again with CODEHOST_NO_NATIVE=1 for the JavaScript's own report.` and exit 1, where the TypeScript ends with bun's error report (unreachable short of a full disk or a change under its feet). Also Rust-only: without bun on PATH the TypeScript cannot start at all (`#!/usr/bin/env bun`: env's `No such file or directory`, exit 127), while the binary still answers its native commands and, for the others, prints the helper's `cannot run …: it needs bun, which could not be started (…)` and exits 127. What the binary checks before answering: the `hand-back:` entries."
+note = "The bin `codehost` is ./src/cli/index.ts itself, a TypeScript file starting with `#!/usr/bin/env bun`: no build step, bun must be on PATH, node cannot run it. yargs with the script name fixed to `codehost` and the usage line `codehost <command> [options]` registers setup, init, serve, dev, expose, open, list, stop, update and the hidden __supervise, in that order. Its first import repairs TEMP/TMP; its imports then load the native WebRTC addon before any argument is parsed (see the header), for every command. Bun-only APIs are used throughout (Bun.which, Bun.spawn, Bun.sleep, Bun.listen, Bun.write, Bun.CryptoHasher, import.meta.dir). Port: package.json's `rustify` block (mode hybrid, both bins on the one cargo bin, rootEnv CODEHOST_PACKAGE_ROOT) makes the Rust binary the installed command. On Linux and macOS, the systems on which the parity job compares it, it answers natively `open --print`, `init`, the token check of serve, dev and expose, and dev's registration with a live host daemon; it hands every other invocation, and every invocation on Windows, to src/cli/index.ts, before printing or changing anything: on Linux and macOS started as the system starts it, `/usr/bin/env bun`, and on Windows with bun found in PATH with PATHEXT (bun.exe, or the bun.cmd that `npm i -g bun` writes), never node (js_fallback v6). A panic before that is a hand-back too (js_fallback v6 `attempt`). With RUSTIFY_HANDBACK_TRACE set it says on stderr that it handed back, which the workflow's smoke lines use to show who answered on each platform. src/cli/index.ts stays where it is. Rust-only, for the owner to bless or remove: CODEHOST_NO_NATIVE=1 hands everything back; CODEHOST_PACKAGE_ROOT tells a binary run from the platform package where the JavaScript is, and is taken out of the JavaScript's environment when it names the package, while a value of the user's own naming another directory stays (without a package, a command it does not answer prints `this command is not available in the standalone binary yet; install the npm package to use it` and exits 1); and a native init or dev whose write fails after its first change ends with `[codehost] could not write <path>: <error>. Nothing more was done; run the command again with CODEHOST_NO_NATIVE=1 for the JavaScript's own report.` and exit 1, where the TypeScript ends with bun's error report (unreachable short of a full disk or a change under its feet). Also Rust-only: without bun on PATH the TypeScript cannot start at all (`#!/usr/bin/env bun`: env's `No such file or directory`, exit 127), while the binary still answers its native commands. The others end as the TypeScript does on Linux and macOS, in env's report with exit 127 (since helper v6; v5 printed `cannot run …: it needs bun, which could not be started (…)`); on Windows the binary prints `cannot run <package>\\src\\cli\\index.ts: its #! line names bun; bun was not found in PATH. See https://bun.sh` and exits 1, where npm's codehost.cmd lets cmd.exe say `'\"bun\"' is not recognized as an internal or external command, operable program or batch file.` and also exits 1 (see the header). What the binary checks before answering: the `hand-back:` entries."
 
 [[feature]]
 name = "ch (second command name)"
@@ -1603,4 +1667,4 @@ status = "missing"
 ts = "src/cli/index.ts:17"
 rs = "rs/src/main.rs; rs/src/js_fallback.rs"
 proof = "rs/parity.json (every case the binary answers on Linux and macOS carries `\"handback\": {\"win32\": …}`); rs/parity/proof.sh on win32-x64 (TypeScript against the binary, and the hand-back check)"
-note = "(new entry) On Windows the binary answers nothing natively: the ported modules are not compiled there (cfg(unix) in rs/src/main.rs), and every invocation goes to src/cli/index.ts, with bun found as bun.exe on PATH. The parity job runs the cases on win32-x64 too, in Git Bash: 428 of the 442 compared TypeScript against the binary, all the same, and the hand-back check shows that each of them reaches the JavaScript. So on Windows the cases prove the hand-back itself: arguments (non-ASCII, line ends, quotes, spaces), variables, the exit code and both streams pass through the binary unchanged. Skipped there: the twelve cases that make a link, a directory with a backslash in its name and a token of 100 KB (see the header). Not compared on Windows: a terminal (no pseudo-terminal), and what git was asked (bun looks programs up with PATHEXT there and never runs the stand-in git, a shell script). Before Windows can be native, at least: the home directory from USERPROFILE, how bun finds git (PATHEXT), path forms (drive letters and backslashes in path.resolve and in links), the console's encoding, process.kill for a daemon's pid. macOS was handed back too until the cases ran there (2026-11-27); what that found is in the header, and was repaired before macOS answered natively. The smoke lines of .github/workflows/rust-npm-release.yml (`open --print`, also as `ch`, `init -f` and a token rejection after installing on every platform) are marked `[native:linux,darwin] [handback:win32]`, so that each platform has to show who answered (rs/src/js_fallback.rs is helper v5)."
+note = "(new entry) On Windows the binary answers nothing natively: the ported modules are not compiled there (cfg(unix) in rs/src/main.rs), and every invocation goes to src/cli/index.ts, with bun found in PATH with PATHEXT, bun.exe or the bun.cmd that `npm i -g bun` writes, and never node (helper v6; v5 tried bun.exe only). Without bun it says which runtime is missing and exits 1 (see the header). The parity job runs the cases on win32-x64 too, in Git Bash: 428 of the 442 compared TypeScript against the binary, all the same, and the hand-back check shows that each of them reaches the JavaScript. So on Windows the cases prove the hand-back itself: arguments (non-ASCII, line ends, quotes, spaces), variables, the exit code and both streams pass through the binary unchanged, to bun.exe. Through npm's bun.cmd, which cmd.exe runs, the same characters were seen to arrive by hand, but an argument with a line break cannot: the binary says so and exits 127 (see the header). Skipped there: the twelve cases that make a link, a directory with a backslash in its name and a token of 100 KB (see the header). Not compared on Windows: a terminal (no pseudo-terminal), and what git was asked (bun looks programs up with PATHEXT there and never runs the stand-in git, a shell script). Before Windows can be native, at least: the home directory from USERPROFILE, how bun finds git (PATHEXT), path forms (drive letters and backslashes in path.resolve and in links), the console's encoding, process.kill for a daemon's pid. macOS was handed back too until the cases ran there (2026-11-27); what that found is in the header, and was repaired before macOS answered natively. The smoke lines of .github/workflows/rust-npm-release.yml (`open --print`, also as `ch`, `init -f` and a token rejection after installing on every platform) are marked `[native:linux,darwin] [handback:win32]`, so that each platform has to show who answered (rs/src/js_fallback.rs is helper v6)."

@@ -14,16 +14,60 @@
 # is printed. Status below is what the binary does on its own, so what is
 # handed back is `missing`.
 #
-# Per system. The cases (rs/parity.json, 573, written by rs/parity.gen.mjs)
-# say for each system who answers each: Linux 382 the binary, 191 the
-# JavaScript; macOS 389 and 183, 1 not run; Windows 5 and 564, 4 not run.
+# The hand-back is rs/src/js_fallback.rs, rustify's helper v6 since 225264e
+# (templates/rust/js_fallback.rs at rustify d9f603c, with
+# ONENOTE_CLI_PACKAGE_ROOT as ROOT_ENV; v5 before).
+# Since 2d04614 the copy is that of rustify f5876ba (#61), which on Windows
+# starts a runtime found as an .exe by the name the #! line gives, as the
+# shims start it, where Windows finds the same file by that name: bun sees
+# `bun` as its argv[0] (its warnings and process.argv0), not the path.
+# src/index.ts starts with
+# `#!/usr/bin/env bun`. On Linux and macOS the binary starts it as the
+# system does, through /usr/bin/env, and only so: with no bun on PATH, env
+# says `env: 'bun': No such file or directory` (Linux, GNU coreutils) or
+# `env: bun: No such file or directory` (macOS) and exits 127, the same as
+# when src/index.ts itself is the command; node is never tried (v5 printed
+# a line of its own, `cannot run …: it needs bun, …`, also 127). On Windows,
+# where only the package managers' shims read the #! line, bun is started
+# as they start it: looked up in PATH with PATHEXT, so the bun.cmd that `npm
+# i -g bun` writes is found as well as bun.exe (v5: bun.exe only), and never
+# node. With no bun the binary says `cannot run <package>\src\index.ts: its
+# #! line names bun; bun was not found in PATH. See https://bun.sh` and
+# exits 1 (v5: 127), in its own words where npm's shim lets cmd.exe say
+# `'"bun"' is not recognized as …` with exit 1 (the shims' words as the
+# helper records them, not measured here). An argument with a line break
+# cannot be handed to a bun.cmd unchanged: the binary says so and exits 127.
+# ONENOTE_CLI_PACKAGE_ROOT is taken out of the JavaScript's environment when
+# it names this package, as the launcher (and every case) sets it; a value of
+# the user's own that names another directory stays.
+# That holds where the binary is the command: on a run through rustify's
+# launcher (the first after an install, every run that cannot link, and every
+# run under pnpm) the launcher has set it to the package's directory over the
+# user's value first.
+# All of this was tried by hand on 2026-11-28 on the three machines below,
+# with the release binary, `--help` (which goes back) and a stand-in package
+# whose src/index.ts prints what it was given: on Linux and macOS, with only
+# node on PATH, the binary and src/index.ts run itself said the same, word for
+# word, exit 127, and the trace line came first with RUSTIFY_HANDBACK_TRACE=1;
+# on Windows, with nothing or only node on PATH, the line above and exit 1,
+# with only an npm-style bun.cmd (cmd-shim's text, bun.exe beside it) the
+# stand-in ran, and an argument with a line break gave the batch-file line and
+# exit 127; on all three, ONENOTE_CLI_PACKAGE_ROOT naming the package (also as
+# <package>/. ) did not reach the JavaScript, one naming another package or no
+# directory at all did, and RUSTIFY_HANDBACK_TRACE never did.
+#
+# Per system. The cases (rs/parity.json, 579, written by rs/parity.gen.mjs)
+# say for each system who answers each: Linux 385 the binary, 194 the
+# JavaScript; macOS 392 and 186, 1 not run; Windows 5 and 570, 4 not run.
 # The workflow's parity job runs them on linux-x64, darwin-arm64 and
 # win32-x64 (`parity-platforms`), with rs/parity/proof.sh. linux-arm64,
 # darwin-x64 and win32-arm64 run the same code and get only the install
 # smoke lines.
 #
-# Every `verified` below was seen to pass on the branch at 8d65a05, from the
-# repository root after `bun install`, on three machines, each with bun 1.4.5
+# Every `verified` below was seen to pass on the branch at 8d65a05 (the 573
+# cases of then; for ecc2e83, js_fallback v6 and the lower-case table, see
+# "Again at ecc2e83" below), from the repository root after `bun install`,
+# on three machines, each with bun 1.4.5
 # (the bun setup-bun gave the parity job in its first CI run, below) and
 # with the bun the machine has, run by the parity runner of rustify's
 # releases/v1 (8ab8191), the one CI takes:
@@ -72,6 +116,39 @@
 #   TypeScript against TypeScript (ts.py on both sides) was compared there at
 #   de8f69d with bun 1.4.2, for the `auth setup: ` and `cli: ` groups: all
 #   the same.
+#
+# Again at ecc2e83, 2026-11-28: the hand-back is helper v6 (225264e), the
+# search lower-cases from a table recorded from bun (ecc2e83), and 6 cases
+# were added (579). With the runner of rustify d9f603c and the bun each
+# machine has (CI's 1.4.5 was not at hand):
+#   Linux x64 (Debian 13, the glibc build of the binary, Rust 1.97.1; bun
+#   1.4.0 with ICU 78.3, node 20.19, python3 3.13), rs/parity/proof.sh, all
+#   of it, in 19 min on a busy machine:
+#   → plain: all 579 case(s) behave the same
+#   → terminal: all 579 case(s) behave the same
+#   → handback: 385 case(s) answered by the binary, 194 handed back to the JavaScript, as the cases say (twice)
+#   → zones: answers compared with bun's toLowerCase: [298794, 3231, 3231, 3231, 3231];
+#            598 zones, 22893434 answers compared with the runtime, 1021160 of them --since spans;
+#            test result: ok. 32 passed
+#   cargo test also with Rust 1.100.1 (Unicode 18; 20 code points on which
+#   its tables and the table disagree, all handed back): 32 passed, the same
+#   counts. clippy -D warnings passes with 1.97.1 and 1.100.1, and for the
+#   x86_64-pc-windows-msvc target.
+#   macOS 27.0.1 arm64 (Rust 1.99.0; bun 1.4.4 with the system's ICU 78.1;
+#   the runner under node 22.23, python3 3.9.6), the binary built there:
+#   cargo test, 32 passed (the zone test: 598 zones, 22955113 answers, 1007924
+#   of them --since spans; the lower-case test: the same counts as on Linux);
+#   rs/parity.gen.mjs --check and rs/unicode.gen.mjs --check (the table is
+#   what this bun says too); the --handback check on pipes and on a terminal:
+#   392 answered by the binary, 186 handed back, 1 skipped (twice). The
+#   comparison with the TypeScript was not run there at ecc2e83 (the checkout
+#   had no `bun install`).
+#   Windows 11 x64 (Rust 1.96.1, MSVC, in a clone made with
+#   core.autocrlf=true; bun 1.4.2, node 24.8, Git Bash), the binary built
+#   there: cargo test, 8 passed; both --check (the table is what bun 1.4.2
+#   says); the --handback check in three parts: 5 answered by the binary,
+#   570 handed back, 4 skipped. Not the comparison.
+#   By hand, on all three, the hand-back of v6 (see "The hand-back").
 #
 # The first CI run (pull request #5, at de8f69d, bun 1.4.5 everywhere)
 # failed on all three systems, and each failure is repaired: on Linux two
@@ -174,7 +251,11 @@
 # index written by a real `onenote sync` (make-db.ts ends as src/cache.ts
 # does, but no sync was run), output longer than about 280 lines (see the
 # search entry), and a Linux machine whose own time zone is anything but UTC
-# (see the entry for the system's time zone).
+# (see the entry for the system's time zone). At ecc2e83 also: any bun but
+# 1.4.0 on Linux, 1.4.4 on macOS and 1.4.2 on Windows (CI's 1.4.5 was not
+# at hand to run), and the comparison of the TypeScript with the binary on
+# macOS and Windows (there only the --handback check ran; the comparison
+# last ran at 8d65a05).
 #
 # Rust-only behaviour (no TypeScript counterpart; to be blessed or removed):
 # ONENOTE_CLI_NO_NATIVE=1 hands everything back; ONENOTE_CLI_PACKAGE_ROOT
@@ -182,14 +263,15 @@
 # the npm package beside it answers what it would hand back with one line and
 # exit 1; a bug that makes a ported command panic hands back instead of
 # crashing (it has printed nothing by then); RUSTIFY_HANDBACK_TRACE=1 makes
-# the binary say on stderr when it hands back (rustify's helper v5, for the
-# install smoke test); `onenote search` writes all of its output even to a
-# reader that is slow, where the TypeScript loses lines (confirmed by the
-# verification: of 6,014 lines to a reader that waits two seconds, 1,896
-# arrived from the TypeScript, three runs out of three. This is a defect of
-# bun's that the binary does not copy; whether a search with much output
-# into a pipe should go back to the JavaScript so that it keeps losing lines
-# is the owner's decision).
+# the binary say on stderr when it hands back (rustify's helper v5 and
+# later, for the install smoke test); on Windows without bun the binary's
+# own line and exit 1 (see "The hand-back" above); `onenote search` writes
+# all of its output even to a reader that is slow, where the TypeScript
+# loses lines (confirmed by the verification: of 6,014 lines to a reader
+# that waits two seconds, 1,896 arrived from the TypeScript, three runs out
+# of three. This is a defect of bun's that the binary does not copy;
+# whether a search with much output into a pipe should go back to the
+# JavaScript so that it keeps losing lines is the owner's decision).
 
 reconciled = "9af05e1"
 
@@ -199,16 +281,16 @@ reconciled = "9af05e1"
 name = "search <query> (local index, on Linux and macOS)"
 status = "verified"
 ts = "src/index.ts:734 command; src/index.ts:802 handler; src/cache.ts:1326 isCacheEmpty; src/cache.ts:1548 searchLocal; src/cache.ts:1461 cleanSnippet"
-rs = "rs/src/search.rs; rs/src/main.rs search"
-proof = "rs/parity.json the `search: …`, `search query: …`, `search expression: …`, `search options: …`, `search paging: …`, `search since: …`, `search tags: …`, `search text: …`, `search ties: …`, `search time: …`, `search env: …`, `search state: …` and `search rows: …` cases that are not marked handback for the system, run by rs/parity/proof.sh on Linux (376 of them) and on macOS (383); three of those on each, a package directory with `?` or a backslash in its name, do go back in the comparison and are unmarked only because the --handback check gives every case a stand-in directory"
-note = "Native on Linux and macOS, proven on both by the parity job (linux-x64, darwin-arm64); handed back on Windows (see `search on Windows`). The darwin-x64 and linux-arm64 binaries answer the same way and are not run by the parity job. With an index that has pages: -n/--notebook, -s/--section, -a/--account, -l/--limit, -p/--offset, -g/--group, -c/--compact, -m/--max-lines, --since; the three layouts; the excerpt; the last line with its paging hint and `last synced` time. Bugs of the TypeScript are kept (each has a case: a quoted phrase is searched as two words, #discuss needs all three of its tags, pages titled in Cyrillic and other scripts are counted but never shown, a line with little ASCII is shown as `[binary content, no clean preview]`). On macOS bun:sqlite is the system's SQLite (3.54.0 on macOS 27.0.1) and the zone data the system ICU's: the cases ran there against it, TypeScript against the binary, with the index as a sync leaves it, and two situations go back there (their own entries). One difference cannot be had: with stdout a pipe or socket the TypeScript loses output once the reader falls behind (src/index.ts:12 touches process.stdout, after which bun 1.4.0 drops console.log lines that do not fit the pipe: beyond 64 KB into a pipe, beyond about 280 lines into a socket such as Node's child_process gives). Rust always writes everything. The independent verification confirmed it (1,896 of 6,014 lines arrived), and two of its cases, 302 lines each, differed TypeScript against TypeScript in 17 of 48 runs on a busy machine; they are two cases each now. The cases stay below that, so nothing compares output that long. Whether a search with that much output into a pipe should go back to the JavaScript, to keep losing lines as before, is the owner's decision; today it does not."
+rs = "rs/src/search.rs; rs/src/main.rs search; rs/src/js.rs to_lower_case"
+proof = "rs/parity.json the `search: …`, `search query: …`, `search expression: …`, `search options: …`, `search paging: …`, `search since: …`, `search tags: …`, `search text: …`, `search ties: …`, `search time: …`, `search env: …`, `search state: …` and `search rows: …` cases that are not marked handback for the system, run by rs/parity/proof.sh on Linux (379 of them) and on macOS (386); three of those on each, a package directory with `?` or a backslash in its name, do go back in the comparison and are unmarked only because the --handback check gives every case a stand-in directory"
+note = "Native on Linux and macOS, proven on both by the parity job (linux-x64, darwin-arm64); handed back on Windows (see `search on Windows`). The darwin-x64 and linux-arm64 binaries answer the same way and are not run by the parity job. With an index that has pages: -n/--notebook, -s/--section, -a/--account, -l/--limit, -p/--offset, -g/--group, -c/--compact, -m/--max-lines, --since; the three layouts; the excerpt; the last line with its paging hint and `last synced` time. The query and the text it is looked for in are lower-cased from a table recorded from bun, not from Rust's (since ecc2e83; see `search: text whose lower case is not certain`). Bugs of the TypeScript are kept (each has a case: a quoted phrase is searched as two words, #discuss needs all three of its tags, pages titled in Cyrillic and other scripts are counted but never shown, a line with little ASCII is shown as `[binary content, no clean preview]`). On macOS bun:sqlite is the system's SQLite (3.54.0 on macOS 27.0.1) and the zone data the system ICU's: the cases ran there against it, TypeScript against the binary, with the index as a sync leaves it, and two situations go back there (their own entries). One difference cannot be had: with stdout a pipe or socket the TypeScript loses output once the reader falls behind (src/index.ts:12 touches process.stdout, after which bun 1.4.0 drops console.log lines that do not fit the pipe: beyond 64 KB into a pipe, beyond about 280 lines into a socket such as Node's child_process gives). Rust always writes everything. The independent verification confirmed it (1,896 of 6,014 lines arrived), and two of its cases, 302 lines each, differed TypeScript against TypeScript in 17 of 48 runs on a busy machine; they are two cases each now. The cases stay below that, so nothing compares output that long. Whether a search with that much output into a pipe should go back to the JavaScript, to keep losing lines as before, is the owner's decision; today it does not."
 
 [[feature]]
 name = "search on Windows"
 status = "missing"
 ts = "src/index.ts:1023 toLocaleString; src/cache.ts:6 bun:sqlite"
 rs = "rs/src/main.rs search"
-note = "Handed back whole, so users there see no difference yet: the search modules and their dependencies (SQLite, jiff, serde_json) are not compiled for Windows. The parity job runs every case on win32-x64 all the same: the --handback check shows that each of the 532 search cases that run there reaches the JavaScript (3 cannot be made there: a file name with `?`, one with a backslash), and the comparison that each behaves as the TypeScript started directly. What porting it would take: bun's SQLite, its time zone data and its idea of a console on Windows, none of which was compared; a Windows console is handed back even for `auth setup` (rs/src/main.rs machine)."
+note = "Handed back whole, so users there see no difference yet: the search modules and their dependencies (SQLite, jiff, serde_json) are not compiled for Windows. The parity job runs every case on win32-x64 all the same: the --handback check shows that each of the 538 search cases that run there reaches the JavaScript (3 cannot be made there: a file name with `?`, one with a backslash), and the comparison that each behaves as the TypeScript started directly (that comparison last ran at 8d65a05, with 532 of them; at ecc2e83 only the --handback check ran there). Since 225264e the JavaScript is started as the shims start it (rustify's helper v6, see the header): bun from PATH with PATHEXT, npm's bun.cmd included, never node; without bun the binary's own line and exit 1. What porting it would take: bun's SQLite, its time zone data and its idea of a console on Windows, none of which was compared; a Windows console is handed back even for `auth setup` (rs/src/main.rs machine)."
 
 [[feature]]
 name = "search on macOS: an index without its -wal file"
@@ -291,6 +373,13 @@ status = "partial"
 ts = "src/cache.ts:1609; src/index.ts:886"
 rs = "rs/src/search.rs column_text, tag_lines; rs/src/time.rs utc_day"
 note = "Rust reads TEXT (or NULL where the TypeScript copes with it), tag lines that are a JSON list of { tag, text }, and dates as Microsoft Graph writes them (YYYY-MM-DDTHH:MM:SS[.fraction] with Z or ±HH:MM). A NULL or blob title or body, tag lines of another shape, or a date in another notation (`March 1, 2026`, which Date reads) goes back; for several of these the TypeScript itself fails with yargs's help. 11 cases."
+
+[[feature]]
+name = "search: text whose lower case is not certain"
+status = "missing"
+ts = "src/cache.ts:1466 cleanSnippet; src/index.ts:885 lowerQuery; src/index.ts:912"
+rs = "rs/src/js.rs to_lower_case, lowercase_unsure, final_sigma; rs/src/unicode.rs; rs/unicode.gen.mjs"
+note = "The search lower-cases the query, every line of a page it cuts an excerpt from, and the body it shows (toLowerCase). Since ecc2e83 the binary takes that lower case from rs/src/unicode.rs, recorded from bun by rs/unicode.gen.mjs (Unicode 17; `--check` in rs/parity/proof.sh), not from Rust's own tables, which follow the toolchain that builds it (rustify's docs/porting.md, \"Unicode follows the toolchain, not bun\"): the pipeline's stable Rust, 1.100.1, has Unicode 18 and lower-cases 20 code points that bun 1.4 keeps (U+A7DD, U+A7E2, U+AB6C, U+AB6D and 16 from U+1DF40 to U+1DF7E), which the binary built from 6a410da and before would have done there. The search goes back when the query or one of that text's characters is one whose lower case another runtime may give otherwise: in a block whose case pairs came with Unicode 14 or later (Cyrillic Extended-C, Glagolitic, Latin Extended-D, Vithkuqi, Garay, Beria Erfe, Adlam: every code point whose lower case differs between bun's Unicode 17 and Unicode 13, 15.1 or 16 is in one of them, compared with Python 3.9's and 3.13's tables and node 20's ICU 76.1), unassigned in Unicode 17, or one on which the building toolchain's tables disagree with the table (with 1.100.1 the 20 above, all in those blocks or unassigned in 17; with 1.97.1 and 1.99.0 none). A capital sigma, which becomes ς at the end of a word, is answered from the table too: what each character is to it (a cased letter, or one passed over) was recorded from bun's toLowerCase, and the search goes back only when the characters looked at beside the sigma leave Latin up to Latin Extended-B, the combining marks and Greek, Greek Extended and General Punctuation, where that is the same in all four Unicodes (outside them it is not everywhere: U+0295 changed in 17). So Greek text stays native (`search text: Greek in capitals`). js::tests::lower_case_is_the_runtimes holds every answer against the bun at hand: 298,794 code points alone and 3,231 in each of four places beside a capital sigma, no difference with bun 1.4.0 on Linux (tests built with Rust 1.97.1 and with 1.100.1) and bun 1.4.4 on macOS (system ICU 78.1; Rust 1.99.0). Rare in practice: Latin Extended-D holds a few letters of Mayan and African orthographies (Ꞌ, ꞵ) and of medieval Latin. 3 cases handed back (Glagolitic, an unassigned code point, a sigma beside U+0295), and 3 native beside them (sigmas beside an apostrophe, a combining mark and a quotation mark), on an index of their own (rs/parity/db/lower.json)."
 
 [[feature]]
 name = "search: machine states that go back"
