@@ -54,7 +54,15 @@ Packaging follows codex; the speed comes from a step none of them have.
 - **The launcher runs once, then gets out of the way.**
   - Linux, macOS: the first run hard-links the native binary over the launcher
     (and over every other command of the package). From the second run on, the
-    command *is* the binary.
+    command *is* the binary. It does so only where the command is a symbolic
+    link to the launcher, which the system starts by its `#!` line: in bun's
+    global bin directory (or `BUN_INSTALL_BIN`), npm's (`<prefix>/bin`), or the
+    `node_modules/.bin` of the install. pnpm writes the command as a script
+    that hands the launcher to the runtime of its `#!` line (`exec bun
+    "<launcher>"`), globally and in `node_modules/.bin`; replaced by the
+    binary, the launcher would be handed to bun as a script from the second
+    run on, so there it stays and runs the binary of the platform package on
+    every run.
   - Windows: package managers write a command shim at install time that is
     bound to the launcher, so the launcher file cannot be swapped. The first
     run instead puts a native copy beside the launcher and repoints the shim
@@ -101,8 +109,11 @@ made the next bun read `.env.production`.
 
 bun puts those values into `process.env` only. The environment the system
 keeps for the process stays as the shell gave it, and launcher v3 reads that
-one under bun: `/proc/self/environ` on Linux, `_NSGetEnviron()` through
-bun:ffi on macOS, `GetEnvironmentStringsW()` through bun:ffi on Windows.
+one: `/proc/self/environ` on Linux, `_NSGetEnviron()` through bun:ffi on
+macOS, `GetEnvironmentStringsW()` through bun:ffi on Windows. It reads it
+whichever runtime it runs on, and does not ask: a preload can delete
+`process.versions.bun`, and a launcher that went by it then took bun for
+node and handed the binary `process.env`, `.env` files included.
 What it reads is what the binary gets, with `rootEnv` set in it: also an
 empty environment (`env -i`; the binary gets `rootEnv` alone), and one that
 holds names `process.env` lacks, such as a variable a preload deleted. On
@@ -110,8 +121,11 @@ Windows bun 1.4.2 leaves some names with a letter outside ASCII out of
 `process.env` (`aß`, `éa`, `aÿ`, not `ß` or `éé`), though the block has
 them, so v2 lost them and v3 passes them on. Only where the environment
 cannot be read does `process.env` take its place, as in v2, without a word
-(see "Where it cannot be read" below). Under node it is
-`process.env`: node loads no `.env` file here, and it refuses `--env-file`
+(see "Where it cannot be read" below). Under node the read is the same
+and succeeds on Linux, so what a `--require` preload in `NODE_OPTIONS`
+deleted is passed on there too; on macOS and Windows node has no bun:ffi
+and it is `process.env`, with what such a preload did. That holds no `.env`
+file: node loads none here, and it refuses `--env-file`
 and `--env-file-if-exists` in `NODE_OPTIONS` ("is not allowed in
 NODE_OPTIONS", exit 9; node 20.19 and 24.8).
 
@@ -517,7 +531,10 @@ Not verified:
 - `npm publish` against the real registry with a suffixed version, a dist-tag
   and trusted publishing (codex does this in production; rustify has only
   published to the local test registry)
-- pnpm and yarn global installs on Windows (they keep the launcher)
+- pnpm and yarn global installs on Windows (they keep the launcher); a pnpm
+  install on Linux and macOS is checked by the unit tests with a script of
+  the same kind, and by wtx's proofs with pnpm itself
+- yarn's installs on Linux and macOS
 
 ## Known limits
 
@@ -535,6 +552,8 @@ Not verified:
 - Windows keeps the package manager's shim in the path (a few milliseconds).
 - If the package directory is read-only, the launcher cannot link and stays in
   use on every run. Nothing breaks.
+- So it does where the command is not a symbolic link to the launcher, as
+  after a pnpm install: every run starts bun first (see "What rustify does").
 - `RUSTIFY_NO_LINK=1` turns all rewiring off.
 - `npm view <package> versions` lists seven entries per release.
 - The smoke test's home directory cannot hide the system keychain, agents
