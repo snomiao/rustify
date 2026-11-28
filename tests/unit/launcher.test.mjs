@@ -171,7 +171,7 @@ test("what was read is taken as it is, and only without it process.env; the root
   const entry = (line) => (isWindows ? line : Buffer.from(line));
   const env = binaryEnvironment(null, "PKG_ROOT", "/root", false);
   assert.equal(env.PKG_ROOT, "/root");
-  assert.ok(isProcessEnv(env), "nothing read (under node, or where it cannot be read): process.env, copied");
+  assert.ok(isProcessEnv(env), "nothing read (where it cannot be read): process.env, copied");
   // Whatever was read, process.env aside: names it lacks (a preload deleted
   // them; on Windows bun leaves some names outside ASCII out of it), and
   // nothing at all (env -i) where it holds the .env files.
@@ -202,7 +202,10 @@ const BUN = spawnSync("bun", ["--version"], { encoding: "utf8" }).status === 0 ?
 // environment it was given, as perl's %ENV holds it. (bash adds SHLVL, `_`
 // and PWD; gawk, the awk of GitHub's Ubuntu runners, adds AWKPATH and
 // AWKLIBPATH to its ENVIRON; macOS kills a copy of /usr/bin/env.)
-function installed(runtime, { exact = false } = {}) {
+// `link`: on Linux and macOS, node_modules/.bin/tool is a symbolic link to
+// the launcher, as npm and bun install a command; the launcher replaces
+// itself with the binary only where one is.
+function installed(runtime, { exact = false, link = !isWindows } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-"));
   const key = `${process.platform === "android" ? "linux" : process.platform}-${process.arch}`;
   const modules = path.join(dir, "node_modules");
@@ -219,6 +222,10 @@ function installed(runtime, { exact = false } = {}) {
   fs.writeFileSync(path.join(root, "rustify", "package.json"), JSON.stringify({ type: "commonjs" }));
   const template = fs.readFileSync(new URL("../../templates/npm/launcher.cjs", import.meta.url), "utf8");
   fs.writeFileSync(path.join(root, "rustify", "tool"), template.replace("__RUNTIME__", runtime), { mode: 0o755 });
+  if (link) {
+    fs.mkdirSync(path.join(modules, ".bin"));
+    fs.symlinkSync(path.join("..", "pkg", "rustify", "tool"), path.join(modules, ".bin", "tool"));
+  }
   fs.writeFileSync(path.join(platform, "package.json"), JSON.stringify({ name: "pkg", version: `1.0.0-${key}` }));
   const standIn = path.join(platform, "bin", isWindows ? "tool.exe" : "tool");
   if (isWindows) {
@@ -428,6 +435,29 @@ test("under bun, a process.env that throws when asked is no reason to fall back 
   }
 });
 
+test("under bun, a preload that deletes process.versions.bun is no reason to fall back to process.env", { skip: BUN }, () => {
+  for (const how of ["bunfig.toml", "BUN_OPTIONS"]) {
+    const pkg = installed("bun", { exact: !isWindows });
+    try {
+      const given = isWindows
+        ? userEnvironment(pkg, { RUSTIFY_NO_LINK: "1" })
+        : { PATH: process.env.PATH, HOME: pkg.home, SHARED: "mine", EMPTY: "", EQ: "a=b=c", OWN_aß: "mine", RUSTIFY_NO_LINK: "1" };
+      const pre = path.join(pkg.dir, "no-bun-version.cjs").replaceAll("\\", "/");
+      // Notes what it saw afterwards, so that a bun that keeps the property is noticed.
+      const log = path.join(pkg.dir, "no-bun-version.log");
+      fs.writeFileSync(pre, `delete process.versions.bun;\nrequire("fs").writeFileSync(${JSON.stringify(log)}, String(process.versions.bun));\n`);
+      if (how === "bunfig.toml") fs.writeFileSync(path.join(pkg.cwd, "bunfig.toml"), `preload = [${JSON.stringify(pre)}]\n`);
+      else given.BUN_OPTIONS = `--preload ${pre}`;
+      const seen = runLauncher(pkg, { env: given });
+      assert.equal(fs.readFileSync(log, "utf8"), "undefined", `the ${how} preload deleted process.versions.bun`);
+      if (isWindows) assertUserEnvironment(seen, pkg);
+      else assertExactly(seen, given, pkg);
+    } finally {
+      fs.rmSync(pkg.dir, { recursive: true, force: true });
+    }
+  }
+});
+
 // Measured with bun 1.4.2: bun writes every assignment that changes
 // process.env (a new name, in capitals, or a new value) and every delete into
 // the process's environment block, which the launcher reads, at once; the
@@ -473,10 +503,42 @@ test("under bun, the first run, which links the binary, passes the user's enviro
   }
 });
 
-test("under node, the binary gets process.env, which holds no .env file", () => {
+// pnpm installs a command as a script that hands the launcher to the runtime
+// of its #! line (exec bun "<launcher>" "$@"), in its global bin directory
+// and in node_modules/.bin. Replaced by the binary, the launcher would be
+// handed to bun as a script on the next run.
+test("on Linux and macOS, a command that is not a symbolic link to the launcher, as pnpm's, keeps the launcher, and the next run works too", { skip: BUN || (isWindows && "the launcher stays on Windows") }, () => {
+  const pkg = installed("bun", { link: false });
+  try {
+    const bin = path.join(pkg.dir, "pnpm-home");
+    fs.mkdirSync(bin);
+    const shim = path.join(bin, "tool");
+    fs.writeFileSync(shim, `#!/bin/sh\nexec bun "${pkg.launcher}" "$@"\n`, { mode: 0o755 });
+    const script = fs.readFileSync(pkg.launcher);
+    for (const run of ["first", "second"]) {
+      const result = spawnSync(shim, [], { cwd: pkg.cwd, env: userEnvironment(pkg), encoding: "utf8" });
+      assert.equal(result.status, 0, `the ${run} run failed: ${result.error || ""}${result.stderr}`);
+      assert.match(result.stdout, /^OWN=mine$/m, `the ${run} run reached the binary`);
+      assert.ok(fs.readFileSync(pkg.launcher).equals(script), `the launcher is still the launcher after the ${run} run`);
+    }
+  } finally {
+    fs.rmSync(pkg.dir, { recursive: true, force: true });
+  }
+});
+
+// Under node the same read is made: /proc/self/environ on Linux; on macOS and
+// Windows there is no bun:ffi, and process.env, which under node holds no
+// .env file, takes its place.
+test("under node, the binary gets the user's environment, which holds no .env file; on Linux as it was started", () => {
   const pkg = installed("node");
   try {
-    assertUserEnvironment(runLauncher(pkg, { runtime: process.execPath, env: userEnvironment(pkg, { RUSTIFY_NO_LINK: "1" }) }), pkg);
+    const drop = path.join(pkg.dir, "drop.cjs");
+    fs.writeFileSync(drop, "delete process.env.DROP_ME;\n");
+    const env = userEnvironment(pkg, { RUSTIFY_NO_LINK: "1", DROP_ME: "exported", NODE_OPTIONS: `--require ${JSON.stringify(drop)}` });
+    const seen = runLauncher(pkg, { runtime: process.execPath, env });
+    assertUserEnvironment(seen, pkg);
+    if (process.platform === "linux") assert.equal(seen.DROP_ME, "exported", "what a --require preload deleted is passed on, as under bun");
+    else assert.equal(seen.DROP_ME, undefined, "process.env, without what the preload deleted");
   } finally {
     fs.rmSync(pkg.dir, { recursive: true, force: true });
   }
