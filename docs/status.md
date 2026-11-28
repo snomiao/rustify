@@ -692,13 +692,13 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/wtx/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `b791c22`
+- `info` `/code/snomiao/wtx/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `afc9af6`
 - `info` the port's branch (`branch` in projects.toml), read until it merges
 
 **Code**
 
 - `info` TypeScript/JS to replace: 987 lines in 5 files; its tests: 103 lines, about 5 cases
-- `info` Rust: 3,710 lines in 8 files, 28 tests
+- `info` Rust: 3,781 lines in 8 files, 29 tests
 - `info` `lib` stays TypeScript: React component library, runs in the browser
 - `info` by file name, 3 of 5 TypeScript modules have no Rust module of the same name (13 lines). A rough signal only: Rust code is often organised differently. Largest: `src/index.ts` (7), `src/cli.ts` (3), `wtx.mjs` (3)
 
