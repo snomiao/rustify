@@ -359,8 +359,10 @@ mod windows {
             match started {
                 Some(name) => {
                     assert!(output.status.success(), "{label}");
-                    let first = printed.lines().next().unwrap_or("").replace("\\\\", "\\").to_lowercase();
-                    assert!(first.ends_with(&format!("\\{name}.exe")), "{name} was to be started: {label}");
+                    let exe = printed.lines().find_map(|l| l.strip_prefix("exe=")).unwrap_or("").replace("\\\\", "\\").to_lowercase();
+                    assert!(exe.ends_with(&format!("\\{name}.exe")), "{name} was to be started: {label}");
+                    // By its name, as the shims start it, not by the path.
+                    assert_eq!(printed.lines().next(), Some(name), "{label}");
                 }
                 None => {
                     assert_eq!(output.status.code(), Some(1), "{label}");
@@ -387,7 +389,9 @@ mod windows {
         let output = start(Path::new(TOY), &["js", "two\nlines"], &dir, &path, &[(ROOT_ENV, root.as_os_str())]).unwrap();
         assert!(output.status.success(), "{}", text(&output));
         let printed = String::from_utf8_lossy(&output.stdout).into_owned();
-        assert!(printed.lines().next().unwrap().replace("\\\\", "\\").to_lowercase().ends_with("\\bun\\bun.exe"), "{printed}");
+        let exe = printed.lines().find_map(|l| l.strip_prefix("exe=")).unwrap_or("").replace("\\\\", "\\").to_lowercase();
+        assert!(exe.ends_with("\\bun\\bun.exe"), "{printed}");
+        assert_eq!(printed.lines().next(), Some("bun"), "started by its name: {printed}");
         assert!(printed.contains("two\\u000alines"), "and a line break reaches it: {printed}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
