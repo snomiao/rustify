@@ -127,6 +127,66 @@
 #   (1.4.4, 1.4.2, 1.4.5); on Windows 103 pass with 1.4.2 and 1.4.5, the two
 #   about POSIX modes skipping themselves there.
 #
+# The hand-back helper is js_fallback v6 since e976f65: rustify d9f603c's
+# templates/rust/js_fallback.rs with DOTENVDOTENC_PACKAGE_ROOT and nothing
+# else changed (the v5 copy before it differed from its template in that
+# line only; dede keeps its own guard in rs/src/main.rs and calls only
+# run). For what goes to dede.ts it changes three things. On Linux and
+# macOS dede.ts is started as the system starts it, `/usr/bin/env bun
+# dede.ts …`, so without bun on PATH a handed-back command ends in env's own
+# report and exit code 127, as it did before the port (v5 said `cannot run
+# …: it needs bun, which could not be started (…)`, also 127). On Windows
+# bun is looked up in PATH with PATHEXT, which finds bun.exe and also the
+# bun.cmd that `npm i -g bun` writes (v5 found bun.exe only), and never
+# node, since the #! line names bun; without bun the binary names it and
+# exits 1, as npm's .cmd shim does (v5: 127). And DOTENVDOTENC_PACKAGE_ROOT
+# is taken out of dede.ts's environment when it names the package, as the
+# launcher sets it; a value of the user's own naming another directory
+# stays.
+# That holds where the binary is the command: on a run through rustify's
+# launcher (the first after an install, every run that cannot link, and every
+# run under pnpm) the launcher has set it to the package's directory over the
+# user's value first.
+# Re-proven with it on 2026-11-28 at e976f65, through rs/parity/proof.sh with
+# a release binary built on each machine and one bun each:
+# - Linux x64 (Debian 13), bun 1.4.0, git 2.47.3, node 20.19.2, as root, 8
+#   lanes: 1,180 cases the same; 999 answered by the binary, 181 handed
+#   back, as the cases say; cross-compat 14 checks, tty-compat 53 scenes,
+#   pipe-compat 18, perm-compat 24, all passing; cargo test (run apart, as
+#   the workflow does) 31 passed; clippy -D warnings without a word, also
+#   for the Windows and macOS targets.
+# - macOS 27.0.1 arm64, bun 1.4.4 (`node` a link to it), Apple Git 2.54.0,
+#   18 lanes: 1,179 the same (the same 1 skipped); 997 and 182;
+#   cross-compat 14, tty-compat 53, pipe-compat 17, perm-compat 19 (5 not
+#   run without sudo); cargo test 31 passed. Its clippy (1.99) stops at one
+#   lint new in that release, `chunks_exact_to_as_chunks` at
+#   rs/src/js.rs:518, which this change does not touch; with that one
+#   allowed, nothing else.
+# - Windows 11 x64, in Git Bash, bun 1.4.2, node 24.8.0, Git for Windows
+#   2.50.0, a clone with core.autocrlf false, 24 lanes: the 1,100 that run
+#   the same, all handed back, the same 80 skipped; cargo test 30 passed;
+#   clippy (1.96) without a word.
+# And by hand on each, with the binary placed as an install places it
+# (<package>/rustify/dede beside a package.json marker) and
+# DOTENVDOTENC_NO_NATIVE=1, before a stand-in dede.ts with the real #! line
+# that prints its runtime, its arguments and DOTENVDOTENC_PACKAGE_ROOT: no
+# bun on PATH (only node, or nothing) gives on Linux `env: ‘bun’: No such
+# file or directory` and 127, on macOS `env: bun: No such file or
+# directory` and 127, each what dede.ts started directly printed, and on
+# Windows, node only or neither, `cannot run <package>\dede.ts: its #! line
+# names bun; bun was not found in PATH. See https://bun.sh` and exit 1 (npm's
+# own dede.cmd from cmd.exe: `'"bun"' is not recognized as an internal or
+# external command, operable program or batch file.`, exit 1); with only
+# npm's bun.cmd on PATH (npm 10.8's cmd-shim, before a link of bun.exe) bun
+# runs dede.ts, and `%PATH%`, quotes, `&`, `^`, `|`, `<>`, `!`, two spaces,
+# an empty argument, a trailing backslash and non-ASCII text arrive
+# unchanged, while an argument with a line feed is refused with the
+# helper's message naming the batch file, exit 127; with only bun on PATH
+# bun runs it everywhere. DOTENVDOTENC_PACKAGE_ROOT naming the package (also
+# with a trailing slash, and on Windows with / and a small drive letter) is
+# gone in dede.ts; set by the user to another directory, or to one that
+# does not exist, it arrives as it was.
+#
 # Not covered by any of it, by construction: linux-arm64 and darwin-x64,
 # where the binary answers as on Linux x64 and macOS arm64 but no case runs,
 # and win32-arm64, where it hands everything back as on Windows x64 (the
@@ -144,8 +204,18 @@
 # Rust-only behaviour (no TypeScript counterpart; to be blessed or removed):
 # DOTENVDOTENC_NO_NATIVE=1 hands every invocation back, and
 # DOTENVDOTENC_PACKAGE_ROOT tells the binary where the package is (both from
-# rustify's template). A binary without the npm package beside it answers
-# what it would hand back with one line and exit 1. And one line for what the
+# rustify's template); dede.ts is started without the latter when it names
+# the package, as the launcher sets it, and with a value of the user's own
+# that names another directory. A binary without the npm package beside it
+# answers what it would hand back with one line and exit 1. Without bun on
+# PATH dede.ts cannot start (`#!/usr/bin/env bun`), while the binary still
+# answers what it answers natively; what it hands back then ends as dede.ts
+# did, in env's report and exit 127, on Linux and macOS, and on Windows in
+# the binary's `cannot run <package>\dede.ts: its #! line names bun; bun
+# was not found in PATH. See https://bun.sh` and exit 1, where npm's
+# dede.cmd lets cmd.exe say `'"bun"' is not recognized as an internal or
+# external command, operable program or batch file.` and exits 1 too (the
+# hand-back helper, below). And one line for what the
 # pre-read cannot foresee: if something the port does not imitate shows only
 # after enc, dec or setup has started to write, it prints `dede: stopped at
 # something this build does not handle; run it again with
@@ -437,4 +507,4 @@ note = "On macOS the binary answers every command natively, as on Linux (rs/src/
 name = "Windows"
 status = "missing"
 ts = "dede.ts:58 WIN; dede.ts:277 rel"
-note = "Every invocation is handed back on Windows (rs/src/cli.rs platform_is_proven): its path rules, the absence of mode bits and its symlinks are not ported. The parity job runs rs/parity/proof.sh on win32-x64: every case is marked handed back on win32, and with bun 1.4.2 and 1.4.5 on Windows 11 x64 the 1,100 that run reach dede.ts through the binary and behave as dede.ts started directly does; 80 are skipped there as unable to mean the same (65 with a symbolic link, which Git Bash's ln -s copies, or cannot make where there is nothing to copy; 2 with a file name Windows does not keep, a tab and a dot at the end, one of which crashed the parity runner; 11 that make a PATH without git out of links, which Git Bash makes copies without .exe; 2 with a umask). cargo test compiles and passes there (27 tests). cross-compat, tty-compat, pipe-compat and perm-compat are not run on Windows: they would compare dede.ts with itself, or need a pseudo-terminal, a pipe the binary looks at, or POSIX modes and owners. The install test's three smoke lines are marked [handback:win32]. The crate type-checks for x86_64-pc-windows-msvc and win32-arm64 has no case of its own."
+note = "Every invocation is handed back on Windows (rs/src/cli.rs platform_is_proven): its path rules, the absence of mode bits and its symlinks are not ported. The parity job runs rs/parity/proof.sh on win32-x64: every case is marked handed back on win32, and on Windows 11 x64 the 1,100 that run reach dede.ts through the binary and behave as dede.ts started directly does: with bun 1.4.2 and 1.4.5 under hand-back helper v5 (2026-11-27), and with bun 1.4.2 under v6 (2026-11-28; 1.4.5 was not at hand then). v6 finds bun in PATH with PATHEXT, bun.exe or the bun.cmd that `npm i -g bun` writes, and never takes node, where v5 tried bun.exe only; through bun.cmd an argument with a line break cannot be passed on, and the binary says so and exits 127 (see the header). 80 are skipped there as unable to mean the same (65 with a symbolic link, which Git Bash's ln -s copies, or cannot make where there is nothing to copy; 2 with a file name Windows does not keep, a tab and a dot at the end, one of which crashed the parity runner; 11 that make a PATH without git out of links, which Git Bash makes copies without .exe; 2 with a umask). cargo test compiles and passes there (30 tests with helper v6, which brings 6 where v5 had 3). cross-compat, tty-compat, pipe-compat and perm-compat are not run on Windows: they would compare dede.ts with itself, or need a pseudo-terminal, a pipe the binary looks at, or POSIX modes and owners. The install test's three smoke lines are marked [handback:win32]. The crate type-checks for x86_64-pc-windows-msvc and win32-arm64 has no case of its own."

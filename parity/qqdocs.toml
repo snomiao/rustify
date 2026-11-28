@@ -11,6 +11,37 @@
 # which bun runs as before. Status here is what the binary does on its own,
 # so what goes back is `missing`.
 #
+# The hand-back is rs/src/js_fallback.rs, rustify's helper v6 since ebeebe3
+# (templates/rust/js_fallback.rs at rustify d9f603c, with QQDOCS_PACKAGE_ROOT
+# as ROOT_ENV; v5 before). bin/qqdocs.ts starts with `#!/usr/bin/env bun`.
+# On Linux and macOS the binary starts it as the system does, through
+# /usr/bin/env, and only so: with no bun on PATH, env says `env: 'bun': No
+# such file or directory` (Linux, GNU coreutils) or `env: bun: No such file
+# or directory` (macOS) and exits 127, the same as when bin/qqdocs.ts itself
+# is the command; node is never tried (v5 printed a line of its own, `cannot
+# run …: it needs bun, …`, also 127; rs/tests/handback.rs now asks for
+# env's words). On Windows bun is started as the package managers' shims
+# start it: looked up in PATH with PATHEXT, so the bun.cmd that `npm i -g
+# bun` writes is found as well as bun.exe (v5: bun.exe only), and never
+# node; with no bun the binary says so in its own words and exits 1 (see
+# the Rust-only behaviour below; v5: 127). An argument with a line break
+# cannot be handed to a bun.cmd unchanged: the binary says so and exits 127.
+# QQDOCS_PACKAGE_ROOT is taken out of the JavaScript's environment when it
+# names the package, as the launcher sets it (and rs/parity/proof.mjs for
+# the binary's side); a value of the user's own that names another
+# directory stays. Tried by hand on
+# 2026-11-28 on the three machines of "Proofs", with the release binary,
+# `--help` (which goes back) and a stand-in package whose bin/qqdocs.ts
+# prints what it was given: on Linux and macOS, with only node on PATH, the
+# binary and bin/qqdocs.ts run itself said the same, word for word, exit
+# 127, and the trace line came first with RUSTIFY_HANDBACK_TRACE=1; on
+# Windows, with nothing or only node on PATH, the binary's line and exit 1,
+# with only an npm-style bun.cmd (cmd-shim's text, bun.exe beside it) the
+# stand-in ran, and an argument with a line break gave the batch-file line
+# and exit 127; on all three, QQDOCS_PACKAGE_ROOT naming the package (also
+# as <package>/. ) did not reach the JavaScript, one naming another package
+# or no directory at all did, and RUSTIFY_HANDBACK_TRACE never did.
+#
 # Where the binary answers at all. Only on a machine it can vouch for, and
 # that is a small part of the machines today. All of these have to hold:
 # - the machine is Linux or macOS, not Windows;
@@ -54,6 +85,28 @@
 # - macOS arm64, bun 1.4.4. node is bun on that Mac, so there the runner and
 #   the stand-in ran under bun, where CI runs them under node 24.
 # - Windows x64, node 24.8, bun 1.4.2, Git for Windows' bash for the lines.
+# Again on 2026-11-28, at ebeebe3 (helper v6), with the runner of rustify
+# d9f603c and the bun each machine has (CI's 1.4.5 was not at hand):
+# - Linux x64 (glibc build, Rust 1.97.1), bun 1.4.0, node 20.19: all of
+#   rs/parity/proof.mjs: 910 of 910 the same; 567 answered by the binary,
+#   343 handed back; cargo test 31 and 13. clippy -D warnings passes with
+#   Rust 1.97.1 and 1.100.1.
+# - macOS 27.0.1 arm64 (Rust 1.99.0), bun 1.4.4, the runner and the stand-in
+#   under node 22.23, not bun: the binary built there, cargo test (31 and
+#   13), rs/parity.gen.mjs --check and with-mock.mjs --check, and the
+#   --handback check: 566 answered by the binary, 344 handed back. Not the
+#   comparison: the checkout had no `bun install`, only the TypeScript's two
+#   dependencies (yaml, yargs and theirs, all JavaScript) copied from the
+#   Linux one, for the case whose setup runs the TypeScript.
+# - Windows 11 x64 (Rust 1.96.1, MSVC; a clone made with
+#   core.autocrlf=true), bun 1.4.2, node 24.8, Git Bash: the binary built
+#   there, cargo test (31), both --check, and the --handback check in three
+#   parts: 0 answered by the binary, 905 handed back, 5 skipped. In the first
+#   run one case was BROKEN, `read: what the TypeScript cached is read back`,
+#   whose setup runs the TypeScript, as that checkout had no node_modules;
+#   with the same two dependencies copied in, it reached the JavaScript
+#   (run alone). Not the comparison.
+# - by hand on all three, the hand-back of v6 (see "The hand-back").
 # What they are:
 # - rs/parity.json (written by rs/parity.gen.mjs; `--check` in the job): 910
 #   cases through rustify's parity runner, TypeScript against TypeScript
@@ -92,10 +145,11 @@
 #   `verified` below rests only on cases the binary answered. On Linux the
 #   TZ case is answered only where the machine's own zone is UTC, as on this
 #   machine and on the Linux runners of CI.
-# - `cargo test` in rs/: 28 unit tests (one of them the hand-back helper's
-#   own) and rs/tests/handback.rs (13 tests with the binary alone and a
-#   stand-in bun, Unix only) for what the cases cannot set up. All pass on
-#   Linux and macOS; on Windows the 28.
+# - `cargo test` in rs/: 31 unit tests since ebeebe3 (six of them the
+#   hand-back helper's own; 28 at 83c419c, with helper v5) and
+#   rs/tests/handback.rs (13 tests with the binary alone and a stand-in bun,
+#   Unix only) for what the cases cannot set up. All pass on Linux and
+#   macOS; on Windows the 31.
 # - run once by hand, on Linux, not part of CI: number_to_string against
 #   bun's own spelling of 3.2 million doubles (ties, powers of two and their
 #   neighbours, subnormals; no difference); the argument gate against the
@@ -116,16 +170,35 @@
 # there), the musl build the pipeline ships (built in CI only; this machine
 # has no C compiler for it; the parity job runs whatever the pipeline built
 # for linux-x64), bun versions other than 1.4.0, 1.4.4 and 1.4.2, and the
-# runner under node on a Mac (CI does that).
+# runner under node on a Mac (CI does that; at ebeebe3 the --handback check
+# ran under node 22 there). At ebeebe3 also the comparison on macOS and
+# Windows, where only the --handback check ran.
 #
 # Rust-only behaviour, with no TypeScript counterpart, for the owner to bless
 # or remove:
 # - QQDOCS_NO_NATIVE=1 hands every invocation back (the template's way out).
-# - QQDOCS_PACKAGE_ROOT tells the binary where the package is.
+# - QQDOCS_PACKAGE_ROOT tells the binary where the package is. The
+#   JavaScript is started without it when it names the package, as the
+#   launcher and the cases set it; a value of the user's own that names
+#   another directory stays (helper v6).
+#   That holds where the binary is the command: on a run through rustify's
+#   launcher (the first after an install, every run that cannot link, and
+#   every run under pnpm) the launcher has set it to the package's directory
+#   over the user's value first.
 # - RUSTIFY_HANDBACK_TRACE set to anything not empty makes the binary write
 #   `rustify: handed back to the JavaScript` to stderr when it hands back
-#   (hand-back helper v5; the install test's [native] and [handback] marks
-#   read it). The JavaScript is started without the variable.
+#   (hand-back helper v5 and later; the install test's [native] and
+#   [handback] marks read it). The JavaScript is started without the
+#   variable.
+# - Without bun, on Windows: the binary says `cannot run
+#   <package>\bin\qqdocs.ts: its #! line names bun; bun was not found in
+#   PATH. See https://bun.sh` and exits 1, where npm's shim lets cmd.exe say
+#   `'"bun"' is not recognized as an internal or external command, …` and
+#   exits 1, and bun's own shim says `error: bun is not installed in %PATH%`
+#   and exits 255 (the shims' words as rustify's helper v6 records them, not
+#   measured here; see "The hand-back" above). On Linux and macOS there is
+#   nothing of the binary's own there: env says what it says when
+#   bin/qqdocs.ts itself is the command.
 # - QQDOCS_PARITY_MCP_URL replaces the endpoint, for the parity cases. It is
 #   compiled into the release binary, because the cases run against the
 #   binary that ships. Only `http://127.0.0.1:<port>/…` is accepted; with any
@@ -504,7 +577,7 @@ name = "the ported commands on Windows"
 status = "missing"
 ts = "src/index.ts:1519; src/index.ts:1606"
 rs = "rs/src/env.rs fixed_zone, home_dir"
-note = "Every invocation goes back on Windows, before anything is read: the binary has no way there to tell that the zone is UTC, and how bun maps Windows' zones is its own. Every case says \"handback\" for win32. The parity job on win32-x64 runs 905 of the 910 cases there (5 make a symbolic link, which Git Bash's ln -s cannot, and are skipped on Windows): all reach the JavaScript, and through the hand-back they behave as the TypeScript does (output, exit code, requests, the home directory). Windows arm64 runs the same code and only the install test. Common for anyone on Windows: no speed-up there yet."
+note = "Every invocation goes back on Windows, before anything is read: the binary has no way there to tell that the zone is UTC, and how bun maps Windows' zones is its own. Every case says \"handback\" for win32. The parity job on win32-x64 runs 905 of the 910 cases there (5 make a symbolic link, which Git Bash's ln -s cannot, and are skipped on Windows): all reach the JavaScript, and through the hand-back they behave as the TypeScript does (output, exit code, requests, the home directory; that comparison last ran at 83c419c, with helper v5; at ebeebe3 only the --handback check ran there). Since ebeebe3 the JavaScript is started as npm's and bun's shims start it (helper v6, see the header): bun from PATH with PATHEXT, npm's bun.cmd included, never node; without bun the binary's own line and exit 1. Windows arm64 runs the same code and only the install test. Common for anyone on Windows: no speed-up there yet."
 
 [[feature]]
 name = "the library: `import … from \"qqdocs\"`"

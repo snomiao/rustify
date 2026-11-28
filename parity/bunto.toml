@@ -42,16 +42,21 @@
 #   rs/tests/handback.rs, which runs the binary with no bun on PATH, with a
 #   bun that cannot be run, that fails, says another version or hangs on
 #   --version, without bin/cli.js, and with BUNTO_NO_NATIVE.
-# Passed at 4e4f613, the branch's head, on: Linux x64 with bun 1.4.0
-# against the static musl binary; macOS 27 arm64 with bun 1.4.4; Windows 11
-# x64 (Git Bash, a clone with core.autocrlf=true) with bun 1.4.2. At 73ae4cf,
-# which differs from it in a comment only, also on Linux with bun 1.4.5
-# against the musl binary and with bun 1.4.0 against a glibc build, and on
-# macOS and Windows as above. (Before the repair, at 6339eb9, the 793
-# cases of then had passed with bun 1.4.5 on macOS and Windows too; after it,
-# no other bun was at hand there.) A Windows machine under load cannot always
-# start a program (it ends with STATUS_DLL_INIT_FAILED), and two such
-# failures compare alike: run.sh and args.mjs start such a program again.
+# Passed at 76a3985 (js_fallback v6), 2026-11-28, with the counts above,
+# args.mjs's as above and cargo test (17 and 6 tests; 17 and 4 on Windows),
+# on: Linux x64 with bun 1.4.0 against the static musl binary; macOS 27
+# arm64 with bun 1.4.4; Windows 11 x64 (Git Bash, a clone with
+# core.autocrlf=true) with bun 1.4.2 (macOS and Windows ran its tree as
+# 7167fd4, the same commit before its message was reworded). No other bun
+# was at hand for these runs. The same had passed at 4e4f613 (v5) on those
+# three. At 73ae4cf, which differs from it in a comment only, also on Linux
+# with bun 1.4.5 against the musl binary and with bun 1.4.0 against a glibc
+# build, and on macOS and Windows as above. (Before the repair, at 6339eb9,
+# the 793 cases of then had passed with bun 1.4.5 on macOS and Windows too;
+# after it, no other bun was at hand there.) A Windows machine under load
+# cannot always start a program (it ends with STATUS_DLL_INIT_FAILED), and
+# two such failures compare alike: run.sh and args.mjs start such a program
+# again.
 # Before the cases, 5007 command lines were compared the same way by hand on
 # Linux (all agreed). The help, version and error texts were also the same
 # under bun 1.1.13, 1.1.17, 1.1.21, 1.1.45, 1.2.23, 1.3.14 and 1.4.5, by
@@ -70,6 +75,53 @@
 #   bun, while the Linux binary is static musl; macOS's dyld, libmalloc and
 #   Objective-C runtime);
 # - a `bun` on PATH that does not run (a version manager's shim, exit 126).
+#
+# The hand-back helper is js_fallback v6 since 76a3985 (2026-11-28):
+# rustify d9f603c's templates/rust/js_fallback.rs with BUNTO_PACKAGE_ROOT
+# as ROOT_ENV (the v5 copy before it differed from its template in that
+# name only). It starts bin/cli.js, whose first line is
+# `#!/usr/bin/env bun`:
+# - on Linux and macOS as the system starts it, through /usr/bin/env, and
+#   only so. With no bun on PATH, node there or not, env says so and exits
+#   127, as bin/cli.js started by itself does: `env: ‘bun’: No such file or
+#   directory` on Linux, `env: bun: No such file or directory` on macOS. v5
+#   went on to node, where the bundle cannot run: `TypeError: Cannot
+#   destructure property '$' of 'globalThis.Bun' as it is undefined.` with
+#   node's stack, exit 1 (seen on Linux with node 20.19). What the system
+#   writes as it starts env and bun is now what bin/cli.js gets too (see
+#   `what bun does before the program`).
+# - on Windows with bun and never node, looked up in the directories of
+#   PATH with PATHEXT: bun.exe, or the bun.cmd that `npm i -g bun` writes
+#   (through it `two words`, an empty argument, `100%`, `a&b|c<d>e^f` and
+#   `%PATH%` arrive unchanged; an argument with a line break cannot pass a
+#   batch file, and the binary says so, exit 127). With no bun on PATH,
+#   node there or not: `cannot run <package>\bin\cli.js: its #! line names
+#   bun; bun was not found in PATH. See https://bun.sh`, exit 1. v5 looked
+#   for bun.exe only, then went on to node, as on Linux (read in its code,
+#   and recorded for wtx in rustify's docs/porting.md; not run here).
+# - BUNTO_PACKAGE_ROOT is taken out of the JavaScript's environment when it
+#   names this package, as the npm launcher sets it; a value of the user's
+#   own naming another directory, or none, stays.
+#   That holds where the binary is the command: on a run through rustify's
+#   launcher (the first after an install, every run that cannot link, and
+#   every run under pnpm) the launcher has set it to the package's directory
+#   over the user's value first.
+#   v5 passed it on whatever it held.
+# rs/src/runtime.rs was left as it was: its bun_on_path and bun_runs still
+# look for bun.exe on Windows (std's Command::new("bun")), where the
+# hand-back also takes a bun.cmd. So with only npm's bun.cmd on PATH every
+# native answer goes back, and bin/cli.js answers through bun.cmd (seen with
+# --version: the same text, from the JavaScript); and where a bun.cmd comes
+# on PATH before a bun.exe, the gate asks the bun.exe for its version while
+# the hand-back would run the bun.cmd's bun (read, not run).
+# Checked by hand, 2026-11-28, with the release binary against a stand-in
+# package whose entry has the same first line, and against the package
+# itself, also with --help or --version without BUNTO_NO_NATIVE: on Linux
+# x64 (bun 1.4.0, node 20.19), macOS 27.0.1 arm64 (bun 1.4.4, node 22.23)
+# and Windows 11 x64 (bun 1.4.2, node 24.8; the bun.cmd written by npm
+# 10.8's own cmd-shim beside a copy of bun.exe; with a home of its own, as
+# the user's ~/.bunfig.toml on that machine hands every native answer
+# back). v5's binary of 4e4f613 was run beside it on Linux and macOS.
 
 # How the two fit together. The Rust binary is meant to be the installed
 # command. It answers natively what rs/src/cli.rs models, in the states of the
@@ -106,16 +158,23 @@
 # the binary where the package is; with RUSTIFY_HANDBACK_TRACE set a
 # hand-back writes `rustify: handed back to the JavaScript` to stderr first; a
 # binary without its package beside it says so and fails. Handed back,
-# bin/cli.js starts with the runtime its first line names (bun), or node when
-# there is no bun, and under node the bundle cannot run (it imports `bun`);
-# the binary answers nothing natively when no bun is on PATH, so that case
-# looks as it did. `--version` prints the version of the package.json beside
-# bin/cli.js, where bin/cli.js prints the one bundled into it: the pipeline
-# stamps package.json before it bundles, so the two agree in every package it
-# builds, but a bin/cli.js bundled from another package.json would differ.
+# bin/cli.js is started as it was before the binary existed, never with
+# node (js_fallback v6, above); the binary answers nothing natively when no
+# bun is on PATH, and the hand-back then says on Linux and macOS what
+# bin/cli.js itself says (env's `No such file or directory`, exit 127), on
+# Windows in the binary's own words that bun was not found in PATH (exit 1,
+# where npm's .cmd shim also exits 1 and bun's .exe shim 255; rustify's
+# docs/porting.md lists their words), and that an argument with a line break
+# cannot go through npm's bun.cmd, a batch file (exit 127). `--version`
+# prints the version of
+# the package.json beside bin/cli.js, where bin/cli.js prints the one
+# bundled into it: the pipeline stamps package.json before it bundles, so
+# the two agree in every package it builds, but a bin/cli.js bundled from
+# another package.json would differ.
 # Before each native answer the binary starts `bun --version` once, with its
 # output kept, to learn that the bun bin/cli.js would run with runs and is
-# of the versions proven: a version manager's shim that installs on first
+# of the versions proven (on Windows the bun.exe on PATH, which is not the
+# one the hand-back runs when npm's bun.cmd comes first; see above): a version manager's shim that installs on first
 # use would do so then (bin/cli.js would have started it too).
 
 reconciled = "dec02fd"
@@ -179,7 +238,7 @@ name = "what bun does before the program"
 status = "partial"
 ts = "cli.ts:1"
 rs = "rs/src/runtime.rs Runtime::startup; rs/src/runtime.rs bun_runs"
-note = "bin/cli.js starts with `#!/usr/bin/env bun`. The binary imitates none of what bun, or the system as it starts bun, reads first; it answers only where that changes nothing, and hands back, before printing, where it could. Handed back: a `.env`, `.env.local`, `.env.development` or `.env.development.local` in the current directory (bun loads them; seen with YARGS_DISABLE_WRAP=1, which unwraps the help), a bunfig.toml there (a `preload` runs code first), ~/.bunfig.toml or $XDG_CONFIG_HOME/.bunfig.toml (bun 1.4.0 does not read those to run a file; handed back all the same), any BUN_* variable but BUN_INSTALL, __BUN*, NODE_*, MIMALLOC_*, ICU_* and YARGS_* variables (YARGS_DISABLE_WRAP unwraps the help, YARGS_MIN_NODE_VERSION makes yargs-parser throw), SIMDUTF_* (with SIMDUTF_FORCE_IMPLEMENTATION=1, fallback or anything the processor does not have, bun 1.4.0 and 1.4.2 on x64 hang and 1.4.5 stops with exit 134), the variables of the system's loader and libraries (glibc's ld.so reads LD_* and GLIBC_TUNABLES for bun and writes for LD_PRELOAD of a missing library, LD_AUDIT, LD_DEBUG, LD_SHOW_AUXV and a tunable it does not know, while the Linux binary is static musl and reads none; macOS's dyld reads DYLD_*, libmalloc Malloc* (MallocStackLogging writes two lines for bun and for /usr/bin/env, MallocScribble one on a terminal for every process, the binary included) and the Objective-C runtime OBJC_* (OBJC_HELP writes a page); glibc's MALLOC_* go back too, except MALLOC_ARENA_MAX, and macOS's MallocNanoZone, which are often set in a profile and were seen to change nothing), a current directory that has been removed (bun throws), a package directory bun cannot load from (`?` in its path, `\\` outside Windows), on Windows a TEMP or TMP that is not a directory (bun hangs there), and a bun on PATH that does not answer `bun --version` with a version from 1.1.13 up to, not including, 2.0.0 and nothing else, with exit 0, within 10 s (rs/src/runtime.rs bun_runs: none on PATH; a version manager's shim with no bun behind it, which bin/cli.js gets as `No version is set for command bun`, exit 126; a bun of another system or C library; a bun 1.0 or 2). That last question is asked of every native answer, last, by starting the bun on PATH once with its output kept: it costs a bun start of a few milliseconds (on a loaded Linux machine the binary answered `--help` in 5 to 16 ms, bin/cli.js in 96 to 135 ms; the install smoke test measured 6 ms). Seen to change nothing, and answered natively: package.json, tsconfig.json and jsconfig.json that are not JSON, here or above (bin/cli.js is a `// @bun` bundle), `.env.production`, `.env.test`, `.env.example`, a `.env` or bunfig.toml of the directory above, stdin, JSC_* variables, COLUMNS, an empty or relative HOME, a TMPDIR that is not there. Cases `gate: …` and `verify: …`; the variables of dyld come into the cases through rs/parity/run.sh's X_SET, as the runner's sh and env, protected programs on macOS, take them out of what they pass on. How common: a project that keeps a `.env` file gets every native answer handed back there. Not repairable by handing back, for the owner: on macOS dyld writes for the binary itself before its first line (DYLD_PRINT_LIBRARIES: its own list of libraries, then bun's), libmalloc too on a terminal, in the binary's name (MallocScribble: `bunto(<pid>,…) malloc: enabling scribbling …`), and with DYLD_INSERT_LIBRARIES of a missing library dyld stops the binary (exit 134), where bin/cli.js, started by /usr/bin/env, which macOS protects and which takes every DYLD_* away, never sees the variable; and the hand-back starts bun directly, not through /usr/bin/env, so on macOS bun gets the DYLD_* that bin/cli.js would not, and the lines env itself writes (`env(<pid>) MallocStackLogging: …`; on Linux env's ld.so line for LD_PRELOAD) are missing."
+note = "bin/cli.js starts with `#!/usr/bin/env bun`. The binary imitates none of what bun, or the system as it starts bun, reads first; it answers only where that changes nothing, and hands back, before printing, where it could. Handed back: a `.env`, `.env.local`, `.env.development` or `.env.development.local` in the current directory (bun loads them; seen with YARGS_DISABLE_WRAP=1, which unwraps the help), a bunfig.toml there (a `preload` runs code first), ~/.bunfig.toml or $XDG_CONFIG_HOME/.bunfig.toml (bun 1.4.0 does not read those to run a file; handed back all the same), any BUN_* variable but BUN_INSTALL, __BUN*, NODE_*, MIMALLOC_*, ICU_* and YARGS_* variables (YARGS_DISABLE_WRAP unwraps the help, YARGS_MIN_NODE_VERSION makes yargs-parser throw), SIMDUTF_* (with SIMDUTF_FORCE_IMPLEMENTATION=1, fallback or anything the processor does not have, bun 1.4.0 and 1.4.2 on x64 hang and 1.4.5 stops with exit 134), the variables of the system's loader and libraries (glibc's ld.so reads LD_* and GLIBC_TUNABLES for bun and writes for LD_PRELOAD of a missing library, LD_AUDIT, LD_DEBUG, LD_SHOW_AUXV and a tunable it does not know, while the Linux binary is static musl and reads none; macOS's dyld reads DYLD_*, libmalloc Malloc* (MallocStackLogging writes two lines for bun and for /usr/bin/env, MallocScribble one on a terminal for every process, the binary included) and the Objective-C runtime OBJC_* (OBJC_HELP writes a page); glibc's MALLOC_* go back too, except MALLOC_ARENA_MAX, and macOS's MallocNanoZone, which are often set in a profile and were seen to change nothing), a current directory that has been removed (bun throws), a package directory bun cannot load from (`?` in its path, `\\` outside Windows), on Windows a TEMP or TMP that is not a directory (bun hangs there), and a bun on PATH that does not answer `bun --version` with a version from 1.1.13 up to, not including, 2.0.0 and nothing else, with exit 0, within 10 s (rs/src/runtime.rs bun_runs: none on PATH; a version manager's shim with no bun behind it, which bin/cli.js gets as `No version is set for command bun`, exit 126; a bun of another system or C library; a bun 1.0 or 2). On Windows that bun is the bun.exe std's Command finds, where the hand-back (js_fallback v6) also takes the bun.cmd that `npm i -g bun` writes: with only that bun.cmd on PATH every native answer goes back, and bin/cli.js answers through it (see the header). That last question is asked of every native answer, last, by starting the bun on PATH once with its output kept: it costs a bun start of a few milliseconds (on a loaded Linux machine the binary answered `--help` in 5 to 16 ms, bin/cli.js in 96 to 135 ms; the install smoke test measured 6 ms). Seen to change nothing, and answered natively: package.json, tsconfig.json and jsconfig.json that are not JSON, here or above (bin/cli.js is a `// @bun` bundle), `.env.production`, `.env.test`, `.env.example`, a `.env` or bunfig.toml of the directory above, stdin, JSC_* variables, COLUMNS, an empty or relative HOME, a TMPDIR that is not there. Cases `gate: …` and `verify: …`; the variables of dyld come into the cases through rs/parity/run.sh's X_SET, as the runner's sh and env, protected programs on macOS, take them out of what they pass on. How common: a project that keeps a `.env` file gets every native answer handed back there. Not repairable by handing back, for the owner: on macOS dyld writes for the binary itself before its first line (DYLD_PRINT_LIBRARIES: its own list of libraries), libmalloc too on a terminal, in the binary's name (MallocScribble: `bunto(<pid>,…) malloc: enabling scribbling …`), and with DYLD_INSERT_LIBRARIES of a missing library dyld stops the binary (exit 134), where bin/cli.js, started by /usr/bin/env, which macOS protects and which takes every DYLD_* away, never sees the variable. The hand-back itself starts bin/cli.js through /usr/bin/env since js_fallback v6, as the system does, so what follows the binary's own lines is what bin/cli.js gets: on macOS bun no longer gets the DYLD_* that env takes away (DYLD_PRINT_LIBRARIES: the binary's list and nothing more, where v5 printed bun's after it: 169 lines of output against 85, the trace line and the version included) and env's lines are there (MallocStackLogging=1: `env(<pid>) MallocStackLogging: …` twice, then bun's twice, as for bin/cli.js; v5 had bun's only); on Linux env's ld.so line for LD_PRELOAD of a missing library comes before bun's, as for bin/cli.js (v5: bun's only). Seen by hand, 2026-11-28, on macOS 27.0.1 with bun 1.4.4 and on Linux with bun 1.4.0, v6 and v5 side by side."
 
 [[feature]]
 name = "help, version and usage errors on a terminal"

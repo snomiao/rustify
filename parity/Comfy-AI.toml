@@ -20,8 +20,16 @@
 # run by rs/parity/proof.sh: TypeScript (dist/cli.js under bun) against the
 # binary, the --handback check (exactly the cases marked "handback" for the
 # system reach the JavaScript), and on Linux and macOS the comparison again
-# with stdout and stderr a terminal. Run at the branch's e1c8ced (08df5cc
-# after it changes a comment of the workflow only), all passing: Linux x64
+# with stdout and stderr a terminal. Run again at 44c6766 (js_fallback v6),
+# 2026-11-28, all passing with the counts below, each system with its own
+# bun and the release binary built there: Linux x64 with bun 1.4.0 (4
+# lanes, 10 min), macOS 27 arm64 with bun 1.4.4 (8 lanes, 8 min, cargo test
+# beside it, 20 passed), Windows 11 x64 in Git Bash (a clone with
+# core.autocrlf=true) with bun 1.4.2 (3 lanes, 10.5 min, cargo test beside
+# it, 20 passed). (All three ran its tree as 04e89b2, the same commit
+# before its message was reworded.) Before that, run at the branch's
+# e1c8ced (08df5cc after it changes a comment of the workflow only), all
+# passing: Linux x64
 # with bun 1.4.0 (4 lanes, 10.5 min), macOS arm64 (macOS 27) with bun 1.4.4
 # (3 lanes, 15 min, cargo test beside it): 479 cases the same, 358
 # answered by the binary, 121 handed back, the terminal run the same;
@@ -40,10 +48,55 @@
 # file it left. Every case has COMFY_AI_DAEMON set, so none can reach a
 # daemon on 127.0.0.1:7437.
 #
+# The hand-back helper is js_fallback v6 since 44c6766 (2026-11-28):
+# rustify d9f603c's templates/rust/js_fallback.rs with
+# COMFY_AI_PACKAGE_ROOT as ROOT_ENV (the v5 copy before it differed from
+# its template in that name only). It starts dist/cli.js, whose first line
+# is `#!/usr/bin/env bun`:
+# - on Linux and macOS as the system starts it, through /usr/bin/env, and
+#   only so. With no bun on PATH, node there or not, env says so and exits
+#   127, as dist/cli.js started by itself does: `env: ‘bun’: No such file
+#   or directory` on Linux, `env: bun: No such file or directory` on macOS.
+#   v5 went on to node, which runs the bundle as far as it can: seen on
+#   Linux with node 20.19, `comfy-ai --help` printed yargs's help, exit 0.
+#   So a user with node and no bun loses that: every hand-back (--help,
+#   serve, tail, attach, …) now fails as the command did before the
+#   binary existed. The binary does not look for bun before it answers
+#   natively, so its own commands still answer there.
+# - on Windows with bun and never node, looked up in the directories of
+#   PATH with PATHEXT: bun.exe, or the bun.cmd that `npm i -g bun` writes
+#   (through it `two words`, an empty argument, `100%`, `a&b|c<d>e^f` and
+#   `%PATH%` arrive unchanged; an argument with a line break cannot pass a
+#   batch file, and the binary says so, exit 127). With no bun on PATH,
+#   node there or not: `cannot run <package>\dist\cli.js: its #! line
+#   names bun; bun was not found in PATH. See https://bun.sh`, exit 1. v5
+#   looked for bun.exe only, then went on to node (read in its code; not
+#   run here).
+# - COMFY_AI_PACKAGE_ROOT is taken out of the JavaScript's environment when
+#   it names this package, as the npm launcher sets it, so neither the
+#   JavaScript nor what it starts sees it; a value of the user's own naming
+#   another directory, or none, stays.
+#   That holds where the binary is the command: on a run through rustify's
+#   launcher (the first after an install, every run that cannot link, and
+#   every run under pnpm) the launcher has set it to the package's directory
+#   over the user's value first.
+#   v5 passed it on whatever it held.
+# Checked by hand, 2026-11-28, with the release binary against a stand-in
+# package whose entry has the same first line, and against the package
+# itself, also with --help without COMFY_AI_NO_NATIVE: on Linux x64 (bun
+# 1.4.0, node 20.19), macOS 27.0.1 arm64 (bun 1.4.4, node 22.23) and
+# Windows 11 x64 (bun 1.4.2, node 24.8; the bun.cmd written by npm 10.8's
+# own cmd-shim beside a copy of bun.exe). v5's binary of 9d27de0 was run
+# beside it on Linux.
+#
 # Rust-only behaviour, with no TypeScript counterpart, for the owner to bless
 # or remove: COMFY_AI_NO_NATIVE=1 hands every invocation back;
 # COMFY_AI_PACKAGE_ROOT tells the binary where the package is;
-# RUSTIFY_HANDBACK_TRACE makes it say on stderr that it handed back; and a
+# RUSTIFY_HANDBACK_TRACE makes it say on stderr that it handed back; on
+# Windows a hand-back that finds no bun says so in the binary's own words
+# with exit 1, where each command shim says it in its own (rustify's
+# docs/porting.md, js_fallback v6, lists them), and that an argument with a
+# line break cannot go through npm's bun.cmd, a batch file (exit 127); and a
 # message `comfy-ai: …; this build does not handle that, run the command with
 # COMFY_AI_NO_NATIVE=1 …`, exit 1, after a request that cannot be taken back,
 # in these situations only (none of them in the cases, since the TypeScript

@@ -87,6 +87,65 @@
 # with Rust 1.97.1 and 1.100.1 on Linux, 1.99.0 on macOS, 1.96.1 on Windows.
 # CI at 9bbba53 (run 46121022956): all 16 checks pass, the parity job on
 # linux-x64, darwin-arm64 and win32-x64 included, with bun 1.4.5.
+#
+# Fifth pass, 2026-11-28, at 284e54f: rs/src/js_fallback.rs is rustify's
+# helper v6 (templates/rust/js_fallback.rs at rustify d9f603c, with
+# RUSTDESK_SKILL_PACKAGE_ROOT as ROOT_ENV; v5 before). What the hand-back
+# does now with bin/rustdesk-skill.ts, which starts with `#!/usr/bin/env
+# bun`: on Linux and macOS it is started as the system starts it, through
+# /usr/bin/env, and only so. With no bun on PATH env says `env: 'bun': No
+# such file or directory` (Linux, GNU coreutils) or `env: bun: No such file
+# or directory` (macOS) and exits 127, the same as when the script itself is
+# the command; node is never tried (v5 printed a line of its own, `cannot
+# run …: it needs bun, …`, also 127). On Windows bun is started as npm's and
+# bun's shims start it: looked up in PATH with PATHEXT, so the bun.cmd that
+# `npm i -g bun` writes is found as well as bun.exe (v5: bun.exe only), and
+# never node. With no bun the binary says `cannot run
+# <package>\bin\rustdesk-skill.ts: its #! line names bun; bun was not found
+# in PATH. See https://bun.sh` and exits 1 (v5: 127), in its own words where
+# npm's shim lets cmd.exe say `'"bun"' is not recognized as …`, also exit 1
+# (the shims' words as the helper records them, not measured here); an
+# argument with a line break cannot be handed to a bun.cmd unchanged, and the
+# binary says so and exits 127. RUSTDESK_SKILL_PACKAGE_ROOT is taken out of
+# the JavaScript's environment when it names the package (rs/parity/shim.mjs
+# already left it out of the digest it compares); a value of the user's own
+# that names another directory stays.
+# That holds where the binary is the command: on a run through rustify's
+# launcher (the first after an install, every run that cannot link, and every
+# run under pnpm) the launcher has set it to the package's directory over the
+# user's value first.
+# With the runner of rustify d9f603c and the bun each machine has (CI's 1.4.5
+# was not at hand):
+# - Linux x64 (Rust 1.97.1, bun 1.4.0, node 20.19): rs/parity/proof.sh, all
+#   of it, 8 lanes: all 553 cases behave the same, 423 answered by the
+#   binary, 130 handed back; on a terminal all 553 the same; cargo test
+#   --release 47 passed. clippy -D warnings passes with Rust 1.97.1 and
+#   1.100.1, and for x86_64-pc-windows-msvc.
+# - macOS 27.0.1 arm64 (Rust 1.99.0, bun 1.4.4 with the system's ICU 78.1,
+#   the runner under node 22.23), the binary built there: cargo test, 47
+#   passed (compare.rs against bun 1.4.4; the package's dependencies, yargs
+#   and its own, all JavaScript, copied from the Linux checkout instead of
+#   `bun install`); rs/parity.gen.mjs --check and rs/unicode.gen.mjs --check;
+#   the --handback check: 422 answered by the binary, 129 handed back, 2
+#   skipped (no /dev/full). (A first run without the runner's terminal.py
+#   beside parity.mjs had 8 terminal cases BROKEN; with it, as above.) Not
+#   the comparison.
+# - Windows 11 x64 (Rust 1.96.1, MSVC, a clone made with core.autocrlf=true;
+#   bun 1.4.2, node 24.8, Git Bash), the binary built there: cargo test, 6
+#   passed (the helper's own); both --check; the --handback check in three
+#   parts: 301 handed back, 252 skipped. Not the comparison.
+# - By hand on all three, with the release binary, `--help` (which goes
+#   back) and a stand-in package whose bin/rustdesk-skill.ts prints what it
+#   was given: on Linux and macOS, with only node on PATH, the binary and the
+#   script run itself said the same, word for word, exit 127, and the trace
+#   line came first with RUSTIFY_HANDBACK_TRACE=1; on Windows, with nothing
+#   or only node on PATH, the line above and exit 1, with only an npm-style
+#   bun.cmd (cmd-shim's text, bun.exe beside it) the stand-in ran, and an
+#   argument with a line break gave the batch-file line and exit 127; on all
+#   three, RUSTDESK_SKILL_PACKAGE_ROOT naming the package (also as
+#   <package>/. ) did not reach the JavaScript, one naming another package or
+#   no directory at all did, and RUSTIFY_HANDBACK_TRACE never did.
+#
 # A statement that is a deduction from the code, not something a case
 # asserts, says `read, not run`.
 #
@@ -134,7 +193,10 @@
 #
 # Rust-only behaviour (no TypeScript counterpart; to be blessed or removed):
 # RUSTDESK_SKILL_NO_NATIVE=1 hands everything back; RUSTDESK_SKILL_PACKAGE_ROOT
-# tells the binary where the package is; and the stop just described.
+# tells the binary where the package is (and is taken out of the
+# JavaScript's environment when it names the package, helper v6); on
+# Windows without bun, the binary's own line and exit 1 (fifth pass); and
+# the stop just described.
 
 reconciled = "c759994"
 
@@ -365,7 +427,7 @@ name = "every command on Windows"
 status = "missing"
 ts = "bin/rustdesk-skill.ts"
 rs = "rs/src/main.rs"
-note = "On Windows the binary hands every invocation back before it does anything; none of the port is compiled there. The cases ran on a Windows 11 machine (the workflow is set to run them on win32-x64 too) and show that each reaches the JavaScript through the binary and behaves as bin/rustdesk-skill.ts run directly does (301 cases); 252 are skipped there: those that need a stand-in found on PATH (bun finds programs by PATHEXT and never runs rs/parity/run.sh's shell scripts, so playwright-cli by its name, python3 and xclip would be the machine's own), those on a pseudo-terminal, those whose stdout is a pipe made with mkfifo or /dev/full, and those whose report is more than the runner's own pipe takes there. The project's own test `file is created with mode 600` fails on Windows (no POSIX modes), as it did before the port."
+note = "On Windows the binary hands every invocation back before it does anything; none of the port is compiled there. The cases ran on a Windows 11 machine (the workflow is set to run them on win32-x64 too) and show that each reaches the JavaScript through the binary and behaves as bin/rustdesk-skill.ts run directly does (301 cases; that comparison last ran at 9bbba53, with helper v5; at 284e54f only the --handback check ran there, 301 handed back and 252 skipped, see the fifth pass); 252 are skipped there: those that need a stand-in found on PATH (bun finds programs by PATHEXT and never runs rs/parity/run.sh's shell scripts, so playwright-cli by its name, python3 and xclip would be the machine's own), those on a pseudo-terminal, those whose stdout is a pipe made with mkfifo or /dev/full, and those whose report is more than the runner's own pipe takes there. The project's own test `file is created with mode 600` fails on Windows (no POSIX modes), as it did before the port. Since 284e54f the JavaScript is started as npm's and bun's shims start it (helper v6, see the fifth pass): bun from PATH with PATHEXT, npm's bun.cmd included, never node; without bun the binary's own line and exit 1."
 
 [[feature]]
 name = "on a terminal: every command but list"

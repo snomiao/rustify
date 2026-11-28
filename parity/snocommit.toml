@@ -109,6 +109,78 @@
 # string, so the prompt's cwd was escaped twice, a spelling the runner does
 # not recognise; it is written as it came now.
 #
+# The hand-back helper is js_fallback v6 since fc7d469: rustify d9f603c's
+# templates/rust/js_fallback.rs with SNOCOMMIT_PACKAGE_ROOT and nothing else
+# changed (the v5 copy before it differed from its template in that line
+# only); rs/src/gate.rs's comments say what v6 does, and no code changed.
+# For what goes to dist/cli-<command>.js it changes three things. On Linux
+# and macOS the entry is started as the system starts it, `/usr/bin/env
+# node <entry> …`, and only so: where there is no node on PATH a
+# handed-back command ends in env's report and exit code 127, as it did
+# before the port, where v5 went on to bun (a v5 build, with only bun on
+# PATH, ran the JavaScript with bun; v6 and the entry itself print `env:
+# ‘node’: No such file or directory`). On Windows node, then bun, are looked
+# up in PATH with PATHEXT, which also finds the bun.cmd that `npm i -g bun`
+# writes; with neither, the binary names them and exits 1 (v5: 127). And
+# SNOCOMMIT_PACKAGE_ROOT is taken out of the JavaScript's environment when
+# it names the package, as the launcher sets it, where v5 passed it on; a
+# value of the user's own naming another directory stays.
+# That holds where the binary is the command: on a run through rustify's
+# launcher (the first after an install, every run that cannot link, and every
+# run under pnpm) the launcher has set it to the package's directory over the
+# user's value first.
+# What the binary answers is unchanged: with no node, `node` still counts as
+# not node itself (see "what node and bun act on"), and what goes back then
+# ends as the published command did. Re-proven with it on 2026-11-28 at
+# fc7d469, with rs/parity/proof.sh and a release binary built on each machine:
+# - Linux x64 (Debian 13, node 20.19.2, bun 1.4.0, git 2.47.3), 2 lanes:
+#   all 269 the same; 174 answered by the binary, 95 handed back, as the
+#   cases say; on a terminal all 269 the same; cargo test (run apart, as the
+#   workflow does) 30 passed; clippy -D warnings without a word. Before
+#   that, on the same machine while other projects' proofs kept its load
+#   near 20 on 8 processors, four runs with 8 or 4 lanes: one passed whole
+#   (its binary built before rs/src/gate.rs's comments changed, so with
+#   other line numbers in its panic locations), and three had something go
+#   wrong, different each time and never on the way to the hand-back. In
+#   one, in `verify: address: a query string`, the TypeScript's `git add .`
+#   found .git/index.lock taken and committed nothing; in the next, in
+#   `terminal: a git command that writes to stderr`, a hook's stderr line
+#   and git commit's stdout reached the terminal in the other order; in the
+#   last, `verify: git: core.splitIndex set, no shared index yet` left two
+#   shared index files after the TypeScript and one after the binary, and
+#   the setup of `git: a submodule` (`git submodule add`) exited 128 before
+#   the binary ran. Each of these passed alone, five or six times in a row.
+# - macOS 27.0.1 arm64 (Apple Git 2.54.0), where `node` is a link to bun
+#   1.4.4, 18 lanes: all 268 the same (the same 1 skipped); 161 answered by
+#   the binary, 107 handed back (95, and 12 where node is bun); on a
+#   terminal all 268 the same; cargo test 30 passed; clippy (1.99) without
+#   a word.
+# - Windows 11 x64 (node 24.8.0, bun 1.4.2, Git for Windows 2.50.0, in Git
+#   Bash, a clone with core.autocrlf false), 3 lanes: all 134 the same, all
+#   134 handed back, as the cases say, the same 135 skipped; cargo test 27
+#   passed; clippy (1.96) without a word.
+# And by hand on each, with the binary placed as an install places it
+# (<package>/rustify/feat beside a package.json marker) and
+# SNOCOMMIT_NO_NATIVE=1, before a stand-in dist/cli-feat.js with the real
+# #! line that prints its runtime, its arguments and SNOCOMMIT_PACKAGE_ROOT:
+# on Linux and macOS, with nothing on PATH or only bun, `env: ‘node’: No
+# such file or directory` (macOS: `env: node: No such file or directory`)
+# and 127, what the entry started directly printed; with only node (node
+# 20.19.2 on Linux, 22.23.5 on the Mac) on PATH, node runs it. On Windows
+# node runs it when it is on PATH, bun.exe or npm's bun.cmd (npm 10.8's
+# cmd-shim) when node is not, and with neither `cannot run
+# <package>\dist\cli-feat.js: its #! line names node; neither node nor bun
+# was found in PATH`, exit 1 (npm's own feat.cmd from cmd.exe: `'"node"' is
+# not recognized as an internal or external command, operable program or
+# batch file.`, exit 1, also with bun alone on PATH); through bun.cmd
+# `%PATH%`, quotes, `&`, `^`, `|`, `<>`, `!`, two spaces, an empty argument,
+# a trailing backslash and non-ASCII text arrive unchanged, and an argument
+# with a line feed is refused with the helper's message naming the batch
+# file, exit 127. SNOCOMMIT_PACKAGE_ROOT naming the package (also with a
+# trailing slash, and on Windows with / and a small drive letter) is gone in
+# the JavaScript; set by the user to another directory, or to one that does
+# not exist, it arrives as it was.
+#
 # Not covered by any proof: the real service (never contacted; see "the
 # request to api.openai.com"), Linux arm64, macOS x64 and Windows arm64 (only
 # the install test runs there), the musl build the pipeline ships (built in
@@ -182,11 +254,14 @@
 # Rust-only behaviour, with no TypeScript counterpart, for the owner to bless
 # or remove:
 # - SNOCOMMIT_NO_NATIVE=1 hands every invocation back (the template's way out).
-# - SNOCOMMIT_PACKAGE_ROOT tells the binary where the package is.
+# - SNOCOMMIT_PACKAGE_ROOT tells the binary where the package is. The
+#   JavaScript is started without it when it names the package, as the
+#   launcher sets it, and with a value of the user's own that names another
+#   directory (hand-back helper v6; v5 passed it on in either case).
 # - RUSTIFY_HANDBACK_TRACE set to anything not empty makes the binary write
 #   `rustify: handed back to the JavaScript` to stderr when it hands back
-#   (hand-back helper v5; the install test's [native] and [handback] marks
-#   read it). Neither the JavaScript nor git and its hooks get the variable.
+#   (hand-back helper v5 and later, v6 here; the install test's [native]
+#   and [handback] marks read it). Neither the JavaScript nor git and its hooks get the variable.
 # - The binary runs `git rev-parse --git-path index --git-path
 #   hooks/post-index-change --git-dir --show-toplevel` and `git config
 #   --get-regexp <the settings that run programs>` first, then every add,
@@ -222,8 +297,17 @@
 #   fetch), and the binary can.
 # - Where there is no `node` on PATH at all, the published command did not
 #   start before the port (`#!/usr/bin/env node`: env reports that node is
-#   missing, exit code 127). Now the binary answers natively, or its hand-back
-#   runs the JavaScript with bun (js_fallback's runtimes), which then works.
+#   missing, exit code 127). Now the binary answers natively where it can.
+#   What it hands back ends as before the port on Linux and macOS, in env's
+#   report and 127, since hand-back helper v6 starts the entry as the system
+#   does (v5 went on to bun, which then ran the JavaScript: seen with a v5
+#   build, only bun on PATH). On Windows, where everything goes back, the
+#   binary starts node and else bun, as bun's shim does, both looked up in
+#   PATH with PATHEXT (bun.exe, or the bun.cmd `npm i -g bun` writes); with
+#   neither it says `cannot run <package>\dist\cli-<command>.js: its #!
+#   line names node; neither node nor bun was found in PATH` and exits 1,
+#   where npm's .cmd shim lets cmd.exe say that node is not recognized, and
+#   exits 1.
 # - A binary without the npm package beside it answers what it would hand
 #   back with one line and exit code 1.
 #
@@ -386,13 +470,13 @@ note = "Handed back before anything is staged (7 `git:` cases of the port, 6 of 
 name = "what node and bun act on around the program"
 status = "missing"
 ts = "src/cli.ts:1 (#!/usr/bin/env node)"
-note = "Handed back (9 `runtime:` cases): any NODE_*, BUN_* (BUN_INSTALL* excepted, case), MIMALLOC_* or ICU_* variable; HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY in either case, SSL_CERT_FILE, SSL_CERT_DIR; OPENAI_* other than OPENAI_API_KEY and OPENAI_BASE_URL (organization, project, logging); a variable that is not UTF-8. Where the JavaScript might run under bun (the `node` on PATH is not node itself: missing, a symbolic link to bun as on the Mac here, a shim script, or bun's own file under the name node, hard-linked or copied, which the binary tells apart by running that node once with `-e` and asking `typeof Bun` and `process.versions.bun`, only where one of the files below is present; before the verifier's cases a hard link or copy was taken for node), also .env, .env.local, .env.development, .env.development.local or bunfig.toml in the current directory, a ~/.bunfig.toml or $XDG_CONFIG_HOME/.bunfig.toml, any tsconfig.json or jsconfig.json in the current directory or above it, and a package.json there with more than name, version, description, license, author and private (bun reports what it cannot parse or does not expect on stderr); and a repository with a hook (an executable file in git's hooks directory, core.hooksPath included, git's samples aside): bun's exec, unlike node's, leaves the pipes open when it kills a command past 1 MiB, so a hook printing that much may still finish under bun and its commit be made, by timing (on the Mac here, with /bin/sh forking git, a pre-commit hook's commit was made and pushed on a terminal, not into files), and how much a hook prints is known only when it runs. Which cases go back where node is bun is a matter of the runtime, not of the system's name (GitHub's macOS runner has node itself): such cases carry `handbackWhereNodeIsBun`, which rs/parity/lanes.mjs turns into a hand-back for the system it runs on when its node is bun (12 cases). Cases under bun on every system (rs/parity/with-mock.mjs puts bun first on PATH as node, as a symbolic link, and with PARITY_RUNTIME=bun-hardlink as a hard link): native with no such file and with a plain package.json, handed back with a .env, a package.json bun complains about, a tsconfig.json, a bunfig.toml. So in a JavaScript project with node absent, or bun as node, the commands go back; with node they do not."
+note = "Handed back (9 `runtime:` cases): any NODE_*, BUN_* (BUN_INSTALL* excepted, case), MIMALLOC_* or ICU_* variable; HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY in either case, SSL_CERT_FILE, SSL_CERT_DIR; OPENAI_* other than OPENAI_API_KEY and OPENAI_BASE_URL (organization, project, logging); a variable that is not UTF-8. Where the JavaScript might run under bun (the `node` on PATH is not node itself: missing, where since hand-back helper v6 nothing runs it and the hand-back ends in env's report with exit 127, as the command did before the port; a symbolic link to bun as on the Mac here, a shim script, or bun's own file under the name node, hard-linked or copied, which the binary tells apart by running that node once with `-e` and asking `typeof Bun` and `process.versions.bun`, only where one of the files below is present; before the verifier's cases a hard link or copy was taken for node), also .env, .env.local, .env.development, .env.development.local or bunfig.toml in the current directory, a ~/.bunfig.toml or $XDG_CONFIG_HOME/.bunfig.toml, any tsconfig.json or jsconfig.json in the current directory or above it, and a package.json there with more than name, version, description, license, author and private (bun reports what it cannot parse or does not expect on stderr); and a repository with a hook (an executable file in git's hooks directory, core.hooksPath included, git's samples aside): bun's exec, unlike node's, leaves the pipes open when it kills a command past 1 MiB, so a hook printing that much may still finish under bun and its commit be made, by timing (on the Mac here, with /bin/sh forking git, a pre-commit hook's commit was made and pushed on a terminal, not into files), and how much a hook prints is known only when it runs. Which cases go back where node is bun is a matter of the runtime, not of the system's name (GitHub's macOS runner has node itself): such cases carry `handbackWhereNodeIsBun`, which rs/parity/lanes.mjs turns into a hand-back for the system it runs on when its node is bun (12 cases). Cases under bun on every system (rs/parity/with-mock.mjs puts bun first on PATH as node, as a symbolic link, and with PARITY_RUNTIME=bun-hardlink as a hard link): native with no such file and with a plain package.json, handed back with a .env, a package.json bun complains about, a tsconfig.json, a bunfig.toml. So in a JavaScript project with node absent, or bun as node, the commands go back; with node they do not."
 
 [[feature]]
 name = "the six commands on Windows"
 status = "missing"
 ts = "src/index.tsx:6 snorun (child_process.exec)"
-note = "Handed back entirely, before anything is looked at (rs/src/commit.rs prepare): node's exec runs every command line through cmd.exe there, whose quoting differs from /bin/sh and which ends a command line at its first line feed (so a commit message keeps only its first line). Proven on Windows 11 (above): all 134 cases that run there reach the JavaScript through the binary and behave as the JavaScript started directly does; 135 are skipped there (the 30 terminal cases, no pseudo-terminal; the verifier's 93 and the 12 that pin repairs of the native path, which Windows does not take)."
+note = "Handed back entirely, before anything is looked at (rs/src/commit.rs prepare): node's exec runs every command line through cmd.exe there, whose quoting differs from /bin/sh and which ends a command line at its first line feed (so a commit message keeps only its first line). The JavaScript is started with node, or with bun where there is no node, each looked up in PATH with PATHEXT (bun.exe, or the bun.cmd that `npm i -g bun` writes): hand-back helper v6, as bun's shim starts it; with neither the binary says so and exits 1 (see the header). Proven on Windows 11 (above): all 134 cases that run there reach the JavaScript through the binary and behave as the JavaScript started directly does; 135 are skipped there (the 30 terminal cases, no pseudo-terminal; the verifier's 93 and the 12 that pin repairs of the native path, which Windows does not take)."
 
 [[feature]]
 name = "library: import snocommit from \"snocommit\""
