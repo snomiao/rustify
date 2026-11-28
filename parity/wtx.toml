@@ -102,7 +102,13 @@
 #     TypeScript side). With rs/parity/proof.sh, at 6e77a4c and again at
 #     b791c22: 197 the same on Linux x64 (bun 1.4.0), 192 on macOS arm64 (bun
 #     1.4.4) and 129 on Windows x64 (bun 1.4.2), and the launcher's runs 39 of
-#     39, 39 of 39 and 37 of 37 (pnpm in 3 each). On the Windows machine, at
+#     39, 39 of 39 and 37 of 37 (pnpm in 3 each).
+#     In CI at afc9af6 (run 46181955140; bun 1.4.5, unpinned) every job
+#     passed: 197 the same on linux-x64, 192 on darwin-arm64 and 129 on
+#     win32-x64, and the launcher's runs 36 of 36, 36 of 36 and 34 of 34 (no
+#     pnpm there), the scenario of an object in process.env's place that
+#     throws with its preload reordered included.
+#     On the Windows machine, at
 #     6e77a4c, the emoji case and v-status: WTX_REPO_BASE with a trailing
 #     slash passed 12 runs each (and the verifier's 24 and 12), the launcher's
 #     two scenarios 10 runs each with bun and npm, and with four runs of the

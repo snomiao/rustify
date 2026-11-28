@@ -36,6 +36,10 @@ session's output.
   - **The launcher's runs:** real bun, npm and pnpm installs. Their first
     run and second run are compared with `wtx.mjs` run directly: 39 of 39 on
     Linux and macOS, 37 of 37 on Windows, with rustify's launcher at d9f603c.
+  - **CI at `afc9af6` (bun 1.4.5):** every job passes, on all three systems.
+    The first CI runs on Windows had found two races in how the cases drive
+    the server, and a preload quirk of bun 1.4.5. The cases now wait for the
+    same state on both sides (see the ledger).
 - **Ledger:** 29 features, all `missing`.
 
 ## What the port found in rustify's launcher
