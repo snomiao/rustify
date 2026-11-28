@@ -258,6 +258,18 @@ What it changes, from faults wtx's port found in version 5 and in version
   behind npm's `bun.cmd` unchanged (Windows 11, Rust 1.96). An argument
   with a line break (CR or LF) or a NUL is refused by Rust, and the binary
   then says so and exits 127, instead of trying node.
+- A runtime found as an `.exe` is started by the name the `#!` line gives
+  (`bun`), as npm's shim starts it, wherever Windows finds the same file by
+  that name. Rust looks a bare name up in the binary's own directory, then
+  the system and Windows directories, then PATH. The runtime takes that name
+  for its argv[0]: bun prints it in its warnings ("Use `bun
+  --trace-warnings ...`"), and the JavaScript sees it as
+  `process.argv0`. The first cut of version 6 started the path it had found,
+  so onenote-cli's cases with `NODE_DEBUG=http` differed on Windows in CI by
+  `bun.exe` against `bun`. Measured on Windows 11 with bun 1.4.2: `bun` from
+  the binary, as from a `.cmd` written like npm's. Started from PowerShell,
+  bun gets the full path instead. A `.cmd` (npm's `bun.cmd`) is still
+  started as a path, through cmd.exe.
 - `ROOT_ENV` is taken out of the JavaScript's environment when it names this
   package's directory, which is what the launcher sets it to, and only then.
   wtx hands its whole environment to every terminal session, where the
