@@ -2,76 +2,313 @@
 # and rules: parity/README.md.
 #
 # Written by reading, 2026-11-27, at 2c1b22f (v0.3.4, the published version;
-# `npm view @snomiao/wtx bin` is `wtx: wtx.mjs`). Read in full: wtx.mjs,
-# src/cli.ts, src/index.ts, src/server.ts, src/term-summary.ts (987 lines),
-# their three test files, package.json, README.md, docs/wtx.md,
-# docs/protocol.md and the two workflows. lib/ is the separate browser
-# package @snomiao/wtx-react (keep_ts) and has no entries.
-#
-# Nothing was run beyond what proves the hand-back is safe. wtx has no
-# `--help`: wtx.mjs reads no arguments, and every command line starts the
-# server and keeps it running. So wtx was only ever started with a temp
-# directory name no file system accepts, where src/server.ts throws at its
-# first mkdir (line 78), before Bun.serve and before it writes a file: once
-# directly with bun, and through the install smoke test of the branch
-# build/rustify-pipeline (bun and npm, Linux x64). No port was bound by
-# wtx, no PTY started and no test of the project run. Every note below comes
-# from the source; none was seen to happen, and no test is cited as a proof.
+# `npm view @snomiao/wtx bin` is `wtx: wtx.mjs`), then brought up to the port
+# on build/rustify-pipeline, 2026-11-28. Read in full: wtx.mjs, src/cli.ts,
+# src/index.ts, src/server.ts, src/term-summary.ts, their three test files,
+# package.json, README.md, docs/wtx.md, docs/protocol.md, the two workflows,
+# and bun-pty 0.4.8's src/ (terminal.ts, interfaces.ts), which the server's
+# behaviour depends on. lib/ is the separate browser package
+# @snomiao/wtx-react (keep_ts) and has no entries.
 #
 # How it fits together. `wtx` is one foreground bun process: Bun.serve on
 # 127.0.0.1:3004 by default, answering a small HTTP API and WebSockets.
 # Each session is one PTY (bun-pty) running a shell or a given command,
 # with a 1 MB buffer of its output that a client gets again when it
-# attaches. Sessions live in the process's memory only and outlive their
-# WebSocket clients, not the process. The same module is the package's
-# library API (src/index.ts), which other bun programs import to run the
-# server inside their own process and to add sessions to it.
+# attaches. Sessions live in the process's memory only. The same module is
+# the package's library API (src/index.ts).
 #
-# Status. The crate (rs/ on build/rustify-pipeline) hands every command
-# line to wtx.mjs, so every feature below is `missing`. Nothing is
-# `dropped`: that is the owner's decision. The install smoke test starts
-# with `[1] wtx`, a command meant to fail before the server listens, since
-# no command of wtx exits on its own.
+# Status: the binary answers nothing of wtx itself. Every invocation is
+# handed back to wtx.mjs before anything is printed or changed
+# (rs/src/main.rs), on every system, so every feature's own entry is
+# `missing` (the README's rule: what the binary does on its own), and says
+# what the Rust modules have, which the binary does not use yet. The server
+# is one process, and once it listens it cannot hand a request back; a
+# native server must answer every request exactly, and what it cannot yet
+# (below) keeps the whole invocation in the JavaScript. That includes the
+# runs rustify's npm launcher starts under bun (the first after an install,
+# and every run where it cannot link): with launcher v3 the binary no longer
+# refuses them (the entry "the first run after an npm install", below, says
+# what still differs there, on each system: a preload's extra run, on
+# Windows what a preload writes into process.env, the user's own
+# WTX_PACKAGE_ROOT, where the launcher falls back to bun's process.env,
+# .env files and all, which is where it cannot read the environment, and
+# that under pnpm every run goes through it). The launcher these proofs hold
+# for is rustify d9f603c (#57), which releases/v1 is since 2026-11-28 and
+# which the workflow packs: it repairs three faults the second verification
+# found in the launchers before it (section "Found by the second
+# verification", below).
 #
-# Candidates to stay TypeScript (the owner decides; nothing is `dropped`):
-#   - the library API: a binary cannot satisfy an import, and the functions
-#     work on the session map of the importing process
-#   - the WebSocket and HTTP protocol itself is shared with
-#     @snomiao/wtx-react (lib/), which stays TypeScript; a Rust server has
-#     to keep the frames byte for byte
+# What is proven, and how:
+#   - the hand-back itself: rs/parity.json, 197 cases (rs/parity.gen.mjs),
+#     each starting the server through rs/parity/drive.mjs on 127.0.0.1 and
+#     a free port, driving it over HTTP and WebSocket (sessions run bun with
+#     a script, or rs/parity/fake-shell.sh as $SHELL), stopping it, and
+#     comparing all it answered and logged; or starting it with the runner's
+#     own streams where it stops before it listens. wtx.mjs against the
+#     binary, and the binary against the runner's stand-in package (all 197
+#     reach the JavaScript). 94 of them (v-) are an independent verifier's,
+#     2026-11-28: the runtime the hand-back starts (bun missing, node only,
+#     PATH unset, wrappers on PATH: wtx.mjs itself started through its #!
+#     line), 40 shapes of start-up (arguments, a terminal, bun's colour
+#     variables, bunfig.toml, BUN_OPTIONS, broken package.json and
+#     tsconfig.json here and above, .env syntax, TMPDIR), the session's
+#     environment, HTTP and WebSocket edge cases, and 21 runs of an npm
+#     install (rs/parity/proof.sh packs the package with the pack.mjs and
+#     launcher beside the runner; the first run goes through the launcher,
+#     also after bun has applied a .env, NODE_ENV from .env, a bunfig.toml
+#     or BUN_OPTIONS preload, RUSTIFY_NO_LINK=1). Run by rs/parity/proof.sh
+#     on Linux x64 (bun 1.4.0: 197 the same), macOS arm64 (bun 1.4.4: 192)
+#     and Windows x64 (bun 1.4.2: 129), the workflow's parity-platforms,
+#     with skips on Windows (68: a #! script as $SHELL, /bin/sh, an unusable
+#     TEMP, the size cases, since a program under ConPTY sees no resize,
+#     POSIX paths and wrappers, terminals, a 100 KB argument, and the npm
+#     installs of this layout, which is a command shim there) and macOS (5:
+#     no second loopback address). Where `node` is bun (the Mac's), the
+#     driver runs on bun without .env and bunfig.toml: before, it read a
+#     case's .env itself and passed it on, so the .env cases proved nothing
+#     there. In the last runs, at e794eec, two cases differed by chance, with
+#     wtx.mjs on both sides: on macOS the two env: cases that print a
+#     session's environment, by one more carriage return at LANG= in the
+#     terminal's output, once on the TypeScript side and once on the Rust
+#     side; on Windows v-status: WTX_REPO_BASE with a trailing slash, by one
+#     more `[term] session k PTY exited` line logged before the server was
+#     stopped. Linux was all the same in that run, and the lanes of all
+#     three passed at bdaf3c4; the verifier saw one env: case differ by
+#     chance on Linux once;
+#   - the launcher's runs, installed for real: rs/parity/launcher.mjs, on
+#     Linux, macOS and Windows, with bun and with npm from a stand-in
+#     registry (rustify's registry.mjs, no upstream), 18 scenarios each (17
+#     on Windows, where node starts no program from an empty environment),
+#     and with pnpm 11.7.0 in 3 of them: a .env with TERMINAL_ACCESS_KEY, a
+#     secret, NODE_ENV=production and an allow-listed name, .env.production
+#     and .env.development, with a bunfig.toml preload, BUN_OPTIONS with and
+#     without a preload, RUSTIFY_NO_LINK=1; a bunfig.toml and a BUN_OPTIONS
+#     preload that delete a variable the command was started with, each with
+#     and without RUSTIFY_NO_LINK=1; an empty environment (env -i); a
+#     bunfig.toml preload that sets NODE_ENV, with a .env that does not;
+#     every .env file bun reads, and two it does not, with allow-listed names
+#     (GH_TOKEN, GITHUB_TOKEN, GITHUB_OWNER, EDITOR, XDG_*, BUN_*, GIT_*) and
+#     secrets in each; BUN_OPTIONS=--env-file; the user's own
+#     WTX_PACKAGE_ROOT; a long process.title; a bunfig.toml preload that
+#     deletes process.versions.bun, also with RUSTIFY_NO_LINK=1, and a
+#     BUN_OPTIONS one; a bunfig.toml preload that puts in process.env's
+#     place an object that throws when asked `name in process.env`. The
+#     first run and the second against wtx.mjs run directly, comparing the
+#     server's output, its HTTP answers, a session's environment, the
+#     preloads' log and the files, and that the first run left the binary in
+#     the launcher's place (bun and npm) or not (RUSTIFY_NO_LINK=1); and
+#     every session's environment against the scenario's .env files: the
+#     values of the allow-listed names wtx.mjs gives only, no other name of
+#     them and no secret's value under any name. Where rustify documents a
+#     difference (entry "the first run after an npm install"), the
+#     difference is asserted. With rustify's launcher of d9f603c (#57; run
+#     as a copy of the templates at 23f6df4 with the two repairs that #57
+#     made, whose code is d9f603c's but for comments, checked with diff, and
+#     on Linux also with d9f603c's own templates): every install passes,
+#     Linux x64 (bun 1.4.0; pnpm run by bun) 39 of 39, macOS arm64 (bun
+#     1.4.4; the npm of node 22 and pnpm, run by bun) 39 of 39, Windows x64
+#     (bun 1.4.2, npm of node 24.8, pnpm run by bun) 37 of 37, and no .env
+#     value but of an allow-listed name reached any session. With the
+#     launchers before it the scenarios of their faults fail (section "Found
+#     by the second verification"): with cc50aec (= releases/v1 a629a0a)
+#     29 of 39 on Linux and macOS and 29 of 37 on Windows, with main 23f6df4
+#     31 of 39 and 31 of 37 (the Windows pnpm runs pass with both). With the
+#     first cut of launcher v3 (rustify 25ce88e) the 10 runs of a deleted
+#     variable and of an empty environment fail on Linux (sessions get
+#     TERMINAL_ACCESS_KEY and the secrets);
+#   - the Rust modules, which the binary does not use yet: cargo test
+#     against what the TypeScript's own code answered under bun, recorded
+#     by rs/parity/record.ts into rs/src/testdata (src/server.ts loaded as
+#     it is with exports added and its surroundings stood in for: bun-pty's
+#     own Terminal class on a stand-in native library, Bun.serve, Bun.spawn,
+#     the clock, timers, process.env, existsSync/mkdirSync, os.hostname).
+#     `bun rs/parity/record.ts --check` in proof.sh fails when the files are
+#     not what the bun at hand records. rs/src/api.rs replays 200 generated
+#     scenarios, about 2,700 events (requests, WebSocket opens, messages and
+#     closes, PTY output and exits, the clock, ws.send results, variables),
+#     comparing every effect (responses, frames, closes, log lines, PTY
+#     writes, resizes, kills and spawns with their environment, mkdir, git)
+#     until the Rust declines; it must decline wherever the TypeScript
+#     throws. The hand-back's own logic (rustify's JS fallback v6: the #!
+#     line as Linux and macOS read it, on Windows the runtime the shims
+#     start, looked up on PATH with PATHEXT, and what is said when it is
+#     missing; ROOT_ENV) has unit tests of its own (cargo test of the
+#     binary).
 #
-# Traps for an exact port, found while reading:
+# What a native server still needs, besides these modules:
+#   - rendering a screen as @xterm/headless 6 does (?strip=1, tail, offset,
+#     /summary): the modules hand the bytes to the caller;
+#   - Bun.serve's HTTP and WebSocket handling, its URL parsing, its
+#     content types, and its own answers: a development error page with the
+#     stack (NODE_ENV not production) or `Something went wrong!` for a body
+#     of `null`, a key that is not valid percent-encoding, cols or rows that
+#     are not numbers, a command bun-pty cannot start; start-up errors
+#     reported with a source excerpt and the bun version;
+#   - a PTY with bun-pty's behaviour (it reads at most 4096 bytes at a time,
+#     decodes them as one UTF-8 stream, and its kill reports the exit at
+#     once, even after the program had ended: two `[session ended]`);
+#   - bun's loading of .env files from the working directory;
+#   - and an answer for the environment (below), which must not be copied.
+#
+# Found while porting, for the owner (the binary hands all of these back):
+#   - SECURITY: the secret-scrubbing allow-list has no effect on the
+#     server's own environment. bun-pty 0.4.8 starts each program with the
+#     server's real environment, the one wtx was started with, and adds the
+#     allowed variables on top, so TERMINAL_ACCESS_KEY and every other
+#     variable of that reach every shell (parity case `env: every variable
+#     of the server reaches a session`). What bun reads from .env files is
+#     not part of it (bun keeps it in process.env), so of a .env only the
+#     allowed names (LC_*, XDG_*, GIT_*, ...) reach a session (parity case
+#     `env: what bun loads from .env does not reach a session, but for names
+#     on the allow-list`). (An earlier version of this ledger said the
+#     opposite; the verifier found the case shows this.)
+#   - a WebSocket to ?cwd=<dir>&cols=abc ends the whole server (exit 1:
+#     NaN cols make bun-pty's spawn fail inside the open handler); anyone
+#     who can reach the port can do it, without a key when
+#     TERMINAL_ACCESS_KEY is unset or from loopback. POST /sessions/:key
+#     with cols "abc", a body of `null`, or a command that does not exist
+#     answers 500 with bun's error page instead.
+#   - DELETE (or replacing) a session whose program had ended reports its
+#     end a second time: a second `[session ended]` to its clients and in
+#     its buffer, and a second `PTY exited` line.
+#   - not deterministic: what a session's program writes in its first
+#     moments sometimes never reaches wtx (bun-pty): a shell's first line
+#     was missing four times in some 700 runs of the cases that attach by
+#     directory on Linux (both sides wtx.mjs; bun 1.4.0 and 1.4.5), the
+#     shell otherwise working, and the verifier's first `printf` of a
+#     session once. Users would see a shell without its first prompt.
+#     rs/parity/fake-shell.sh and the cases' programs wait a moment first.
+#   - TERMINAL_WS_HOST="" still listens (where it binds was not checked);
+#     the start-up line prints the parsed TERMINAL_WS_PORT, not the port
+#     bound.
+#
+# Found by the verification (2026-11-28), in what the npm package does
+# around wtx.mjs, all repaired but where said:
+#   - the hand-back ran wtx.mjs with node when there was no bun on PATH,
+#     which node cannot run (ERR_MODULE_NOT_FOUND; where `node` is bun, it
+#     started the server). It now starts wtx.mjs as the system starts it,
+#     through its `#!/usr/bin/env bun`, so `env` reports a missing bun in its
+#     own words and with exit 127, as for the published wtx.mjs (cron,
+#     systemd or launchd jobs whose PATH lacks ~/.bun/bin). On Windows bun
+#     is looked for on PATH with PATHEXT, so npm's bun.cmd is found (checked
+#     by hand on the Windows machine: bun.cmd alone on PATH starts wtx.mjs);
+#     with no bun there, the binary says so (last item).
+#   - the launcher (rustify's templates/npm/launcher.cjs, `#!/usr/bin/env
+#     bun`) runs under bun on the first run after every install or upgrade,
+#     and on every run where it cannot put the binary in its place
+#     (RUSTIFY_NO_LINK=1, Yarn's Plug'n'Play, a package directory the user
+#     may not write, a Windows shim it does not know). Launcher v2 passed
+#     bun's process.env on, into which bun had loaded the working
+#     directory's .env files, so handed back they reached every terminal
+#     session (TERMINAL_ACCESS_KEY and any secret there included), and
+#     NODE_ENV from .env made the server's bun read .env.production. The
+#     binary refused such runs for a while (rs/src/launcher.rs). rustify's
+#     launcher v3 starts the binary with the environment the command was
+#     started with instead, and the refusal is gone. Its first cut (rustify
+#     25ce88e) still passed bun's process.env on, .env values and all, after
+#     a bunfig.toml or BUN_OPTIONS preload had deleted a variable of the
+#     user's, and from an empty environment (env -i): it took such a read for
+#     a wrong one (the verifier's adversarial runs, 2026-11-28: sessions got
+#     TERMINAL_ACCESS_KEY and the secrets, and .env.production was read).
+#     rustify's launcher uses whatever it reads since cc50aec, and since
+#     d9f603c (#57), the launcher these proofs hold for, whatever
+#     process.versions says (second verification, below). These runs are
+#     standing scenarios of rs/parity/launcher.mjs, which the first cut
+#     fails: repaired, but for what the entry "the first run after an npm
+#     install" says.
+#   - WTX_PACKAGE_ROOT of the user's own was taken out of the sessions'
+#     environment; now only a value that names the package's own directory
+#     is (as the launcher sets it). On a launcher's run the user's own value
+#     is lost: the launcher sets the variable over it (rs/parity/launcher.mjs
+#     asserts this).
+#   - on Windows, with no bun on PATH, the hand-back (rustify's JS fallback
+#     v6 as wtx first took it) went on to node, which failed on wtx.mjs's
+#     import of ./src/server (node's ERR_MODULE_NOT_FOUND with its stack,
+#     exit 1), where npm's command shim of the published wtx.mjs lets cmd say
+#     `'"bun"' is not recognized as an internal or external command, ...`
+#     (exit 1). Repaired: v6 now starts wtx.mjs as the shims do, with the
+#     runtime its #! line names (bun) and no other, and says
+#     `cannot run <package>\wtx.mjs: its #! line names bun; bun was not
+#     found in PATH. See https://bun.sh`, exit 1 (entry "starting wtx.mjs
+#     when the binary hands back").
+#
+# Found by the second verification (2026-11-28), in rustify's launcher:
+# repaired in rustify d9f603c (#57), which main and releases/v1 are since
+# 2026-11-28 (the workflow packs releases/v1). The causes were in rustify's
+# templates, which this port takes as they are. Each is a standing scenario
+# of rs/parity/launcher.mjs, which fails with the launchers before d9f603c
+# and says what is wrong when it does:
+#   - a preload (bunfig.toml or BUN_OPTIONS) that deletes
+#     process.versions.bun, as one may so that a library takes bun for node,
+#     made the launcher pass bun's process.env on, .env files and all:
+#     startEntries() began with `if (!process.versions.bun) return null;`
+#     (templates/npm/launcher.cjs:70 at cc50aec and a9a9860, the same in
+#     releases/v1 a629a0a, line 72 at 23f6df4), and binaryEnvironment() took
+#     that for a read that failed. Sessions got TERMINAL_ACCESS_KEY and the
+#     secrets of .env and .env.development; .env's NODE_ENV=production
+#     reached wtx.mjs's bun, which then read .env.production: its
+#     allow-listed LC_FROM_PRODUCTION reached the session, and its
+#     WTX_REPO_BASE turned GET /status/me/proj from 404 into 200. wtx.mjs run
+#     directly gives the session none of this. Measured on Linux x64 (bun
+#     1.4.0), macOS arm64 (1.4.4) and Windows x64 (1.4.2), bun and npm
+#     installs, on the first run after an install and on every run with
+#     RUSTIFY_NO_LINK=1; the second run, as the binary, was clean. d9f603c
+#     reads the environment whatever process.versions says;
+#   - a preload that puts in process.env's place an object that throws when
+#     asked `name in process.env` made the launcher of cc50aec (and of
+#     releases/v1 a629a0a) pass process.env on as well: binaryEnvironment()
+#     asked that of the IPC variables inside the try that guards the read.
+#     23f6df4 (#56) asks it outside, and so does d9f603c;
+#   - a pnpm global install stopped working after its first run on Linux and
+#     macOS. pnpm (11.7.0; under bun 1.4.0 on Linux, under node 22.23.5 on
+#     macOS) writes the command as an sh script that runs `exec bun
+#     "<package>/rustify/wtx"`, from the launcher's #! line (pnpm links a
+#     command only with its hoisted node-linker). The first run went through
+#     the launcher and was as wtx.mjs; the launcher then put the binary in
+#     that file's place, and from the second run on bun printed the binary
+#     as a syntax error (`error: Unexpected`), exited 1, and the server never
+#     started (the published package, bin wtx.mjs, keeps working under
+#     pnpm). d9f603c puts the binary in the launcher's place on Linux and
+#     macOS only where a bin directory of npm's or bun's (global, or
+#     node_modules/.bin) holds the command as a symbolic link to the
+#     launcher, so under pnpm every run goes through the launcher, as it
+#     always did on Windows, where pnpm's wtx.cmd is not repointed.
+#
+# Traps for an exact port, found while reading (all covered by the modules'
+# tests or the parity cases unless said otherwise):
 #   - every argument is ignored; `wtx --help` and `wtx --version` start the
 #     server like plain `wtx`
-#   - the start-up line prints the parsed TERMINAL_WS_PORT, not the port
-#     Bun.serve took (`port 0` for 0); parseInt takes `3004abc` as 3004, and
-#     what Bun.serve does with NaN, a negative or a too large port, or an
-#     empty TERMINAL_WS_HOST was not checked
+#   - parseInt takes `3004abc` as 3004, ` +3004` too; an empty
+#     TERMINAL_WS_PORT is NaN, which Bun.serve refuses
 #   - <temp dir>/koho-term-zshrc is one fixed directory, rewritten at every
 #     start by every user and instance; a failure there ends wtx before it
 #     listens
-#   - query numbers go through parseInt and Math.max: `cols=abc` gives NaN,
-#     which reaches the PTY of a new session and is skipped when sizes are
-#     negotiated
+#   - query numbers go through parseInt and Math.max: `tail=abc` gives NaN,
+#     which counts as 0
 #   - route keys: /sessions/:key/buffer and /sessions/:key/input use the key
-#     as it is in the URL, /sessions/:key and /sessions/:key/git decode it
+#     as it is in the URL, /sessions/:key and /sessions/:key/git decode it:
+#     a session named `a b` cannot be read or typed into over HTTP
 #   - a working directory that does not exist is created (mkdir -p) by a
 #     WebSocket `?cwd=` or a POST, and `..` is refused only as `/../`
 #   - /sessions/:key/git trims git's whole porcelain output, so the first
 #     line loses its leading space: a file changed only in the worktree is
 #     counted as staged when it comes first
 #   - /summary renders only the last non-blank line of the screen (tail 1),
-#     and summarises that line alone
-#   - a JSON body of `null` for POST /sessions/:key throws outside the try
-#     (what bun answers then was not checked)
-#   - PTY input from a binary frame or an /input body is decoded as UTF-8
-#     with replacement before it is written; the queries the server answers
-#     (DA, CPR) and the OSC 7 sequence are looked for in each chunk alone
+#     and summarises that line alone; /status matches a folder by text
+#     (`proj` matches `projx`)
+#   - only the first OSC 7 sequence of a chunk counts, and only when its
+#     directory differs from the session's
 #   - replacing or deleting a session leaves its clients attached to the
 #     old one: they get its `[session ended]`, and what they type goes to
 #     whatever session holds the key afterwards
 #   - with TERMINAL_ACCESS_KEY unset every route is open to whoever reaches
 #     the address (loopback by default since 0.3.2)
+#   - on Windows, process.env is case-insensitive and holds `Path`, which
+#     the allow-list (exact, case-sensitive names) does not name; not
+#     looked into further, as Windows is handed back
+#   - bun-pty reads BUN_PTY_LIB, the path of the native library it loads
+#     instead of its own: a variable that changes what the server runs, and
+#     which a Rust server's PTY would have to answer for (hand back)
 
 reconciled = "2c1b22f"
 
@@ -79,157 +316,223 @@ reconciled = "2c1b22f"
 name = "wtx (the command): starts the server, reads no arguments"
 status = "missing"
 ts = "wtx.mjs:3; src/cli.ts:3; package.json:19 bin"
-note = "The bin is wtx.mjs, `#!/usr/bin/env bun`, which imports src/server.ts and calls startTerminalWS(); src/cli.ts is the same two lines (README: `bun ./node_modules/wtx/src/cli.ts`, and the `./cli` export). No argument is read, so any command line, `--help` and `--version` included, starts the server and runs until it is killed. Needs bun: Bun.serve, Bun.spawn, bun-pty, and an import of ./src/server without extension that node cannot resolve."
+rs = "rs/src/main.rs"
+proof = "rs/parity.json; rs/parity/proof.sh"
+note = "The binary hands every command line to wtx.mjs, on every system (rs/src/main.rs; WTX_NO_NATIVE=1 changes nothing then), the launcher's runs too (entry below, for what a preload does there). The parity cases show that the hand-back makes no change users can see: 197 cases, wtx.mjs against the binary and the binary against the stand-in package, on Linux x64, macOS arm64 and Windows x64 (start: and v-start:, --help, --version, any words, 1,000 arguments, one of 100 KB, WTX_NO_NATIVE, on a terminal). No argument is read by the TypeScript, so any command line starts the server and runs until it is killed. Needs bun: Bun.serve, Bun.spawn, bun-pty, and an import of ./src/server without extension that node cannot resolve. The Rust modules (rs/src/js.rs, term_summary.rs, server.rs, api.rs) are a library the binary does not call; every entry below that names them is missing for that reason."
+
+[[feature]]
+name = "starting wtx.mjs when the binary hands back: bun through the #! line, PATH, WTX_PACKAGE_ROOT"
+status = "missing"
+ts = "wtx.mjs:1"
+rs = "rs/src/js_fallback.rs"
+proof = "rs/parity.json (v-path:, v-install:, v-env:); rs/src/js_fallback.rs tests; rs/parity/launcher.mjs"
+note = "How the hand-back starts the JavaScript (rustify's JS fallback v6, rs/src/js_fallback.rs, the template of rustify d9f603c (#57), which releases/v1 is, as it is but for ROOT_ENV; the template is unchanged since cc50aec), which users see when bun is missing or another bun comes first on PATH. On Linux and macOS the binary starts wtx.mjs as the system starts it, through its #! line (`/usr/bin/env bun`, read as each kernel reads it), with the arguments, and only so: env looks for bun on PATH and reports a missing one itself (`env: 'bun': No such file or directory`, on macOS `env: bun: ...`, exit 127). Proven by the v-path cases (only node on PATH, none, PATH unset, a wrapper first, one that is not executable, a directory named bun, relative and empty PATH entries, a bun without #!), where the TypeScript's side is wtx.mjs itself started through its #! line; node is not tried there. On Windows, where nothing but the package managers' shims reads the #! line, the binary starts wtx.mjs as they do: with the runtime the line names (bun) and no other, looked up on PATH with PATHEXT (.com, .exe, .bat, .cmd; not in the current directory first, unlike cmd): npm's bun.cmd is found (unit test), and the installs of rs/parity/launcher.mjs start wtx.mjs this way. Rust-only on Windows, measured by hand on Windows 11 (bun 1.4.2) with the binary of this ledger's last check (rs/src as it is since db04d9b, the binary of e794eec), WTX_PACKAGE_ROOT naming a checkout and PATH holding node's directory and System32, or System32 alone: with no bun on PATH, node there or not, the binary says `cannot run <package>\\wtx.mjs: its #! line names bun; bun was not found in PATH. See https://bun.sh` and exits 1; with a bun.cmd alone that starts bun.exe, or bun.exe, it starts wtx.mjs. Also Rust-only there, and not compared: where the bun found is a batch file (npm's bun.cmd) and an argument holds a line break, which Rust will not hand a batch file, the binary says `cannot run <package>\\wtx.mjs: <dir>\\bun.cmd is a batch file, and Windows cannot hand it an argument with a line break unchanged (batch file arguments are invalid); a runtime installed as an .exe, ahead of it on PATH, takes such arguments` and exits 127 (measured the same way; what the published wtx.mjs's shims do with such an argument was not measured; wtx reads no argument). The published wtx.mjs, started by npm's .cmd shim, lets cmd say `'\"bun\"' is not recognized as an internal or external command, ...` (exit 1); by bun's shim, `error: bun is not installed in %PATH%` (exit 255); by npm's .ps1 a CommandNotFoundException (exit 0), and by its sh script in Git Bash `exec: bun: not found` (exit 127), as rustify measured them (docs/porting.md). Before, the hand-back went on to node, which failed on wtx.mjs's import of ./src/server (ERR_MODULE_NOT_FOUND with node's stack, exit 1). WTX_PACKAGE_ROOT is taken out of the JavaScript's environment only when it names the package's own directory, as the launcher sets it; the user's own value reaches the sessions (v-install: second run, the user's own WTX_PACKAGE_ROOT). Rust-only: a value of the user's own that names this very package is taken out too, and on a launcher's run the launcher has already set the variable over the user's own. Missing: the binary does not run wtx itself, it starts the JavaScript."
+
+[[feature]]
+name = "the first run after an npm install (rustify's launcher, under bun), and every run where the launcher cannot link"
+status = "missing"
+ts = "wtx.mjs:1"
+rs = "rs/src/main.rs"
+proof = "rs/parity/launcher.mjs; rs/parity.json (v-install:)"
+note = "The npm package's command is rustify's launcher until its first run has put the binary in its place; where it does not, every run goes through it: RUSTIFY_NO_LINK=1, Yarn's Plug'n'Play, a package directory the user may not write, a Windows shim it does not know, on Linux and macOS a command that is not a symbolic link to the launcher in npm's or bun's bin directory (global, or node_modules/.bin), and so every run of a pnpm global install on every system (pnpm 11.7.0 with its default node-linker: on Linux and macOS pnpm's sh script, on Windows its wtx.cmd, which the launcher does not repoint; pnpm's hoisted node-linker, which links commands on Linux and macOS, was not measured). bun runs the launcher, and before its first line has loaded the working directory's .env files into process.env, run the preloads of a bunfig.toml there and of BUN_OPTIONS, and acted on BUN_JSC_* and MIMALLOC_*. Launcher v3 (rustify d9f603c, #57, which releases/v1 is and the workflow packs) starts the binary with the environment the command was started with, as it reads it from the system (/proc/self/environ on Linux, _NSGetEnviron() through bun:ffi on macOS, GetEnvironmentStringsW() through bun:ffi on Windows), whatever it holds (also nothing, and a variable a preload deleted from process.env), with WTX_PACKAGE_ROOT set to the package's directory. So on every run through the launcher WTX_PACKAGE_ROOT holds the launcher's value and not the user's; the binary takes it out before it starts wtx.mjs, and a session lacks the user's own value (asserted), while the binary started by itself passes the user's value on. The binary hands the run to wtx.mjs like any other. It refused such runs while the launcher was v2, which passed the .env values on (rs/src/launcher.rs, removed). WHEN IT FALLS BACK: the launcher passes bun's process.env on instead, .env files and all, without a word, and the binary cannot tell, only where it cannot read the environment: on Linux when /proc/self/environ cannot be opened (no /proc, or a process the kernel made non-dumpable that does not run as root: bun installed mode 711, given file capabilities or set-user-ID, or a preload that calls prctl(PR_SET_DUMPABLE, 0)); on macOS when bun:ffi's dlopen throws; on Windows x64 when dlopen throws or GetEnvironmentStringsW returns nothing; on Windows arm64 on every run with bun 1.3, which has no bun:ffi there; anywhere when something that ran before the launcher replaced fs.readFileSync or bun:ffi (rustify's docs/npm-distribution.md; not covered here). Then the binary and wtx.mjs's bun start with every .env value as a real variable, bun-pty starts each session with the server's real environment, and the sessions get TERMINAL_ACCESS_KEY and every secret of .env and .env.development; .env's NODE_ENV=production makes wtx.mjs's bun read .env.production, whose allow-listed names reach the session and whose WTX_REPO_BASE turns GET /status/me/proj from 404 into 200. The launchers before d9f603c fell back so also after a bunfig.toml or BUN_OPTIONS preload that deletes process.versions.bun, and those before 23f6df4 (cc50aec, releases/v1 a629a0a) after one that puts in process.env's place an object that throws when asked `name in process.env`: measured by rs/parity/launcher.mjs on Linux x64, macOS arm64 and Windows x64, bun and npm installs, on the first run and, with RUSTIFY_NO_LINK=1, on the second; with d9f603c these scenarios pass. OTHERWISE, ON LINUX AND MACOS nothing reaches the binary but the environment the command was started with: bun writes nothing JavaScript does to process.env into the environment the launcher reads (rustify measured bun 1.3.14, 1.4.0 and 1.4.5 on Linux, 1.4.4 on macOS). What a preload deleted is passed on and reaches the session, as under wtx.mjs, whose bun-pty starts each program with the server's real environment (scenarios: a bunfig.toml and a BUN_OPTIONS preload, with and without RUSTIFY_NO_LINK=1); what it set does not reach the binary, and wtx.mjs's bun runs the preload again. From an empty environment (env -i) the binary gets WTX_PACKAGE_ROOT alone (rustify's tests; here the sessions are wtx.mjs's, with no .env value but of allow-listed names). Of the .env files a session gets the values of allow-listed names only, the same ones as under wtx.mjs, and .env.production is not read although .env says NODE_ENV=production (bun picks .env.development by the NODE_ENV the command was started with). ON WINDOWS bun writes every assignment to process.env that changes it (the name as toUpperCase() makes it) and every delete into the process's own environment block at once, which v3 reads there, so what a preload writes into process.env reaches the binary, wtx.mjs's bun starts with it before it loads the .env files, and every session gets it: a variable the launcher's preload set reaches the session in capitals (one variable for Windows; wtx.mjs's sessions get what a preload set too, as bun writes it there under wtx.mjs as well), and one it deleted reaches neither, as under wtx.mjs. That includes NODE_ENV: a preload that sets it makes wtx.mjs's bun read .env.<NODE_ENV>, and the session gets the allow-listed values of that file: with NODE_ENV=production set by a bunfig.toml preload and a .env without NODE_ENV, those of .env.production (LC_FROM_PRODUCTION and GH_TOKEN in the scenario) and none of .env.development, where wtx.mjs run directly, which loads its .env files before its preload runs, gives those of .env.development; no secret either way, though the server's own settings (TERMINAL_ACCESS_KEY, TERMINAL_WS_PORT, WTX_REPO_BASE) would come from .env.production too (not measured). rs/parity/launcher.mjs asserts this difference (bun 1.4.2), so that a bun that changes it is noticed. The launcher stays alive there as the binary's parent (no execve), and its bun reports a broken package.json or tsconfig.json at its own exit: not compared. UNDER PNPM (pnpm 11.7.0): its command is a shim of its own on every system, which d9f603c leaves alone, so every run goes through the launcher (on the first run and every other one: a preload's extra run, and on Windows what a preload writes into process.env, as said here) and costs a bun start more than the binary would. On Linux and macOS the shim is an sh script that runs `bun <package>/rustify/wtx`; the launchers before d9f603c put the binary in that file's place on the first run, and from the second run on bun was handed the binary, printed it as a syntax error and exited 1, and the server never started (header section \"Found by the second verification\"; rs/parity/launcher.mjs fails there). On Windows pnpm's wtx.cmd takes .JS out of PATHEXT for the launcher, as its shim of the published wtx.mjs does for wtx.mjs, so the sessions' PATHEXT is that of a published install (compared so). RUST-ONLY, on every run through the launcher and every system: a preload has already run once in the launcher, so its output comes once more, first, and its side effects happen twice; bun runs bunfig.toml's preload there, and BUN_OPTIONS' --preload only when bunfig.toml has none (bun 1.4.0, 1.4.4, 1.4.2). BUN_JSC_* and MIMALLOC_* are the user's own variables: bun acts on them in the launcher and again in wtx.mjs's bun (its debugging output twice; not compared). Also Rust-only: a command started by a bun named by its path where no bun is on PATH (env -i /path/to/bun wtx, or a PATH without bun): the binary starts wtx.mjs through its #! line, and /usr/bin/env looks for bun on PATH, or without one in /bin:/usr/bin (glibc) or /usr/bin:/bin (macOS); where bun is not there the run ends with `env: bun: No such file or directory` (exit 127), as wtx.mjs started through its #! line does, where wtx.mjs run by that bun starts the server (asserted on macOS arm64; on the Linux machine a bun in /usr/bin let every run start the server, as wtx.mjs). After the first run the command is the binary, which a bun named by its path cannot run at all. Nothing can undo a preload that has run: refusing came after it too, and stopped the server besides; the binary hands back, and the extra run is for the owner to accept. Nor can the binary tell a launcher older than v3, or v3's first cut (rustify 25ce88e, which fell back to process.env after a preload had deleted a variable and from an empty environment), so the package must not be packed with them (rs/parity/launcher.mjs fails on both). Where bun applies nothing (NODE_OPTIONS, a global ~/.bunfig.toml, .env.example, .envrc; a broken package.json here, whose report the launcher's bun drops at execve) the launcher's run is handed back exactly (v-install). Proven against wtx.mjs run directly by rs/parity/launcher.mjs on Linux x64, macOS arm64 and Windows x64, installed with bun and with npm from a stand-in registry in 18 scenarios (17 on Windows), and with pnpm in 3, every one passing with d9f603c's launcher (see the header), and by the v-install cases on Linux and macOS."
 
 [[feature]]
 name = "listening address (TERMINAL_WS_PORT, TERMINAL_WS_HOST) and the start-up line"
 status = "missing"
 ts = "src/server.ts:113; src/server.ts:503; src/server.ts:813"
-note = "Port parseInt(TERMINAL_WS_PORT ?? \"3004\"), host TERMINAL_WS_HOST ?? \"127.0.0.1\" (an empty value stays empty). Prints `Terminal WS server listening on port <parsed port>` on stdout once Bun.serve returned. Bun.serve's own behaviour for odd values and for a port in use was not checked (not run). startTerminalWS returns the Bun server object to library callers."
+rs = "rs/src/server.rs:34 listening_line; rs/src/js.rs parse_int"
+proof = "rs/src/server.rs the_start_up_line_is_the_typescripts; rs/src/testdata/js.json"
+note = "Ported, not used by the binary: the start-up line from parseInt(TERMINAL_WS_PORT ?? \"3004\") (tested against parseInt on 1,500 strings; more than 15 digits decline). Not ported: binding (Bun.serve) and its failures, which bun reports with a source excerpt, a stack and its version (out of range, NaN, a port in use, an address the machine has not got, a host name it cannot resolve); all in the parity cases (start:). TERMINAL_WS_HOST=\"\" listens. startTerminalWS returns the Bun server object to library callers."
 
 [[feature]]
 name = "access key for clients that are not on loopback (TERMINAL_ACCESS_KEY)"
 status = "missing"
 ts = "src/server.ts:116; src/server.ts:511"
-note = "When set, every request (routes and WebSocket upgrades) from an address other than exactly 127.0.0.1, ::1 or ::ffff:127.0.0.1 needs `Authorization: Bearer <key>` or `?key=<key>` (a header without `Bearer ` falls back to the query); otherwise 401 `Unauthorized`. Unset: no check at all."
+rs = "rs/src/api.rs:386 fetch_inner"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported in the handlers, not used by the binary, tested in the recorded scenarios (addresses 127.0.0.1, ::1, ::ffff:127.0.0.1 and another; Bearer, bearer, Basic, ?key=): a client from any other address needs `Authorization: Bearer <key>` or `?key=<key>`, else 401 `Unauthorized`. The client's address and the header come from the HTTP layer, which is not ported. Parity cases (access:) from 127.0.0.2, skipped on macOS."
 
 [[feature]]
 name = "settings from .env files in the working directory (bun)"
 status = "missing"
 ts = "src/server.ts:114"
-note = "The code expects TERMINAL_ACCESS_KEY and the like to come from .env (comment at :114, and the allow-list's note that .env secrets must not reach shells). That is bun loading .env, .env.local and the NODE_ENV variants from the current directory before the program starts, with bun's syntax; see docs/porting.md, `What the TypeScript means`. A Rust server has to read the same files the same way."
+note = "bun loads .env, .env.local and the NODE_ENV variants from the current directory before the program starts (.env always; .env.local but under NODE_ENV=test; .env.development and its .local, or the production or test ones under that NODE_ENV; from the current directory only), with its own syntax ($VAR expansion, quotes, CRLF); WTX_REPO_BASE, TERMINAL_WS_PORT, TERMINAL_WS_HOST and TERMINAL_ACCESS_KEY can come from there, and the variable itself wins (parity cases status:, access:, v-start:). Not ported: a Rust server would have to read the same files the same way, or hand back when there is one. When rustify's launcher runs under bun first, bun has loaded them into the launcher's process.env only; launcher v3 does not pass that on, so wtx.mjs's bun loads them itself (entry \"the first run after an npm install\")."
 
 [[feature]]
 name = "shell start-up files for directory reporting (<temp dir>/koho-term-zshrc, ZDOTDIR, PROMPT_COMMAND)"
 status = "missing"
 ts = "src/server.ts:77; src/server.ts:274"
-note = "At module load, before anything listens: mkdir -p join(os.tmpdir(), \"koho-term-zshrc\") and write .zshenv and .zprofile (source the user's own) and .zshrc (sources ~/.zshrc, adds a precmd that prints OSC 7 with $HOST and $PWD). Every PTY gets ZDOTDIR pointing there, and for bash a PROMPT_COMMAND printing the same OSC 7, followed by `; <the server's own PROMPT_COMMAND>` when one is set. A failure to create the directory throws and wtx exits 1 (the install smoke test relies on that)."
+rs = "rs/src/server.rs:21 ZSH_FILES; rs/src/server.rs:230 pty_env"
+proof = "rs/src/server.rs the_zsh_files_are_the_typescripts; rs/src/testdata/server.json"
+note = "Ported, not used by the binary: the directory's name, the three files' text (compared with what server.ts writes when it is loaded), and ZDOTDIR and PROMPT_COMMAND in a session's environment. Not ported: writing them at start-up; a failure there (a temp directory that is a file) ends wtx with bun's error report (parity case, not on Windows, where an unusable TEMP makes bun hang)."
 
 [[feature]]
 name = "PTY environment: the secret-scrubbing allow-list and the variables set for every shell"
 status = "missing"
 ts = "src/server.ts:141; src/server.ts:224; src/server.ts:239; src/server.ts:249"
-note = "Only variables named in ALLOW_ENV_NAMES (POSIX core, display, SSH agent, editor and pager, KUBECONFIG, DOCKER_HOST, DOCKER_CONTEXT, GITHUB_OWNER, GH_TOKEN, GITHUB_TOKEN, ZDOTDIR, VS Code's, Windows essentials, CODEHOST, CODEHOST_ROOT) or starting with an allowed prefix (LC_, XDG_, NODE_, npm_, NPM_, BUN_, PNPM_, YARN_, GIT_, VSCODE_, TERMINFO, SSH_) reach a shell; then TERM=xterm-256color, COLORTERM=truecolor, LANG and LC_ALL=C.UTF-8, HOST and HOSTNAME=os.hostname(), ZDOTDIR and PROMPT_COMMAND as above. bun-pty spawns cmd[0] with the rest of cmd, the session's size and cwd."
+rs = "rs/src/server.rs:230 pty_env; rs/src/server.rs:258 sh_quote; rs/src/server.rs:267 spawn_line"
+proof = "rs/src/server.rs the_pty_gets_the_environment_the_typescript_builds; rs/src/testdata/server.json"
+note = "Ported, not used by the binary: the environment spawnPty hands bun-pty (the allow-list, then TERM, COLORTERM, LANG, LC_ALL, HOST, HOSTNAME, ZDOTDIR, PROMPT_COMMAND), bun-pty's quoting of the command line and the spawning log line, tested on 150 generated environments. SECURITY: what a session really gets is the server's real environment (the one wtx was started with) with these on top, because bun-pty 0.4.8 starts the program with it (parity cases env: and v-env:, on Linux and macOS): TERMINAL_ACCESS_KEY and every other variable of that reach every shell. Values bun loaded from .env do not (they live in process.env only), except names on the allow-list. A Rust server must not copy the leak; since it cannot differ from the TypeScript either, it would have to hand back a server whose environment holds anything outside the list, until the owner decides. On Windows, process.env has `Path`, which the list does not name; and a session gets more than the server's environment (Windows 11, bun 1.4.2, counted by name): the variables the user and the machine have set for good (the registry's), even when wtx was started with a clean environment, and what a preload set in process.env, which bun writes into the process's own environment there. bun-pty also reads BUN_PTY_LIB, the path of the native library to load instead of its own."
 
 [[feature]]
 name = "GET /sessions: list every session"
 status = "missing"
 ts = "src/server.ts:543"
-note = "Any method. JSON with two-space indentation: key, cwd, cmd, cols, rows, clients, bufferBytes, startedAt, lastActivity (ms), exited, in the order the sessions were created."
+rs = "rs/src/api.rs:559 sessions_json"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported in the handlers, not used by the binary: any method; JSON with two-space indentation (key, cwd, cmd, cols, rows, clients, bufferBytes, startedAt, lastActivity, exited) in the order the sessions were made, content type application/json. Sizes and times whose shortest JavaScript spelling has more than 15 digits decline. Parity cases http: and create:."
 
 [[feature]]
 name = "GET /sessions/:key/buffer: the raw replay buffer"
 status = "missing"
 ts = "src/server.ts:564; src/server.ts:591"
-note = "Any method; the key is not URL-decoded; 404 `session not found`. Without strip=1, tail or offset: the buffer's chunks joined, application/octet-stream."
+rs = "rs/src/api.rs:386 fetch_inner; rs/src/server.rs ReplayBuffer"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported in the handlers, not used by the binary: any method; the key as written in the URL; 404 `session not found`; the buffer's chunks joined, application/octet-stream."
 
 [[feature]]
 name = "GET /sessions/:key/buffer?strip=1|tail=N|offset=N: the screen as text"
 status = "missing"
 ts = "src/server.ts:575; src/server.ts:31"
-note = "strip=1, or a tail or offset above 0 (parseInt, Math.max(0, ...); NaN counts as 0), renders the bytes through @xterm/headless at the session's size (scrollback 50000, or tail+offset+rows), takes each line trimEnd'ed, drops trailing blank lines, then keeps lines [end-tail, end) with end = length-offset; text/plain; charset=utf-8. If @xterm/headless cannot be loaded: a regex strip of escape and control characters on the decoded bytes, split on \\n, the same slicing."
+rs = "rs/src/api.rs Outcome::Render; rs/src/server.rs:309 render_fallback"
+proof = "rs/src/server.rs the_fallback_renderer_is_the_typescripts; rs/src/testdata/server.json"
+note = "Ported: when to render (strip=1, or tail or offset above 0 after parseInt and Math.max), with what (the bytes, the session's size, tail, offset), and the regular-expression renderer the TypeScript falls back to when @xterm/headless cannot be loaded (tested on 400 generated byte strings). Not ported: rendering through @xterm/headless, which every normal install does (the parity cases show its answers: wrapping, carriage returns, trailing blank lines)."
 
 [[feature]]
 name = "GET /sessions/:key/git: branch and change counts of the session's directory"
 status = "missing"
 ts = "src/server.ts:607"
-note = "GET only (other methods fall through to the upgrade, 426); the key is URL-decoded; 404 `session not found`. Runs `git -C <cwd>` branch --show-current, status --porcelain and rev-list --left-right --count @{u}...HEAD at once, trims each output, and answers JSON {branch, staged, unstaged, untracked, ahead, behind}; no upstream gives 0 and 0. Exit codes are not looked at. The trim takes the first porcelain line's leading space (see the header)."
+rs = "rs/src/api.rs:715 git_json"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported in the handlers, not used by the binary: GET only (others fall through to 426), the key decoded (a URIError declines), the three git commands asked in order, their outputs trimmed and counted as the TypeScript counts them (UTF-16 units; the first line's lost leading space included). Running git is the caller's. Parity cases git: on real repositories (clean, staged/changed/untracked, a rename, upstream ahead and behind, detached, not a repository)."
 
 [[feature]]
 name = "POST /sessions/:key/input: type into a session (?cr=1)"
 status = "missing"
 ts = "src/server.ts:641"
-note = "POST only; the key is not URL-decoded; 404 `session not found`. The body is decoded as UTF-8 and written to the PTY, then `\\r` as a second write when cr=1. Answers 200 `ok`."
+rs = "rs/src/api.rs:386 fetch_inner"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported in the handlers, not used by the binary: POST only; the key as written; the body decoded as UTF-8 (a byte order mark dropped, U+FFFD for what is not UTF-8) and written, then `\\r` when cr=1; nothing is written to a PTY that was killed; 200 `ok`."
 
 [[feature]]
 name = "POST /sessions/:key: create or replace a named session"
 status = "missing"
 ts = "src/server.ts:654; src/server.ts:319; src/server.ts:417"
-note = "The key is URL-decoded. Optional JSON body {cmd, cwd, cols, rows}; a body that is not JSON counts as {}. cmd: the array if it has elements, else [$SHELL or bash]. cols Math.max(10, cols ?? 80), rows Math.max(2, rows ?? 24). cwd: body.cwd ?? WTX_DEFAULT_CWD ?? the server's cwd, backslashes made slashes, must be absolute (/ or a drive letter) and must not contain `/../`, created if missing; else 400 with `cwd is required` or `invalid cwd: <raw>`. A session under the same key is killed and replaced (`[term] replacing existing session <key>`). 201 with JSON {key, cmd, cwd, cols, rows}."
+rs = "rs/src/api.rs:509 post_session; rs/src/api.rs:270 create_session"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported in the handlers, not used by the binary: the body through JSON.parse ({} when it is not JSON), cmd or [$SHELL || bash], cols and rows through Math.max (strings and booleans as Number gives them), cwd from the body, WTX_DEFAULT_CWD or the server's directory, validated and made, replacing a session (its PTY killed, its end reported), the spawn and the log lines, 201 with the session's JSON. Declines: a body of null, a key that is not valid percent-encoding, a command bun-pty cannot start, NaN sizes (all bun's error page), a cmd that is not all strings, a truthy cwd that is not a string (JavaScriptCore's TypeError text), sizes that are arrays or objects, a lone surrogate in the body."
 
 [[feature]]
 name = "DELETE /sessions/:key: kill and forget a session"
 status = "missing"
 ts = "src/server.ts:681"
-note = "The key is URL-decoded; 404 `session not found`; kills the PTY, removes the session, answers 200 `ok`. Attached clients stay on the old session object and get its `[session ended]` when the PTY exits. Other methods on /sessions/:key fall through to the upgrade (426)."
+rs = "rs/src/api.rs:386 fetch_inner"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported in the handlers, not used by the binary: the key decoded; 404 `session not found`; the PTY killed (its end reported at once to its clients, a second time if the program had ended), the session forgotten, 200 `ok`. Other methods on /sessions/:key fall through to 426."
 
 [[feature]]
 name = "GET /summary?cwd=<path>: summary of the session in a directory"
 status = "missing"
 ts = "src/server.ts:598; src/server.ts:834"
-note = "Any method. No cwd: 400 `missing cwd`. The first session (in creation order) whose cwd is the path or lies under path + `/` is rendered with tail 1, so only its last non-blank screen line is summarised; answers JSON of the summary plus sessionKey and lastActivity, or `null` when no session matches."
+rs = "rs/src/api.rs Outcome::Summary; rs/src/server.rs:299 summary_session"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/server.rs status_and_summary_pick_the_sessions_the_typescript_picks"
+note = "Ported, not used by the binary: any method; 400 `missing cwd`; the first session whose cwd is the path or below path + `/`; `null` when none; the summary's fields followed by sessionKey and lastActivity. Not ported: rendering its last line through @xterm/headless (the module hands the bytes to the caller)."
 
 [[feature]]
 name = "terminal summary: state, recap, last assistant line, errors, waiting for the user, time worked"
 status = "missing"
 ts = "src/term-summary.ts:101"
-note = "Made for Claude Code screens. state: `empty` without a non-blank line; `running` when the last 15 lines mention esc to interrupt, Actioning…, Running… or (ctrl+b to run in background); `bg` for Command running in background; else `idle`. recap: the last `※ recap:` line with its indented continuation lines, without `(disable recaps in /config)`. lastAssistant: the last `⏺ ` line with its indented continuation lines. errorCount: lines among the last 80 matching error, failed, NOT_FOUND or exit code 1-9 as words, any case. waitingForUser: idle and recap or lastAssistant ends with ? or ？ or one of three Japanese request endings. workedSec: `✻ Worked|Cogitated for [Nm ]Ns` within the last 20 lines. Reached through /summary and getTermSummaryForCwd only."
+rs = "rs/src/term_summary.rs:60 summarize"
+proof = "rs/src/term_summary.rs summaries_are_the_typescripts; rs/src/testdata/summary.json"
+note = "Ported whole, not used by the binary: summarizeTerminal and JSON.stringify of its answer, its regular expressions matched by hand with JavaScript's meaning (white space, ASCII \\b and /i, `.` and line terminators), tested on 1,500 generated screens. Declines: a count of minutes or seconds of more than 15 digits. Reached through /summary only, whose rendering is not ported."
 
 [[feature]]
 name = "GET /status/:owner/:repo: activity of the session in a repository (WTX_REPO_BASE)"
 status = "missing"
 ts = "src/server.ts:529; src/server.ts:817"
-note = "Any method. Without WTX_REPO_BASE: 404 `WTX_REPO_BASE not configured`. Else the first session whose cwd starts with <base>/<owner>/<repo> (a plain prefix, segments not decoded) gives {status: active (output within 60 s) or idle, lastActivity, cwd}, none gives {status: closed, lastActivity: null, cwd: null}; compact JSON, application/json."
+rs = "rs/src/server.rs:281 status_for_repo; rs/src/api.rs:386 fetch_inner"
+proof = "rs/src/server.rs status_and_summary_pick_the_sessions_the_typescript_picks; rs/src/api.rs the_handlers_do_what_the_typescripts_do"
+note = "Ported, not used by the binary: any method; 404 `WTX_REPO_BASE not configured`; the first session whose cwd starts with <base>/<owner>/<repo> as text; active within 60 s of its last output, else idle, or closed; compact JSON, application/json. WTX_REPO_BASE as the module was loaded (from .env too, which is bun's)."
 
 [[feature]]
 name = "any other request: WebSocket upgrade, or 426"
 status = "missing"
 ts = "src/server.ts:690"
-note = "Every path and method the routes above do not answer is offered to server.upgrade; a request that is not a WebSocket handshake gets 426 `WebSocket upgrade expected`. So the WebSocket endpoint is any such path, not only `/`."
+rs = "rs/src/api.rs Outcome::Upgrade"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported in the handlers, not used by the binary: every path and method the routes do not answer is a WebSocket when it is a handshake (the HTTP layer's to tell, not ported), else 426 `WebSocket upgrade expected`."
 
 [[feature]]
 name = "WebSocket attach by working directory (?cwd=)"
 status = "missing"
 ts = "src/server.ts:697; src/server.ts:413"
-note = "Without a non-empty `session`, the cwd parameter is validated as for POST (created if missing); an error is sent as a red line (ESC[31m<message>ESC[0m CR LF, binary), logged on stderr as `[term] rejecting connection: <message>`, and the socket closed with 1008. The session key is `s_` and the first 12 hex digits of sha256(cwd). A session that exited is replaced by a new one (`[term] session <key> exited, creating fresh session`); a missing one is created with [$SHELL or bash] at cols Math.max(10, parseInt(cols ?? 80)) and rows Math.max(2, parseInt(rows ?? 24))."
+rs = "rs/src/api.rs:587 ws_open"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/server.rs working_directories_are_checked_as_the_typescript_checks_them"
+note = "Ported in the handlers, not used by the binary: cwd validated and made, a refusal as a red line, a stderr line and close 1008; the key s_ and 12 hex digits of sha256(cwd); an ended session replaced; a missing one started with [$SHELL || bash] at the query's size. Declines: cols or rows that make bun-pty's spawn fail (NaN), which ends the whole TypeScript server (parity case); a refusal longer than a close frame holds."
 
 [[feature]]
 name = "WebSocket attach to a named session (?session=)"
 status = "missing"
 ts = "src/server.ts:706; src/server.ts:735"
-note = "Attaches to the session of that key, whatever its cwd. Unknown key: a red `session \"<key>\" not found` line and close 1008 `session not found`. An exited session is shown (its replay) but not resized, and stays exited."
+rs = "rs/src/api.rs:587 ws_open"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported in the handlers, not used by the binary: any cwd ignored; an unknown key gets a red `session \"<key>\" not found` line and close 1008 `session not found`; an ended session is replayed without a size frame and stays ended; an empty session= attaches by directory."
 
 [[feature]]
 name = "replay on attach and the 1 MB replay buffer"
 status = "missing"
 ts = "src/server.ts:754; src/server.ts:403; src/server.ts:119"
-note = "On attach: text frame {\"type\":\"replay-start\"}, every buffered chunk as its own binary frame, {\"type\":\"replay-end\"}; then, unless the session exited, a {\"type\":\"size\",\"cols\",\"rows\"} frame with the session's current size. The buffer keeps PTY output chunks as they came and drops the oldest while it holds more than 1,048,576 bytes and more than one chunk. src/replay-server.test.ts checks the bracketing (needs a PTY and a port)."
+rs = "rs/src/server.rs ReplayBuffer; rs/src/api.rs:587 ws_open"
+proof = "rs/src/server.rs the_replay_buffer_keeps_what_the_typescripts_keeps; rs/src/api.rs the_handlers_do_what_the_typescripts_do"
+note = "Ported, not used by the binary: replay-start, each chunk as a frame, replay-end, then the size frame unless the session ended; the buffer drops whole chunks from the front while it holds more than 1,048,576 bytes and more than one chunk. How the output is cut into chunks is bun-pty's (reads of at most 4096 bytes, decoded as one stream), which the PTY of a Rust server would have to follow."
 
 [[feature]]
 name = "terminal size: the smallest attached client's, and size frames"
 status = "missing"
 ts = "src/server.ts:444; src/server.ts:480; src/server.ts:467"
-note = "Each client's size (from the query on attach, then from resize messages) is clamped to at least 10 x 2; the session runs at the minimum cols and the minimum rows over the clients' finite sizes, floored; with none, it keeps its size. Re-negotiated 50 ms after an attach, a resize or a disconnect (per session, the last one wins), not for an exited session or one without clients; a change resizes the PTY and sends {\"type\":\"size\",\"cols\",\"rows\"} to every client. negotiateSize is exported from server.ts (not from index.ts) and tested in src/negotiate.test.ts."
+rs = "rs/src/server.rs:74 negotiate_size; rs/src/api.rs:355 resize_now"
+proof = "rs/src/server.rs sizes_are_negotiated_as_the_typescript_does; rs/src/api.rs the_handlers_do_what_the_typescripts_do"
+note = "Ported, not used by the binary: each client's cap at least 10 x 2, the minimum over the finite caps, floored; the 50 ms debounce per session (a timer the caller's clock drives), no change for an ended session or one without clients, then the PTY resized and the size frame to every client. Parity cases size: with real clients and a program that prints its size (not on Windows, where the program sees no resize under ConPTY)."
 
 [[feature]]
 name = "client messages: resize, ping, and keyboard input"
 status = "missing"
 ts = "src/server.ts:771"
-note = "Ignored when the client's session is gone. A text frame that parses as JSON with type `resize` and truthy cols and rows sets the client's size; type `ping` is answered with {\"type\":\"pong\",\"t\": t ?? Date.now()}; any other text, JSON or not, is written to the PTY as it is. A binary frame is decoded as UTF-8 and written to the PTY."
+rs = "rs/src/api.rs:656 ws_message"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/js.rs json_parse_is_javascripts"
+note = "Ported in the handlers, not used by the binary: JSON.parse of a text frame; resize with truthy cols and rows (through Number); ping answered with t, or Date.now() for none or null; anything else written as it is; a binary frame decoded as UTF-8 and written. Declines: a ping whose t is an array or an object (JSON.stringify of it is not reproduced), sizes that are arrays or objects, a lone surrogate. Parity cases ws:."
 
 [[feature]]
 name = "PTY output to clients, and cwd frames from OSC 7"
 status = "missing"
 ts = "src/server.ts:351; src/server.ts:96"
-note = "Each output chunk updates lastActivity, goes into the buffer and to every attached client as a binary frame (bun-pty's text, encoded as UTF-8). When the chunk holds an OSC 7 `ESC ]7;file://<host><path>` ended by BEL or ESC \\, the path (decodeURIComponent, raw on failure) becomes the session's cwd if it differs, and {\"type\":\"cwd\",\"path\"} follows the chunk to each client whose send did not return a negative number (backpressure)."
+rs = "rs/src/api.rs:298 on_data; rs/src/server.rs:155 osc7_cwd"
+proof = "rs/src/server.rs osc7_is_found_as_the_typescript_finds_it; rs/src/api.rs the_handlers_do_what_the_typescripts_do"
+note = "Ported, not used by the binary: lastActivity, the buffer, each chunk to every client, and after it a cwd frame when the chunk's first OSC 7 names another directory (decodeURIComponent, raw on failure; tested on 1,500 generated chunks), not to a client whose send returned below 0. Parity cases osc7:."
 
 [[feature]]
 name = "server-side answers to terminal queries (device attributes, cursor position)"
 status = "missing"
 ts = "src/server.ts:354"
-note = "A chunk of PTY output containing ESC[c or ESC[0c is answered with ESC[?1;2c, one containing ESC[6n with ESC[1;1R, written straight back to the PTY whether or not a client is attached, once per chunk. The output still goes to the clients unchanged."
+rs = "rs/src/server.rs:193 query_replies; rs/src/api.rs:298 on_data"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported, not used by the binary: ESC[c or ESC[0c answered with ESC[?1;2c, ESC[6n with ESC[1;1R, once per chunk each, looked for in the chunk alone, written to the PTY whether or not a client is attached. Parity case query:."
 
 [[feature]]
 name = "end of a session: [session ended] and exited sessions"
 status = "missing"
 ts = "src/server.ts:379"
-note = "When the PTY exits: CR LF ESC[33m[session ended]ESC[0m CR LF is added to the buffer and sent to the session's clients, `[term] session <key> PTY exited` is logged, the session is kept and marked exited (`exited: true` in /sessions), and the onExit callback of createSession runs. A WebSocket client's disconnect never ends a session (`[term] client disconnected from <key> (<n> remaining)`)."
+rs = "rs/src/api.rs:324 on_exit; rs/src/api.rs:253 pty_exit"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported, not used by the binary: what the decoder still held, then `[session ended]` to the buffer and the clients, the PTY-exited line, the session kept and marked exited; a kill reports it again after a natural end (bun-pty). Parity cases exit:."
 
 [[feature]]
 name = "log lines on stdout and stderr"
 status = "missing"
 ts = "src/server.ts:257; src/server.ts:394; src/server.ts:715; src/server.ts:804"
-note = "stdout: `[term] spawning: bun-pty → <cmd0> <args> (<cols>x<rows>) in <cwd>` (args is always empty, so two spaces), `[term] created session <key> → <cmd joined by spaces> in <cwd>`, the replacing, exited, PTY-exited and client-disconnected lines in the entries above, and the start-up line. stderr: `[term] rejecting connection: <message>`. Seen by whoever keeps the server's log (pm2, a terminal)."
+rs = "rs/src/api.rs Effect::Stdout; rs/src/server.rs:267 spawn_line"
+proof = "rs/src/api.rs the_handlers_do_what_the_typescripts_do; rs/src/testdata/scenarios.json"
+note = "Ported, not used by the binary: every line the handlers log, in order, compared in the recorded scenarios and in the parity cases (which print the server's whole stdout and stderr). Not ported: writing them to a pipe as bun does."
 
 [[feature]]
 name = "library API (import from @snomiao/wtx, and @snomiao/wtx/cli)"
