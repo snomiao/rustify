@@ -141,8 +141,13 @@ cargo run -q --release -- vendor <project> --at <worktree>     # .github/workflo
 Then add the `rustify` block the scaffold prints to `package.json`, build once
 and commit `Cargo.lock`. Add `manifest = "rs/Cargo.toml"` and `rust =
 ["rs/src"]` for the project in `projects.toml`, or the audit keeps reporting
-that it has no Rust. The pull request's run builds six platforms and
-install-tests them.
+that it has no Rust. Add `branch = "<the port's branch>"` too, until its pull
+request merges. The ledger describes that branch, so the audit and
+`docs/status.md` read the checkout of it, `<root>/<project>/tree/<branch>`
+(or with each `/` as `-`), when there is one on that branch. Without it, they
+read the project's main checkout and report every `rs/` path in the ledger as
+missing. Take the line out once the port has merged. The pull request's run
+builds six platforms and install-tests them.
 
 A project whose TypeScript lies at the repository root is `ts = ["."]`, and
 the audit then counts every script in the repository as TypeScript to

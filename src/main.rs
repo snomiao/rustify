@@ -43,6 +43,8 @@ struct Project {
     ignore: Vec<String>,
     #[serde(default)]
     keep_ts: BTreeMap<String, String>,
+    /// The branch the Rust port is on until it merges (see `locate`).
+    branch: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -170,6 +172,16 @@ fn locate(project: &Project, root: &Path) -> Option<PathBuf> {
         return path.is_dir().then_some(path);
     }
     let base = root.join(&project.name);
+    if let Some(port) = &project.branch {
+        // <root>/<name>/tree/feat/x, or tree/feat-x, and only when it is on
+        // that branch: a checkout left on another one says nothing of the port.
+        let found = [base.join("tree").join(port), base.join("tree").join(port.replace('/', "-"))]
+            .into_iter()
+            .find(|p| p.join(".git").exists() && git(p, &["symbolic-ref", "--short", "HEAD"]).as_deref() == Some(port));
+        if found.is_some() {
+            return found;
+        }
+    }
     [base.join("tree/main"), base.join("tree/master"), base.clone()]
         .into_iter()
         .find(|p| p.join(".git").exists())
@@ -476,6 +488,13 @@ fn audit_project(project: &Project, home: &Path, root: &Path, offline: bool, her
     let head = git(&dir, &["rev-parse", "--short", "HEAD"]).unwrap_or_default();
     let dirty = git(&dir, &["status", "--porcelain"]).map(|t| t.lines().count()).unwrap_or(0);
     s.info(format!("`{}` on `{branch}` at `{head}`", dir.display()));
+    if let (Some(port), None) = (&project.branch, here) {
+        if branch == *port {
+            s.info("the port's branch (`branch` in projects.toml), read until it merges");
+        } else {
+            s.info(format!("no checkout on the port's branch `{port}` was found, so this is the default one"));
+        }
+    }
     if dirty > 0 {
         s.warn(format!("{dirty} uncommitted change(s) — someone is working here; use a separate worktree"));
     }
@@ -1846,5 +1865,37 @@ mod tests {
         let body = audit(&PORTED_PROJECT.replace("\"skills\"", "\"skills\", \"备注 notes.ts\""));
         assert!(body.contains("0 of 1 TypeScript modules have no Rust module of the same name"), "{body}");
         assert!(body.contains("organised differently.\n"), "{body}");
+    }
+
+    #[test]
+    fn a_ports_branch_is_read_where_a_checkout_is_on_it() {
+        let root = Scratch::new();
+        // A checkout of `branch` at tree/<branch>, or with / as -, holding one commit.
+        let checkout = |dir: &str, branch: &str| {
+            let repo = Scratch { dir: root.dir.join(dir) };
+            fs::create_dir_all(&repo.dir).unwrap();
+            repo.git(&["init", "--quiet", &format!("--initial-branch={branch}")]);
+            repo.write("README.md", "#\n");
+            repo.commit("one");
+            let dir = repo.dir.clone();
+            std::mem::forget(repo); // removed with `root`
+            dir
+        };
+        let main = checkout("dede/tree/main", "main");
+        let nested = checkout("dede/tree/feat/port", "feat/port");
+        let dashed = checkout("dede/tree/build-rust-port", "build/rust-port");
+        // Where build/other would be, but on another branch.
+        checkout("dede/tree/build-other", "fix/something-else");
+        let with = |branch: &str| project(&format!("name = \"dede\"\nbranch = \"{branch}\"\n"));
+        assert_eq!(locate(&with("feat/port"), &root.dir), Some(nested));
+        assert_eq!(locate(&with("build/rust-port"), &root.dir), Some(dashed));
+        // On another branch, or not there at all: the default checkout.
+        assert_eq!(locate(&with("build/other"), &root.dir), Some(main.clone()));
+        assert_eq!(locate(&with("build/none"), &root.dir), Some(main.clone()));
+        assert_eq!(locate(&project("name = \"dede\"\n"), &root.dir), Some(main));
+        let section = audit_project(&with("build/rust-port"), &root.dir, &root.dir, true, None);
+        assert!(section.body.contains("the port's branch (`branch` in projects.toml)"), "{}", section.body);
+        let section = audit_project(&with("build/none"), &root.dir, &root.dir, true, None);
+        assert!(section.body.contains("no checkout on the port's branch `build/none` was found"), "{}", section.body);
     }
 }
