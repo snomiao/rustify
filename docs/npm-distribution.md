@@ -422,6 +422,57 @@ command runs against the freshly built binaries, on Linux x64 or on each
 platform that `parity-platforms` names, and has to pass before anything can
 be published; see [porting.md](porting.md), step 6.
 
+#### Releasing with semantic-release
+
+Most of these projects already release with semantic-release, which also
+publishes the JavaScript package to npm. When the Rust build is published
+instead, the release workflow keeps its file name and its triggers, because
+npm's trusted publisher names that file. It becomes five jobs:
+
+1. **plan:** `semantic-release --dry-run` decides the version and writes
+   nothing. The job parses the version from semantic-release's own
+   "next release version is" line, and gives none off `main` or when there is
+   nothing to release. It also runs the checks the old release ran before
+   publishing (typecheck, tests).
+2. **build:** the project's own `rust-npm-release.yml`, called with
+   `workflow_call` at that version. That gives the same parity proof and
+   install test a pull request runs, from one file, and uploads `npm-dist`
+   into this run.
+3. **release:** semantic-release writes the tag and the GitHub release, with
+   `npmPublish: false` (or the main package taken out of an exec
+   `publishCmd`). Everything else it published or wrote stays. A check then
+   confirms that the tag on the built commit, or on its release commit, is
+   the planned one.
+4. **publish:** `actions/publish` in this file, with `id-token: write`, so
+   npm checks this file's name.
+5. **verify:** the install test against the registry.
+
+Nothing is tagged unless build passed. A `rehearse` input of
+`workflow_dispatch` runs plan and build only. If a job after release fails,
+"Re-run failed jobs" finishes the same version, within the artifacts' 7
+days. Commit the change as `ci:`, so that merging it releases nothing by
+itself. Commits already waiting on `main` are released by the first run.
+slack-hub#118 was the first, and wtx#6, onenote-cli#6, qqdocs#4,
+codehost#11, dotenvdotenc#7, Comfy-AI#2, bunto#2 and snocommit#5 follow it.
+
+What to check per project before merging:
+- The trusted publisher on npmjs.com names the release workflow's file and
+  no GitHub environment. A package published with a token until now needs a
+  new entry.
+- The version semantic-release picks is free on npm: an old version can
+  collide with the tag line. snocommit's plan stops before building when npm
+  already has it.
+- The packed main package ships what `npm publish` shipped, launchers aside.
+  Compare `npm pack --dry-run` with the pipeline's `npm-dist`.
+- `CHANGELOG.md` in the tarball is the built commit's, so it lacks the
+  release's own entry.
+
+A package that is not on npm yet has no trusted publisher to set up: npm
+offers one only for a package that exists. Its first version needs a token
+or a publish by hand. winrpc#5 and rustdesk.skill#9 prepare the template's
+manual path for it: `workflow_dispatch` with `publish` on, which runs only
+on `main`. Provenance also needs `repository` in package.json.
+
 A project whose build needs its own runners or steps (large C++ dependencies,
 system libraries) keeps its build: its own jobs upload one artifact per
 platform, named `native-<platform key>`, and it calls the workflow with
