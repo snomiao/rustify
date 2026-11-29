@@ -80,7 +80,7 @@
 - `todo` no workflow uses the shared build pipeline (`snomiao/rustify/.github/workflows/rust-npm-build.yml`)
 - `todo` `package.json` has no `rustify.bins` (which npm command runs which cargo bin)
 - `info` crate `agent-yes` is not on crates.io (the name is free)
-- `info` npm has `agent-yes` 1.308.7
+- `info` npm has `agent-yes` 1.308.9
 - `warn` the newest release tag in this checkout is `v1.303.1-beta.794.1` — it is behind npm; fetch before trusting the code counts
 - `info` Cargo.toml says 1.303.1 and package.json says 1.303.1; at release the workflow stamps one version into the binary and the package
 - `todo` `bun i -g agent-yes` installs JavaScript, not the Rust binary (`agent-yes` → `dist/agent-yes.js`, `amp-yes` → `dist/amp-yes.js`, `auggie-yes` → `dist/auggie-yes.js`, … (21 commands))
@@ -424,8 +424,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/codehost/tree/build-rust-port` on `build/rust-port` at `f512a4e`
-- `info` the port's branch (`branch` in projects.toml), read until it merges
+- `info` `/code/snomiao/codehost/tree/main` on `main` at `71bc312`
 
 **Code**
 
@@ -449,7 +448,7 @@
 - `info` crate `codehost` 0.0.0 builds: `codehost`
 - `ok  ` builds and smoke-tests every platform through the shared pipeline (`@releases/v1`)
 - `ok  ` the pipeline runs the project's parity tests before anything can be published
-- `todo` nothing publishes what the pipeline builds yet (no `snomiao/rustify/actions/publish` job)
+- `ok  ` publishing goes through the shared pipeline
 - `ok  ` 2 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `codehost` is not on crates.io (the name is free)
 - `info` npm has `codehost` 0.40.0
@@ -489,8 +488,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/onenote-cli/tree/build-rust-port` on `build/rust-port` at `2d04614`
-- `info` the port's branch (`branch` in projects.toml), read until it merges
+- `info` `/code/snomiao/onenote-cli/tree/main` on `main` at `64bdff8`
 
 **Code**
 
@@ -509,7 +507,7 @@
 - `info` crate `onenote-cli` 0.0.0 builds: `onenote-cli`
 - `ok  ` builds and smoke-tests every platform through the shared pipeline (`@releases/v1`)
 - `ok  ` the pipeline runs the project's parity tests before anything can be published
-- `todo` nothing publishes what the pipeline builds yet (no `snomiao/rustify/actions/publish` job)
+- `ok  ` publishing goes through the shared pipeline
 - `ok  ` 2 npm command(s) mapped to cargo bins, mode `hybrid`
 - `warn` `onenote-cli` on crates.io belongs to another project (https://github.com/rvben/onenote-cli) — pick a different crate name
 - `info` npm has `onenote-cli` 0.2.0
@@ -520,8 +518,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/dotenvdotenc/tree/build-rust-port` on `build/rust-port` at `01600fa`
-- `info` the port's branch (`branch` in projects.toml), read until it merges
+- `info` `/code/snomiao/dotenvdotenc/tree/main` on `main` at `871032e`
 
 **Code**
 
@@ -540,7 +537,7 @@
 - `info` crate `dotenvdotenc` 0.0.0 builds: `dotenvdotenc`
 - `ok  ` builds and smoke-tests every platform through the shared pipeline (`@releases/v1`)
 - `ok  ` the pipeline runs the project's parity tests before anything can be published
-- `todo` nothing publishes what the pipeline builds yet (no `snomiao/rustify/actions/publish` job)
+- `ok  ` publishing goes through the shared pipeline
 - `ok  ` 1 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `dotenvdotenc` is not on crates.io (the name is free)
 - `info` npm has `dotenvdotenc` 0.4.0
@@ -551,8 +548,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/qqdocs/tree/build-rust-port` on `build/rust-port` at `688acb7`
-- `info` the port's branch (`branch` in projects.toml), read until it merges
+- `info` `/code/snomiao/qqdocs/tree/main` on `main` at `ef97bcd`
 
 **Code**
 
@@ -571,7 +567,7 @@
 - `info` crate `qqdocs` 0.0.0 builds: `qqdocs`
 - `ok  ` builds and smoke-tests every platform through the shared pipeline (`@releases/v1`)
 - `ok  ` the pipeline runs the project's parity tests before anything can be published
-- `todo` nothing publishes what the pipeline builds yet (no `snomiao/rustify/actions/publish` job)
+- `ok  ` publishing goes through the shared pipeline
 - `ok  ` 2 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `qqdocs` is not on crates.io (the name is free)
 - `info` npm has `qqdocs` 1.26.0
@@ -582,8 +578,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/winrpc/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `37eeecd`
-- `info` the port's branch (`branch` in projects.toml), read until it merges
+- `info` `/code/snomiao/winrpc/tree/main` on `main` at `1df5e81`
 
 **Code**
 
@@ -602,7 +597,7 @@
 - `info` crate `winrpc` 0.0.0 builds: `winrpc`
 - `ok  ` builds and smoke-tests every platform through the shared pipeline (`@releases/v1`)
 - `ok  ` the pipeline runs the project's parity tests before anything can be published
-- `todo` nothing publishes what the pipeline builds yet (no `snomiao/rustify/actions/publish` job)
+- `ok  ` publishing goes through the shared pipeline
 - `ok  ` 1 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `winrpc` is not on crates.io (the name is free)
 - `todo` `winrpc` is not on npm
@@ -663,8 +658,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/rustdesk.skill/tree/build-rust-port` on `build/rust-port` at `885fe76`
-- `info` the port's branch (`branch` in projects.toml), read until it merges
+- `info` `/code/snomiao/rustdesk.skill/tree/main` on `main` at `ea6bc03`
 
 **Code**
 
@@ -683,7 +677,7 @@
 - `info` crate `rustdesk-skill` 0.0.0 builds: `rustdesk-skill`
 - `ok  ` builds and smoke-tests every platform through the shared pipeline (`@releases/v1`)
 - `ok  ` the pipeline runs the project's parity tests before anything can be published
-- `todo` nothing publishes what the pipeline builds yet (no `snomiao/rustify/actions/publish` job)
+- `ok  ` publishing goes through the shared pipeline
 - `ok  ` 2 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `rustdesk-skill` is not on crates.io (the name is free)
 - `todo` `rustdesk-skill` is not on npm
@@ -692,8 +686,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/wtx/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `afc9af6`
-- `info` the port's branch (`branch` in projects.toml), read until it merges
+- `info` `/code/snomiao/wtx/tree/main` on `main` at `df03021`
 
 **Code**
 
@@ -713,7 +706,7 @@
 - `info` crate `wtx` 0.0.0 builds: `wtx`
 - `ok  ` builds and smoke-tests every platform through the shared pipeline (`@releases/v1`)
 - `ok  ` the pipeline runs the project's parity tests before anything can be published
-- `todo` nothing publishes what the pipeline builds yet (no `snomiao/rustify/actions/publish` job)
+- `ok  ` publishing goes through the shared pipeline
 - `ok  ` 1 npm command(s) mapped to cargo bins, mode `hybrid`
 - `warn` `wtx` on crates.io belongs to another project (https://github.com/c410-f3r/wtx) — pick a different crate name
 - `info` npm has `@snomiao/wtx` 0.3.4
@@ -756,8 +749,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/Comfy-AI/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `a20ad67`
-- `info` the port's branch (`branch` in projects.toml), read until it merges
+- `info` `/code/snomiao/Comfy-AI/tree/main` on `main` at `67a9782`
 
 **Code**
 
@@ -780,7 +772,7 @@
 - `info` crate `comfy-ai` 0.0.0 builds: `comfy-ai`
 - `ok  ` builds and smoke-tests every platform through the shared pipeline (`@releases/v1`)
 - `ok  ` the pipeline runs the project's parity tests before anything can be published
-- `todo` nothing publishes what the pipeline builds yet (no `snomiao/rustify/actions/publish` job)
+- `ok  ` publishing goes through the shared pipeline
 - `ok  ` 1 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `comfy-ai` is not on crates.io (the name is free)
 - `info` npm has `comfy-ai` 1.2.2
@@ -791,8 +783,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/bunto/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `2155cc0`
-- `info` the port's branch (`branch` in projects.toml), read until it merges
+- `info` `/code/snomiao/bunto/tree/main` on `main` at `03e52f4`
 
 **Code**
 
@@ -822,8 +813,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/snocommit/tree/build-rustify-pipeline` on `build/rustify-pipeline` at `183c466`
-- `info` the port's branch (`branch` in projects.toml), read until it merges
+- `info` `/code/snomiao/snocommit/tree/main` on `main` at `f0c9e75`
 
 **Code**
 
@@ -842,7 +832,7 @@
 - `info` crate `snocommit` 0.0.0 builds: `snocommit`
 - `ok  ` builds and smoke-tests every platform through the shared pipeline (`@releases/v1`)
 - `ok  ` the pipeline runs the project's parity tests before anything can be published
-- `todo` nothing publishes what the pipeline builds yet (no `snomiao/rustify/actions/publish` job)
+- `ok  ` publishing goes through the shared pipeline
 - `ok  ` 6 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `snocommit` is not on crates.io (the name is free)
 - `info` npm has `snocommit` 0.1.0

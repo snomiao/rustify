@@ -66,7 +66,6 @@ keep_ts = { "web" = "browser app; out of scope until decided" }
 
 [[project]]
 name = "codehost"
-branch = "build/rust-port"
 repo = "snomiao/codehost"
 npm = "codehost"
 crate = "codehost"
@@ -88,7 +87,6 @@ ignore = ["lab", "e2e"]
 
 [[project]]
 name = "onenote-cli"
-branch = "build/rust-port"
 repo = "snomiao/onenote-cli"
 npm = "onenote-cli"
 crate = "onenote-cli"
@@ -98,7 +96,6 @@ rust = ["rs/src"]
 
 [[project]]
 name = "dotenvdotenc"
-branch = "build/rust-port"
 repo = "snomiao/dotenvdotenc"
 npm = "dotenvdotenc"
 crate = "dotenvdotenc"
@@ -109,7 +106,6 @@ ignore = ["rs", "skills"]
 
 [[project]]
 name = "qqdocs"
-branch = "build/rust-port"
 repo = "snomiao/qqdocs"
 npm = "qqdocs"
 crate = "qqdocs"
@@ -119,7 +115,6 @@ rust = ["rs/src"]
 
 [[project]]
 name = "winrpc"
-branch = "build/rustify-pipeline"
 repo = "snomiao/winrpc"
 npm = "winrpc"
 crate = "winrpc"
@@ -149,7 +144,6 @@ rust = ["rs/src"]
 
 [[project]]
 name = "rustdesk.skill"
-branch = "build/rust-port"
 repo = "snomiao/rustdesk.skill"
 npm = "rustdesk-skill"
 crate = "rustdesk-skill"
@@ -160,7 +154,6 @@ ignore = ["rs"]
 
 [[project]]
 name = "wtx"
-branch = "build/rustify-pipeline"
 repo = "snomiao/wtx"
 npm = "@snomiao/wtx"
 crate = "wtx"
@@ -181,7 +174,6 @@ rust = ["rs/src"]
 
 [[project]]
 name = "Comfy-AI"
-branch = "build/rustify-pipeline"
 repo = "snomiao/Comfy-AI"
 npm = "comfy-ai"
 crate = "comfy-ai"
@@ -192,7 +184,6 @@ keep_ts = { "ts/extension" = "browser extension; runs in Chrome", "ts/userscript
 
 [[project]]
 name = "bunto"
-branch = "build/rustify-pipeline"
 repo = "snomiao/bunto"
 npm = "bunto"
 crate = "bunto"
@@ -203,7 +194,6 @@ ignore = ["rs"]
 
 [[project]]
 name = "snocommit"
-branch = "build/rustify-pipeline"
 repo = "snomiao/snocommit"
 npm = "snocommit"
 crate = "snocommit"
