@@ -45,6 +45,11 @@ and their ledgers stay as a record (2026-11-27):
   PR #2, stays as it is.
 - `gchat-cli` and `chatwork-cli`: rarely used. gchat-cli's port (snomiao/gchat-cli
   PR #2) stays as it is; chatwork-cli's was never pushed.
+- `bunto` and `snocommit` (2026-11-29): archived on GitHub and deprecated on
+  npm. Both were made for coding by hand, not for 2026. Their Rust ports
+  (snomiao/bunto PR #1, snomiao/snocommit PR #4, snomiao/snocommit PR #5)
+  are merged and stay as a record. bunto's native release (snomiao/bunto PR
+  #2) was closed unmerged, so neither got a native npm release.
 
 ## Where things are
 

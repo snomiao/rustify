@@ -1,5 +1,7 @@
 # snocommit
 
+**Archived (2026-11-29).** snomiao/snocommit is archived on GitHub and `snocommit` is deprecated on npm. The owner set it aside as a tool for coding by hand. The port below is merged and stays as a record.
+
 snomiao/snocommit PR #4, read at `570b0ec`.
 
 snocommit writes a conventional commit for what is staged: `feat <scope>

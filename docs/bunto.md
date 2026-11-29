@@ -1,5 +1,7 @@
 # bunto
 
+**Archived (2026-11-29).** snomiao/bunto is archived on GitHub and `bunto` is deprecated on npm. The owner set it aside as a tool for coding by hand. The port below is merged and stays as a record.
+
 snomiao/bunto PR #1, read at `4e4f613`.
 
 bunto installs and removes packages from what the source files import: it
