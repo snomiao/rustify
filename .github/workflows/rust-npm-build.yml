@@ -349,6 +349,9 @@ jobs:
         with:
           name: npm-dist
           path: npm-dist
+          # What the packages ship, dotfiles included (a package's .env.example,
+          # its .releaserc.json): upload-artifact leaves them out unless told.
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
 
