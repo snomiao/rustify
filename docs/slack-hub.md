@@ -35,12 +35,13 @@ The npm package `slack-hub` is a rustify hybrid package (`"rustify": {
 Releases: 1.58.0 (2026-12-03, from main at `c2c578f`) was the first with the
 binary and carried the port up to `a050c81` (the core, the middleware, auth
 without prompts, relay setup, search, news, thread, channel and user reads).
-The release from `1e0a142` (run 47098233571) tagged v1.58.1 and
-published slack-term 1.58.1 and the six platform packages
+The release from `1e0a142` (run 47098233571) tagged v1.58.1 and published
+slack-term 1.58.1 and the six platform packages
 `slack-hub@1.58.1-<platform>`. Its publish step reported `slack-hub@1.58.1`
-as published. At 12:08 UTC, however, the registry answered 404 for it and
-`latest` was still 1.58.0, so the run's verify jobs failed with "no
-matching version". Until 1.58.1 appears, `bun i -g slack-hub` installs
+as published too. At 12:15 UTC, a quarter of an hour after that step, the
+registry still answered 404 for it, and `latest` was 1.58.0. The run's
+verify jobs failed on all six systems with "no matching version", so the
+run ended as failed. Until 1.58.1 appears, `bun i -g slack-hub` installs
 1.58.0.
 
 ## What is native
