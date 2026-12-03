@@ -1,5 +1,30 @@
 # slack-hub: plan for the rest of the TypeScript → Rust port
 
+**The port is complete.** slack-hub PR #127 merged `build/rs-full` (at
+`724a1fb`) into main at `1e0a142` on 2026-12-03. Every `slack` command now
+has a native Rust path. The parity suites, tests/parity.test.ts and
+tests/parity/*.test.ts, hold about 3,100 cases, and each case compares the
+TypeScript and the binary. CI runs them against the binary it has just built
+on linux-x64 and darwin-arm64: 3,095 and 3,059 cases passed in run
+47095543704 at `724a1fb`, whose tree is the same as `1e0a142`'s. release.yml
+publishes only when both runs pass. The binary still hands an invocation back
+to ts/cli.ts when it cannot prove the outcome would be identical, and each
+such shape has a hand-back route in the suites. Windows has no parity job.
+There the auth file writes, `outbox`, `sent`, `upload` and `download`, and
+the long-running commands (`stream`, `tail`, `agent run`, `inbox listen`)
+hand back. slack-hub 1.58.0 (2026-12-03, from main at `c2c578f`, PR #129)
+was the first release with the binary. It carried the port up to `a050c81`:
+the core, the middleware, auth and relay setup (P13) and the directory reads
+(P3).
+
+For where things stand now, see [slack-hub.md](slack-hub.md): what ships,
+what hands back and why, and the TypeScript bugs the port copied. The ledger
+[parity/slack-hub.toml](../parity/slack-hub.toml) goes feature by feature.
+The table below is the progress log as it was kept while the port ran.
+Everything after the table is the survey as it was written before the port,
+kept as the record. Its line numbers, its "Rust today" columns and its
+estimates describe `ea274cb`, not main.
+
 Written 2026-12-03 from `/code/snomiao/slack-hub/tree/build/rs-full`, branch
 `build/rs-full` at `ea274cb` ("test(rs): one parity runner, one file per
 command group"; ts/ and rs/ are as in `1d1e180`, so all ts/ and rs/src line
@@ -16,9 +41,9 @@ or `cli.ts` is ts/cli.ts.
 
 ## Progress and decisions
 
-Kept up to date while the port runs; the sections below are the survey as
-written. All work lands on `build/rs-full` (draft PR snomiao/slack-hub#127),
-each package on its own branch first.
+Kept up to date while the port ran; the sections below are the survey as
+written. All work landed on `build/rs-full` (PR snomiao/slack-hub#127, merged
+at `1e0a142`), each package on its own branch first.
 
 | Item | State |
 |---|---|
@@ -32,7 +57,8 @@ each package on its own branch first.
 | macOS | zone tables recorded by bun on a Mac (`e8847c0`, `.github/workflows/bun-tables.yml`); parity runs on linux-x64 and darwin-arm64 in CI |
 | main | moved: harvest PR #129 merged the port up to `a050c81` plus `--async`/`jobs`, cached lookups and more, released as 1.58.0 (with native binaries). `build/rs-sync` merges main back into the port. |
 | bun | pinned to 1.4.0 (`.bun-version`, `d68b404`): Bun.YAML changed in 1.4.5 (stringify writes `key: ` with a trailing space; multi-line flow maps with a trailing comma are rejected). A newer bun means re-recording the corpora. |
-| P14 | being ported (`build/rs-p14`); a branch whose exact terminal bytes cannot be proven keeps handing back |
+| P14 | merged with wave 1 (`088122b`); a branch whose exact terminal bytes cannot be proven keeps handing back |
+| Done | PR #127 merged into main at `1e0a142` (2026-12-03); the parity suites ran 3,095 cases on linux-x64 and 3,059 on darwin-arm64, all passing (run 47095543704 at `724a1fb`) |
 
 **Contents.** 0 At a glance · 1 Global behaviour · 2 Command inventory
 (2.1 one line per command, 2.2-2.5 detail by group) · 3 Shared Rust
