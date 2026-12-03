@@ -35,14 +35,15 @@ The npm package `slack-hub` is a rustify hybrid package (`"rustify": {
 Releases: 1.58.0 (2026-12-03, from main at `c2c578f`) was the first with the
 binary and carried the port up to `a050c81` (the core, the middleware, auth
 without prompts, relay setup, search, news, thread, channel and user reads).
-The release from `1e0a142` (run 47098233571) tagged v1.58.1 and published
-slack-term 1.58.1 and the six platform packages
-`slack-hub@1.58.1-<platform>`. Its publish step reported `slack-hub@1.58.1`
-as published too. At 12:15 UTC, a quarter of an hour after that step, the
-registry still answered 404 for it, and `latest` was 1.58.0. The run's
-verify jobs failed on all six systems with "no matching version", so the
-run ended as failed. Until 1.58.1 appears, `bun i -g slack-hub` installs
-1.58.0.
+1.58.1 (2026-12-03, from main at `1e0a142`, run 47098233571) is the first
+with every command native. The registry served the main package about 16
+minutes after the six platform builds (12:02 against 12:18 UTC; 1.58.0 took
+as long), so the run's verify jobs, which ran a minute after publishing,
+found no such version; rerun once it was served, they passed on all six
+systems. `npm i -g slack-hub` and `bun i -g slack-hub` both make `slack` the
+native binary (`slack-hub/rustify/slack`), checked with
+`RUSTIFY_HANDBACK_TRACE=1`. The verify step should wait for the main version
+for longer than a minute (rustify's pipeline, a follow-up).
 
 ## What is native
 
