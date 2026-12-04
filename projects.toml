@@ -38,7 +38,7 @@ manifest = "rs/Cargo.toml"
 ts = ["ts", "tests"]
 rust = ["rs/src"]
 ignore = ["ts/vendor"]
-keep_ts = { "worker" = "Cloudflare Worker; undecided whether it moves to Rust" }
+keep_ts = { "worker" = "Cloudflare Worker; intentionally retained as TypeScript and excluded from the native CLI ledger" }
 
 [[project]]
 name = "rechrome"

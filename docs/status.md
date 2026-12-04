@@ -3,7 +3,7 @@
 | Project | Port | `bun i -g` gives | Next step |
 |---|---|---|---|
 | agent-yes | 1 verified, 8 ported, 125 partial, 201 missing of 335 | JavaScript | reconcile the parity ledger |
-| slack-hub | 6 verified, 0 ported, 14 partial, 132 missing of 152 | JavaScript | port the missing features |
+| slack-hub | 156 verified, 1 ported, 6 partial, 19 missing of 182 | native binary, all platforms | port the missing features |
 | rechrome | 0 verified, 0 ported, 0 partial, 328 missing of 328 | JavaScript | reconcile the parity ledger |
 | otoji | started, not measured | JavaScript | write the parity ledger |
 | codehost | 7 verified, 0 ported, 15 partial, 178 missing of 200 | JavaScript | port the missing features |
@@ -11,7 +11,7 @@
 | onenote-cli | 6 verified, 0 ported, 3 partial, 49 missing of 58 | JavaScript | port the missing features |
 | dotenvdotenc | 22 verified, 0 ported, 1 partial, 13 missing of 36 | JavaScript | port the missing features |
 | qqdocs | 20 verified, 1 ported, 2 partial, 28 missing of 51 | JavaScript | port the missing features |
-| winrpc | 4 verified, 0 ported, 6 partial, 35 missing of 45 | nothing (not on npm) | port the missing features |
+| winrpc | 4 verified, 0 ported, 6 partial, 35 missing of 45 | native binary, all platforms | port the missing features |
 | chatwork-cli | not started | nothing (not on npm) | write the parity ledger |
 | genvx | 18 verified, 1 ported, 4 partial, 4 missing of 27 | JavaScript | port the missing features |
 | rustdesk.skill | 23 verified, 0 ported, 5 partial, 2 missing of 30 | nothing (not on npm) | port the missing features |
@@ -26,7 +26,7 @@
 **Checkout**
 
 - `info` `/code/snomiao/agent-yes/tree/main` on `fix/resume-by-session-id` at `fbbd727`
-- `warn` 17 uncommitted change(s) — someone is working here; use a separate worktree
+- `warn` 18 uncommitted change(s) — someone is working here; use a separate worktree
 
 **Code**
 
@@ -80,7 +80,7 @@
 - `todo` no workflow uses the shared build pipeline (`snomiao/rustify/.github/workflows/rust-npm-build.yml`)
 - `todo` `package.json` has no `rustify.bins` (which npm command runs which cargo bin)
 - `info` crate `agent-yes` is not on crates.io (the name is free)
-- `info` npm has `agent-yes` 1.308.9
+- `info` npm has `agent-yes` 1.319.1
 - `warn` the newest release tag in this checkout is `v1.303.1-beta.794.1` — it is behind npm; fetch before trusting the code counts
 - `info` Cargo.toml says 1.303.1 and package.json says 1.303.1; at release the workflow stamps one version into the binary and the package
 - `todo` `bun i -g agent-yes` installs JavaScript, not the Rust binary (`agent-yes` → `dist/agent-yes.js`, `amp-yes` → `dist/amp-yes.js`, `auggie-yes` → `dist/auggie-yes.js`, … (21 commands))
@@ -89,62 +89,33 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/slack-hub/tree/main` on `main` at `e315b19`
+- `info` `/tmp/slack-hub-dec4-shipped` on `HEAD` at `1e0a142`
 
 **Code**
 
-- `info` TypeScript/JS to replace: 20,388 lines in 41 files; its tests: 22,360 lines, about 1,440 cases
-- `info` Rust: 826 lines in 2 files, 0 tests
-- `info` `worker` stays TypeScript: Cloudflare Worker; undecided whether it moves to Rust
-- `info` by file name, 40 of 41 TypeScript modules have no Rust module of the same name (19,031 lines). A rough signal only: Rust code is often organised differently. Largest: `ts/cli.ts` (8,919), `ts/stream.ts` (1,095), `ts/ask.ts` (870), `ts/auth.ts` (849), `ts/slack-app.ts` (572), `ts/todo.ts` (565), `ts/sentlog.ts` (494), `ts/format.ts` (480)
+- `info` TypeScript/JS to replace: 20,818 lines in 42 files; its tests: 33,658 lines, about 1,584 cases
+- `info` Rust: 53,339 lines in 107 files, 176 tests
+- `info` `worker` stays TypeScript: Cloudflare Worker; intentionally retained as TypeScript and excluded from the native CLI ledger
+- `info` by file name, 16 of 42 TypeScript modules have no Rust module of the same name (3,495 lines). A rough signal only: Rust code is often organised differently. Largest: `ts/ask.ts` (911), `ts/slack-app.ts` (572), `ts/format.ts` (480), `ts/profiles.ts` (397), `ts/chromeCookieWin.ts` (230), `ts/rtm.ts` (197), `ts/askPush.ts` (132), `ts/botdoctor.ts` (96)
 
 **Parity ledger**
 
-- `info` 152 features: 6 verified, 0 ported but unproven, 14 partial, 132 missing, 0 dropped
-- `warn` `news`: rs path `rs/src/news.rs` does not exist
-- `warn` `news`: rs path `rs/src/msgfmt.rs` does not exist
-- `warn` `news`: rs path `rs/src/cli.rs` does not exist
-- `warn` `search <query>`: rs path `rs/src/search.rs` does not exist
-- `warn` `search <query>`: rs path `rs/src/msgfmt.rs` does not exist
-- `warn` `search <query>`: rs path `rs/src/config.rs` does not exist
-- `warn` `search <query>`: rs path `rs/src/api.rs` does not exist
-- `warn` `search --json`: rs path `rs/src/search.rs` does not exist
-- `warn` `search --json`: rs path `rs/src/js.rs` does not exist
-- `warn` `search: bot token falls back to a user-token profile of the same workspace`: rs path `rs/src/search.rs` does not exist
-- `warn` `search: bot token falls back to a user-token profile of the same workspace`: rs path `rs/src/config.rs` does not exist
-- `warn` `message line format (timestamps, author, multi-line text)`: rs path `rs/src/msgfmt.rs` does not exist
-- `warn` `reactions, files and forwarded messages in read output`: rs path `rs/src/msgfmt.rs` does not exist
-- `warn` `<@U…> mentions shown as @name`: rs path `rs/src/msgfmt.rs` does not exist
-- `warn` `<!date^…> markup shown as a date`: rs path `rs/src/msgfmt.rs` does not exist
-- `warn` `line breaks restored in messages Slack stored flattened`: rs path `rs/src/newlines.rs` does not exist
-- `warn` `token resolution order`: rs path `rs/src/config.rs` does not exist
-- `warn` `dotenv files`: rs path `rs/src/config.rs` does not exist
-- `warn` `-w / --workspace`: rs path `rs/src/search.rs` does not exist
-- `warn` `-w / --workspace`: rs path `rs/src/config.rs` does not exist
-- `warn` `profiles.json (several workspaces; one cookie shared per identity; mode 0600)`: rs path `rs/src/config.rs` does not exist
-- `warn` `desktop session tokens (xoxc-) with the xoxd cookie`: rs path `rs/src/api.rs` does not exist
-- `warn` `desktop session tokens (xoxc-) with the xoxd cookie`: rs path `rs/src/config.rs` does not exist
-- `warn` `SLACK_API_BASE`: rs path `rs/src/api.rs` does not exist
-- `warn` `rate-limit waiting (HTTP 429 / ratelimited; SLACK_RATELIMIT_WAIT_SEC)`: rs path `rs/src/api.rs` does not exist
-- `warn` `error messages and exit codes`: rs path `rs/src/api.rs` does not exist
-- `warn` `error messages and exit codes`: rs path `rs/src/search.rs` does not exist
-- `warn` `complete output on a pipe; exit 141 when the reader goes away`: rs path `rs/src/out.rs` does not exist
-- `warn` `lookup cache (~/.config/slack-cli/cache.json; --no-cache on todo / mytodo)`: rs path `rs/src/cache.rs` does not exist
-- `warn` `legacy slack-term names still read (SLACK_TERM_* variables, .slack-term/ and slack-term config dirs)`: rs path `rs/src/config.rs` does not exist
-- `ok  ` ledger is current (reconciled at `e315b19`, no TypeScript changed since)
-- `todo` 146 feature(s) not fully ported
+- `info` 182 features: 156 verified, 1 ported but unproven, 6 partial, 19 missing, 0 dropped
+- `ok  ` ledger is current (reconciled at `1e0a142`, no TypeScript changed since)
+- `todo` 25 feature(s) not fully ported
 
 **Delivery**
 
-- `info` crate `slack-cli` 0.2.0 builds: `slack`
-- `todo` crate is named `slack-cli`; it should be `slack-hub`
+- `info` crate `slack-hub` 0.2.0 builds: `slack`
 - `warn` `publishConfig.bin` differs from `bin`, and npm does not apply it when publishing: the published command is what `bin` names. The hand-back must go there too
-- `todo` no workflow uses the shared build pipeline (`snomiao/rustify/.github/workflows/rust-npm-build.yml`)
-- `todo` `package.json` has no `rustify.bins` (which npm command runs which cargo bin)
+- `ok  ` builds and smoke-tests every platform through the shared pipeline (`@releases/v1`)
+- `ok  ` the pipeline runs the project's parity tests before anything can be published
+- `ok  ` publishing goes through the shared pipeline
+- `ok  ` 1 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `slack-hub` is not on crates.io (the name is free)
-- `info` npm has `slack-hub` 1.57.1
+- `info` npm has `slack-hub` 1.58.1
 - `info` Cargo.toml says 0.2.0 and package.json says 1.8.0; at release the workflow stamps one version into the binary and the package
-- `todo` `bun i -g slack-hub` installs JavaScript, not the Rust binary (`slack` → `ts/cli.ts`)
+- `ok  ` `bun i -g slack-hub` installs the native binary on all 6 platforms
 
 ## rechrome
 
@@ -390,7 +361,7 @@
 **Delivery**
 
 - `warn` `rs/Cargo.toml` is missing or unreadable
-- `info` npm has `rechrome` 1.51.3
+- `info` npm has `rechrome` 1.51.4
 - `warn` the newest release tag in this checkout is `v1.50.0` — it is behind npm; fetch before trusting the code counts
 - `todo` `bun i -g rechrome` installs JavaScript, not the Rust binary (`rech` → `rechrome.ts`, `rechrome` → `rechrome.ts`)
 
@@ -600,7 +571,9 @@
 - `ok  ` publishing goes through the shared pipeline
 - `ok  ` 1 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `winrpc` is not on crates.io (the name is free)
-- `todo` `winrpc` is not on npm
+- `info` npm has `winrpc` 0.1.0
+- `info` Cargo.toml says 0.0.0 and package.json says 0.1.0; at release the workflow stamps one version into the binary and the package
+- `ok  ` `bun i -g winrpc` installs the native binary on all 6 platforms
 
 ## chatwork-cli
 

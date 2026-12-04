@@ -1,917 +1,1504 @@
 # Parity ledger for slack-hub. Format and rules: parity/README.md.
 #
-# First full pass, written by reading the code (nothing was built or run):
-#   TypeScript  ts/cli.ts main() (the yargs command tree, lines 5930-8914) and
-#               the modules it calls
-#   Rust        rs/src/main.rs and rs/src/slack.rs, in full
+# Reconciled on 2026-12-03 against slack-hub main at 1e0a142, the merge of
+# PR #127 (build/rs-full at 724a1fb, the same tree). Every command now has a
+# native Rust path (the NATIVE table in rs/src/main.rs). Each entry was
+# checked by reading the TypeScript, the Rust and the parity cases.
 #
-# search (slack-hub#119) and news (#120): `verified` means
-# tests/parity.test.ts shows it. That test runs every case once per
-# implementation in a fresh HOME against a fresh mock (tests/mock.ts) and
-# compares stdout, stderr, the exit code, every
-# request (with its Authorization and Cookie headers) and every file left
-# behind; it runs in rustify's parity job against the binary just built, and a
-# missing binary fails it. The shared machinery search needed (credentials,
-# dotenv, the cache, errors, the message line) is complete but proven only
-# through search and news, so those entries stay `partial`.
+# `verified` means that passing cases of the parity suites prove the entry.
+# The suites are tests/parity.test.ts and tests/parity/*.test.ts. Each case
+# runs the TypeScript (bun ts/cli.ts) and the binary, each in a fresh HOME
+# against a fresh mock Slack (tests/mock.ts). It requires equal stdout,
+# stderr and exit code, the same requests (with Authorization, Cookie and
+# Content-Type) and sockets, the same files left under HOME with their
+# modes, and the same SQLite rows (tests/parity/runner.ts). The suites run in
+# rustify's parity job against the binary CI has just built, on linux-x64 and
+# darwin-arm64: in rust-npm-release.yml on pull requests, and in release.yml
+# before anything is published. Run 47095543704 at 724a1fb passed 3,095
+# cases on Linux and 3,059 on macOS, and none failed. A `verified` holds for
+# those two systems. Windows has no parity job; see the Windows entries at
+# the end. The corpora recorded from bun (tests/parity/settings-yaml.json,
+# yaml-stringify.json, write-text.json, redact.json, ask-model.json) are
+# checked against bun by the parity run, and against the Rust by `cargo
+# test`, which CI runs on macOS (176 tests passed in the same run).
 #
-# The first Rust versions of read, thread, news, send and dump were moved to
-# rs/src/legacy.rs, unreachable: the binary hands those commands back, so they
-# are `missing` (parity/README.md). Their notes keep what that code did.
+# The hand-back has no TypeScript counterpart. What the binary does not
+# answer goes, unchanged, to the package's ts/cli.ts under bun (not
+# dist/cli.js). The handedBack blocks of each suite prove this, and
+# `parity: without bun` shows that the hand-back needs bun. The following
+# are Rust-only, for the owner to bless or remove:
+# - the variables SLACK_HUB_NO_NATIVE=1 (every command goes to the
+#   JavaScript), SLACK_HUB_PACKAGE_ROOT and RUSTIFY_HANDBACK_TRACE;
+# - without a package root, `this command is not available in the
+#   standalone binary yet` (exit 1);
+# - without bun, `cannot run …: it needs bun …` (exit 127);
+# - a hand-back needed after a write was sent, or after a line was printed,
+#   ends the command with a message that names SLACK_HUB_NO_NATIVE=1 and
+#   exit 1, instead of running the command a second time;
+# - stdin already read that cannot be given back is reported the same way;
+# - stderr lines written before a hand-back (a rate-limit wait) appear twice.
+#
+# A native command's note says where it still hands back. A situation users
+# plausibly meet has an entry of its own (missing or partial). A TypeScript
+# bug the port copies on purpose is marked "a TypeScript bug, copied; for
+# the owner"; docs/slack-hub.md lists them all by command.
+#
+# rs/src/legacy.rs (the first Rust read, thread, news, send and dump) is dead
+# code now: nothing calls it. worker/ (the Cloudflare Worker) is keep_ts in
+# projects.toml and has no entry.
 
-reconciled = "e315b19"
+reconciled = "1e0a142"
 
 # ───────────────────────────── Reading ─────────────────────────────
 
 [[feature]]
 name = "read / msgs with no target (overview of joined channels)"
-status = "missing"
-ts = "ts/cli.ts:507 cmdMsgs + dispatch ts/cli.ts:6206"
-note = "Handed back to the JavaScript. The first Rust version, which ran only without a package root, is kept in rs/src/legacy.rs but no longer reached; it differed as follows. Rust registers only `msgs`, not the primary name `read`. Same selection (joined channels, 10 most recently updated, 3 of the last 5 plain messages) but the header is `── #name ─…` where TS prints `-- #name ---…`, the 3 messages come newest-first where TS prints oldest-first, and Rust reads only the first 200 conversations where TS pages through all of them."
+status = "verified"
+ts = "ts/cli.ts:514 cmdMsgs + dispatch ts/cli.ts:6340"
+rs = "rs/src/read.rs cmd_msgs; rs/src/channel.rs list_conversations; rs/src/msgfmt.rs display_user"
+proof = "tests/parity/read.test.ts"
+note = "Native for `read` and `msgs` with no target or an empty one: the 10 most recently updated conversations you are in (every page of conversations.list), and of each one's last 5 messages the 3 newest plain ones, oldest first, first lines only. Proven by `parity: read, the overview` (14 cases, among them paging, a failure after some output, -w and xoxc cookies) and the @who, terminal and installed-package cases of tests/parity/read.test.ts. As in the TypeScript, --json, --format, -n and --unreplied are accepted and ignored, and the -w profile's cookie is not sent (plan B12, a TypeScript bug, copied; for the owner). Handed back: an `updated` that is not a number (bun's own sort order), a mention id a RegExp cannot hold, and the shared cases listed under `search <query>`."
 
 [[feature]]
 name = "read <target> / msgs <target> (channel or DM history)"
-status = "missing"
-ts = "ts/cli.ts:428 cmdMsgsTarget + dispatch ts/cli.ts:6206"
-note = "Handed back to the JavaScript. The first Rust version, which ran only without a package root, is kept in rs/src/legacy.rs but no longer reached; it differed as follows. Rust: `msgs <target> [-n 20]` only. Output differs: Rust prints a `── #name ──` header and `[time] <name|@handle> text` lines, TS prints no header and `<UTC ISO>  @handle:  text` lines (see `message line format`). Absent in Rust: a permalink carrying thread_ts reads that thread; alias targets; --format/--json; --unreplied."
+status = "verified"
+ts = "ts/cli.ts:435 cmdMsgsTarget + dispatch ts/cli.ts:6340"
+rs = "rs/src/read.rs cmd_msgs_target; rs/src/conversations.rs history, replies; rs/src/resolve.rs resolve_channel"
+proof = "tests/parity/read.test.ts"
+note = "Native: the history oldest first with -n/--limit (any finite number, sent as String() writes it), a permalink carrying ?thread_ts read as that thread, every target form (see `target forms`). Proven by `parity: read <target>` (49 cases: limits, targets, Slack's errors, no answer and no JSON in the TypeScript's words, rate limits, the lookup cache, -w and xoxc cookies, --as-user) and the terminal and installed cases. An alias as the target: see `aliases as targets (read, send, reply, alias-named threads)` (22 cases in `parity: read <alias>`). Handed back: an option given twice, a mention id a RegExp cannot hold, JSON with a lone surrogate, and the shared cases under `search <query>`."
 
 [[feature]]
 name = "read --format jsonl / --json"
-status = "missing"
-ts = "ts/cli.ts:366 slimMsg"
-note = "One JSON object per message: ts, user, username, bot_id, thread_ts, text, reactions, reply_count, reply_users_count, latest_reply, files, attachments."
+status = "verified"
+ts = "ts/cli.ts:373 slimMsg + ts/cli.ts:357 slimFiles"
+rs = "rs/src/writers.rs slim_msg, slim_files; rs/src/js.rs stringify"
+proof = "tests/parity/read.test.ts"
+note = "One JSON object per message (ts, user, username, bot_id, thread_ts, text, then reactions, reply_count, reply_users_count, latest_reply, files and attachments when present), written as JSON.stringify writes it: key order, number printing, escapes. Proven by 11 cases of `parity: read <target>` (--json, --format jsonl and =jsonl, --json winning over --format text, --no-json, raw numbers and escapes, odd field types, messages that are not objects, a permalink's thread) and the jsonl cases of --unreplied and `read <alias>`."
 
 [[feature]]
 name = "read --unreplied"
-status = "missing"
-ts = "ts/cli.ts:407 filterUnreplied"
-note = "Keeps only messages whose last word (thread replies included) is someone else's."
+status = "verified"
+ts = "ts/cli.ts:414 filterUnreplied"
+rs = "rs/src/read.rs filter_unreplied"
+proof = "tests/parity/read.test.ts"
+note = "auth.test, then one conversations.replies (limit 200) per thread parent; a message stays when its last word is not yours. Proven by 7 cases of `parity: read <target>` (text and --json, auth.test without a user_id or with a numeric one, auth.test or a thread's replies failing, a permalink's thread) and 2 of `parity: read <alias>`. As in the TypeScript, `read <alias of a thread> --unreplied` ignores the flag, since that path goes to cmdThread (a TypeScript quirk, copied; for the owner)."
 
 [[feature]]
 name = "thread <target> <ts>"
-status = "missing"
-ts = "ts/cli.ts:479 cmdThread + dispatch ts/cli.ts:6226"
-note = "Handed back to the JavaScript. The first Rust version, which ran only without a package root, is kept in rs/src/legacy.rs but no longer reached; it differed as follows. Rust: `thread <target> <ts> [-n 100]`. Line format differs as for `read`. The ts argument differs: TS takes a Slack ts or an ISO stamp that must carry 6 fractional digits and is read as UTC (anything else is an error); Rust takes a number, RFC 3339, or a zone-less ISO stamp read as LOCAL time, and passes anything else through without an error."
+status = "verified"
+ts = "ts/cli.ts:486 cmdThread + ts/cli.ts:283 parseInputTs + dispatch ts/cli.ts:6360"
+rs = "rs/src/thread.rs; rs/src/target.rs parse_input_ts, iso_to_slack_ts; rs/src/conversations.rs replies"
+proof = "tests/parity.test.ts; tests/parity/channels-users.test.ts; tests/parity/read.test.ts"
+note = "Native in text with -n/--limit (default 100, any finite number) and every target form; the ts is a Slack ts, an ISO stamp with exactly 6 fractional digits read as UTC (JSC's date ranges, `Invalid message timestamp` and `Cannot parse date` as the TypeScript words them), or anything else passed through as typed. Proven by 15 thread cases in `parity: TypeScript against Rust` (tests/parity.test.ts), `parity: thread by every target form` (17 cases) and the no-JSON, @who, yargs and installed cases of tests/parity/channels-users.test.ts. Handed back: an option given twice, a mention id a RegExp cannot hold, JSON with a lone surrogate, and the shared cases under `search <query>`."
 
 [[feature]]
 name = "thread --format jsonl|tsv / --json"
-status = "missing"
-ts = "ts/cli.ts:458 tsvLine + ts/cli.ts:366 slimMsg"
-note = "tsv reads every page of the thread: <ts> TAB <user or bot id> TAB <escaped text> [files: N]."
+status = "verified"
+ts = "ts/cli.ts:465 tsvLine + ts/cli.ts:474 wholeThread + ts/cli.ts:373 slimMsg"
+rs = "rs/src/thread.rs cmd_thread; rs/src/writers.rs tsv_line, slim_msg; rs/src/conversations.rs whole_thread"
+proof = "tests/parity/read.test.ts"
+note = "jsonl as for `read --json`, one page of --limit; tsv reads every page (200 a page, each ts once, an error past 200 pages) and ignores --limit; --json wins over --format. Proven by `parity: thread in every format` (35 cases: paging, odd messages, a next_cursor that is a number, a failure or no JSON on a later page, rate limits, -w); a lone surrogate on a later page hands back."
 
 [[feature]]
 name = "thread --since"
-status = "missing"
-ts = "ts/cli.ts:467 wholeThread"
-note = "Only messages after a ts; reads every page and refuses to return a thread it cannot read whole (over 200 pages)."
+status = "verified"
+ts = "ts/cli.ts:486 cmdThread + ts/cli.ts:474 wholeThread"
+rs = "rs/src/thread.rs cmd_thread"
+proof = "tests/parity/read.test.ts"
+note = "Reads every page and keeps the messages whose ts is numerically after it; it takes a Slack ts or an ISO stamp, reads others as Number() does (`\"\"` is 0, `0x10` is 16), and refuses the rest once the thread is read, with terminal controls stripped from the echo. Proven by 15 --since cases of `parity: thread in every format`; a value given twice hands back."
 
 [[feature]]
 name = "news"
 status = "verified"
-ts = "ts/cli.ts:541 cmdNews + dispatch ts/cli.ts:6643"
-rs = "rs/src/news.rs; rs/src/msgfmt.rs; rs/src/cli.rs"
+ts = "ts/cli.ts:548 cmdNews + dispatch ts/cli.ts:6777; ts/format.ts:436 dayLabel"
+rs = "rs/src/news.rs; rs/src/msgfmt.rs; rs/src/tz.rs check_local_clock, local_time"
 proof = "tests/parity.test.ts"
-note = "Served natively for `news` with --limit/-l N (a plain decimal), -w/--workspace NAME and --as-user, in slack-hub#120. The local day of each match as dayLabel computes it (Today, Yesterday, else `Weekday, Mon DD` in en-US) is proven in seven zones plus the system's (UTC on CI), among them a half-hour DST and UTC+14. Like cmdNews it sends no session cookie of its own: a desktop token gets resolveCookie()'s, without --workspace. Handed back besides what search hands back: a TZ bun reads as UTC (POSIX rules, unknown names, empty, a leading `:`), TZ set by a dotenv file, dates before 1970 or after 2099, and news' own usage errors."
+note = "Native with --limit/-l (a whole number up to 999,999,999), -w/--workspace and --as-user: the first page of search.messages `to:me`, grouped by local day as dayLabel computes it (Today, Yesterday, else `Weekday, Mon DD`). Proven by 29 cases in `parity: TypeScript against Rust` (seven zones plus the system's, among them a half-hour DST and UTC+14), the terminal and installed cases, alike on Linux and macOS. Like cmdNews it sends no cookie of its own, so a desktop token gets resolveCookie()'s, not the -w profile's (plan B12, a TypeScript bug, copied; for the owner); a bot token gets no fallback. Handed back besides the shared cases under `search <query>`: a limit that is not a whole number or is given twice, a TZ bun reads as UTC (POSIX rules, unknown names, empty, a leading `:`), TZ set by a dotenv file, TZDIR, and dates before 1970 or after 2099."
 
 [[feature]]
 name = "search <query>"
 status = "verified"
-ts = "ts/cli.ts:633 cmdSearch + dispatch ts/cli.ts:6651"
-rs = "rs/src/search.rs; rs/src/msgfmt.rs; rs/src/config.rs; rs/src/api.rs"
+ts = "ts/cli.ts:640 cmdSearch + dispatch ts/cli.ts:6785; ts/slack.ts:567 searchAll"
+rs = "rs/src/search.rs; rs/src/cli.rs search_page, channel_label; rs/src/msgfmt.rs"
 proof = "tests/parity.test.ts"
-note = "Served natively for `search <query>` with --count/-n N (a plain decimal), --json, -w/--workspace NAME (also as --name=value) and --as-user, after the command in any order. Handed back: every other shape (usage errors, --help, -n10, --json true, repeated flags, global flags before the command); `slack @<who>`; a settings.yml in the global or the nearest .slack-hub/ scope (the middleware reads identities with bun's YAML parser, which no crate matches); the .env files bun loads from the cwd, a cwd bunfig.toml, BUN_OPTIONS; proxy and CA variables; files the JavaScript would fail to read (profiles.json of another shape, a lockfile, dotenv file or cache.json it cannot read); and, before anything is printed, a response the JavaScript would fail on in its runtime's words (no connection, not JSON, a TypeError in the newline repair, a mention id a RegExp cannot hold). Hand-backs go to ts/cli.ts, the file the published `slack` runs (`bin`; npm does not apply publishConfig.bin), and the hand-back cases check they land there. The proof compares against ts/cli.ts too. The bundle dist/cli.js only ships alongside and nothing runs it, so its mojibake (bun reads a file starting with `// @bun` as Latin-1) is not something users see."
+note = "Native with --count/-n (a whole number up to 999,999,999), --json, -w/--workspace and --as-user, in any order yargs reads; proven by 96 cases in `parity: TypeScript against Rust` (the message line, paging, where the token and cookie come from, dotenv files, bot tokens, errors, rate limits, the lookup cache) and the terminal, closed-pipe and installed cases. Handed back, as `parity: what the binary hands back to the JavaScript` checks: a count that is not a whole number or is given twice; -w missing, empty or naming an Object.prototype key; files the JavaScript would fail to read (profiles.json of another shape, a lockfile or dotenv file that is a directory, a cache.json that is not JSON); HOME unset, a cwd bunfig.toml, BUN_OPTIONS; proxy and CA variables (HTTPS_PROXY, no_proxy, NODE_EXTRA_CA_CERTS, NODE_TLS_REJECT_UNAUTHORIZED); and answers the JavaScript would fail on in its runtime's words (a lone surrogate, `messages` a string, a null block next to rich_text, an emoji past U+10FFFF, a mention id a RegExp cannot hold). These shared hand-backs hold for every command of this section; settings.yml and `slack @<who>` are read natively now (see `.slack-hub/ directory scope and settings.yml / settings.local.yml` and `slack @<who> <command> (named identities)`)."
 
 [[feature]]
 name = "search --json"
 status = "verified"
-ts = "ts/cli.ts:660"
+ts = "ts/cli.ts:668"
 rs = "rs/src/search.rs; rs/src/js.rs stringify_pretty"
 proof = "tests/parity.test.ts"
-note = "JSON.stringify(resp, null, 2) byte for byte: Slack's key order with integer-like keys first, JavaScript number printing (1.0 as 1, integers past 2^53 rounded, exponents), its escapes; the last page holding every match so far; the newline repair applied to the text."
+note = "JSON.stringify(resp, null, 2) byte for byte: Slack's key order with integer-like keys first, JavaScript number printing (1.0 as 1, integers past 2^53 rounded, exponents), its escapes; the last page holding every match so far; the newline repair applied to the text. Proven by the --json cases of `parity: TypeScript against Rust` (raw numbers and escapes, --count across pages, --count 0, responses without `messages` or `matches`)."
 
 [[feature]]
 name = "search: bot token falls back to a user-token profile of the same workspace"
 status = "verified"
-ts = "ts/cli.ts:625 findUserTokenProfile"
-rs = "rs/src/search.rs; rs/src/config.rs user_token_profile"
+ts = "ts/cli.ts:632 findUserTokenProfile + ts/cli.ts:640 cmdSearch"
+rs = "rs/src/search.rs cmd_search; rs/src/config.rs user_token_profile"
 proof = "tests/parity.test.ts"
-note = "Same team only, the profile's surfaced cookie, the Note line, the 3-line error without one. The trigger is a substring test on the error text, so a query containing not_allowed_token_type triggers it on any error; Rust does the same."
+note = "Same team only, the profile's own cookie, the Note line on stderr, the 3-line error when there is none. Proven by the 6 `bot token:` cases of `parity: TypeScript against Rust`. The trigger is a substring test on the error text, so with a bot token a query containing not_allowed_token_type turns any error into the user-token error (a TypeScript bug, copied; for the owner)."
 
 [[feature]]
 name = "dump"
-status = "missing"
-ts = "ts/cli.ts:796 cmdDump + dispatch ts/cli.ts:8304"
-note = "Handed back to the JavaScript. The first Rust version, which ran only without a package root, is kept in rs/src/legacy.rs but no longer reached; it differed as follows. Closest of the six: same flags (--days/-d 7, --limit/-l 200, --filter/-f), same selection, headings, `SKIP` lines and stderr summary. Different: message stamps are UTC in Rust and local time in TS (ts/format.ts formatYmdHm); Rust reads only the first 200 conversations where TS pages through all."
+status = "verified"
+ts = "ts/cli.ts:803 cmdDump + dispatch ts/cli.ts:8543; ts/format.ts:457 formatYmdHm"
+rs = "rs/src/dump.rs; rs/src/writers.rs format_ymd_hm; rs/src/tz.rs check_local_clock"
+proof = "tests/parity/read.test.ts"
+note = "Native with --days/-d and --limit/-l (any finite number) and --filter/-f (any case): every channel you are in but DMs, newest first; for each, its messages since now minus the days, oldest first, with local `YYYY-MM-DD HH:MM` stamps and ` ↵ ` for line breaks; a `SKIP` line for a history that fails; the count on stderr. Proven by `parity: dump` (27 cases, among them TZ=UTC, America/New_York, Asia/Kolkata and the system's zone, skips and rate-limit waits in order, -w and xoxc) and the @who, terminal and installed cases. The -w profile's cookie is not sent (plan B12, a TypeScript bug, copied; for the owner). Handed back: an option given twice, a filter whose lower case is uncertain (a capital sigma), an `updated` that is not a number, a mention id a RegExp cannot hold, a message before 1970 or after 2099, a TZ bun reads as UTC or set by a dotenv file, and the shared cases under `search <query>`."
 
 [[feature]]
 name = "message line format (timestamps, author, multi-line text)"
-status = "partial"
-ts = "ts/cli.ts:281 formatMsgLine"
-rs = "rs/src/msgfmt.rs Fmt::line"
-note = "formatMsgLine and its two-tier handle lookup are ported and proven by tests/parity.test.ts as search and news print them, with a #chan or @dm label. read and thread print the line without a label and are not ported."
+status = "verified"
+ts = "ts/cli.ts:288 formatMsgLine + ts/cli.ts:260 slackTsToIso"
+rs = "rs/src/msgfmt.rs Fmt::line, slack_ts_to_iso"
+proof = "tests/parity.test.ts; tests/parity/read.test.ts; tests/parity/channels-users.test.ts"
+note = "`<UTC ISO stamp>  [#chan  ]@handle:  text`, continuation lines indented, `[+N replies]`, the author through the two-tier lookup (the command's Map, cache.json, users.info). Proven as search and news print it with a #chan or @dm label (`search: every part of the message line`, the odd-shape cases), as read prints it without one on the same messages as history (`read #general: the history, oldest first`), and in thread's text cases; an author whose users.info fails or is not JSON shows as the id. The read overview and dump print their own `who: text` form through displayUser, proven with them."
 
 [[feature]]
 name = "reactions, files and forwarded messages in read output"
-status = "partial"
-ts = "ts/cli.ts:312 + ts/attachments.ts"
-rs = "rs/src/msgfmt.rs"
-note = "Ported and proven in search's lines: `:name:×count`, file sizes (toFixed rounding), forwarded, shared and bot attachments, and their mentions looked up at once as Promise.all does. read is not ported."
+status = "verified"
+ts = "ts/cli.ts:288 formatMsgLine; ts/attachments.ts:38 parseAttachments; ts/attachments.ts:58 attachmentLines"
+rs = "rs/src/msgfmt.rs parse_attachments, attachment_lines"
+proof = "tests/parity.test.ts; tests/parity/read.test.ts"
+note = "`:name:×count`, 📎 file lines with sizes (toFixed rounding) and ids, forwarded, shared, unfurled and bot attachments, their mentions looked up together as Promise.all does. Proven through search (`search: every part of the message line`) and read on the same messages (`read #general: the history, oldest first`, `read --json: odd field types`)."
 
 [[feature]]
 name = "<@U…> mentions shown as @name"
-status = "partial"
+status = "verified"
 ts = "ts/format.ts:390 resolveMentions"
-rs = "rs/src/msgfmt.rs resolve_mentions_all"
-note = "Ported exactly and proven through search, including the `$&`, `$$`, `` $` `` and `$'` a replacement string expands and the RegExp built from the id (an id it could not build hands back). Other commands are not ported."
+rs = "rs/src/msgfmt.rs resolve_mentions_all, apply_mention"
+proof = "tests/parity.test.ts; tests/parity/read.test.ts"
+note = "Ported exactly, `<@U…|label>` and the `$&`, `$$`, `` $` `` and `$'` a replacement string expands included; proven through search, news, read, thread, dump and the read overview. An id the RegExp built from it cannot hold (`<@U1234567(8>`) hands back before anything is printed; the hand-back routes check it for search, read, the overview and dump."
 
 [[feature]]
 name = "<!date^…> markup shown as a date"
-status = "partial"
+status = "verified"
 ts = "ts/format.ts:421 resolveDateMarkup"
 rs = "rs/src/msgfmt.rs resolve_date_markup"
-note = "Ported exactly (malformed markup is left as it is, an out-of-range date falls back) and proven through search. Other commands are not ported."
+proof = "tests/parity.test.ts; tests/parity/read.test.ts"
+note = "Ported exactly (malformed markup is left as it is, an out-of-range date falls back to its label); proven through search, read on the same messages, the read overview and dump."
 
 [[feature]]
 name = "line breaks restored in messages Slack stored flattened"
-status = "partial"
-ts = "ts/newlines.ts + ts/slack.ts:297 repairMessages"
-rs = "rs/src/newlines.rs"
-note = "Ported and applied to search responses (text and --json), proven with the restore-newlines samples. Rust does not fetch history or replies yet."
+status = "verified"
+ts = "ts/newlines.ts:95 restoreNewlines; ts/slack.ts:394 repairMessages"
+rs = "rs/src/newlines.rs; rs/src/conversations.rs repaired; rs/src/cli.rs search_page"
+proof = "tests/parity.test.ts; tests/parity/read.test.ts"
+note = "Applied at the fetch to search.messages, conversations.history and conversations.replies, as ts/slack.ts does, so search (text and --json), news, read, thread and dump all get it; proven with the restore-newlines samples as search results and as read's history. Handed back before anything is printed: a null block next to rich_text, an emoji code point past U+10FFFF."
 
 [[feature]]
 name = "channel ls"
-status = "missing"
-ts = "ts/cli.ts:583 cmdChannels + dispatch ts/cli.ts:6245"
-note = "Group aliases `channels`, `ch`; `ls`/`list`. --limit/-n 200, --filter/-f, --all, --format text|jsonl, --json."
+status = "verified"
+ts = "ts/cli.ts:590 cmdChannels + dispatch ts/cli.ts:6379"
+rs = "rs/src/channel.rs ls, answer_ls, list_conversations"
+proof = "tests/parity/channels-users.test.ts"
+note = "Group aliases `channels`, `ch`; `ls`/`list`. Native with --limit/-n (a whole number up to 999,999,999), --filter/-f (lower-cased past ASCII), --all, --format text|jsonl and --json: every page of conversations.list, newest first, the purpose's first line cut at 60 UTF-16 units, which can split an emoji in two (a TypeScript bug, copied; for the owner). Proven by `parity: channel ls` (24 cases) and the no-JSON, yargs (`-n5`, `--all false`, `-f` without a value), @who and installed cases. Handed back: a limit that is not a whole number, an option given twice, a filter or name whose lower case is uncertain (a capital sigma, rarer scripts), an `updated` that is not a number, `channels` that is not a list, and the shared cases under `search <query>`."
 
 [[feature]]
 name = "channel get"
-status = "missing"
-ts = "ts/cli.ts:6258"
+status = "verified"
+ts = "ts/cli.ts:6392 (inline handler); ts/slack.ts:1373 conversationInfo"
+rs = "rs/src/channel.rs get, answer_get; rs/src/resolve.rs resolve_channel"
+proof = "tests/parity/channels-users.test.ts"
+note = "`#name  ID` (`@` for a DM), then topic, purpose, members and private as conversations.info gives them; a bare word becomes `#word` unless it starts with #, @, C, G or D. Proven by `parity: channel get, and resolveChannel` (40 cases), the no-JSON cases and `parity: after a write, nothing is handed back`. As in the TypeScript, a bare name starting with a capital C, G or D (`Cfoo`) is taken for an id and refused (a TypeScript bug, copied; for the owner). Hand-backs: those of `target forms`."
 
 [[feature]]
 name = "channel create"
-status = "missing"
-ts = "ts/cli.ts:6325"
-note = "Alias `new`. --private, --invite (repeatable, warns about guests), --code gate."
+status = "verified"
+ts = "ts/cli.ts:6460"
+rs = "rs/src/channel_write.rs create"
+proof = "tests/parity/channel-files.test.ts"
+note = "Alias `new`. Native. Proven by channel create (6 cases), channel create, sent (10) and the create cases of channel invite and create --as-bot (and its sent block): the name lower-cased (past ASCII too), --private, --invite (repeatable; empty ones dropped; guests warned about; unresolvable ones reported and the rest invited), a wrong code, the clock, name_taken, odd answers. --as-bot (new since e315b19) creates and invites with the bot token, refused (exit 2) when -w selects another workspace than the bot's: see --as-bot / SLACK_BOT_TOKEN. Handed back: a name or an --invite handle whose lower case the binary cannot be sure of (a capital Σ; channel writes and files handed back)."
 
 [[feature]]
 name = "channel rename"
-status = "missing"
-ts = "ts/cli.ts:6398"
-note = "Alias `mv`. --dry-run, --code gate, per-error-code messages."
+status = "verified"
+ts = "ts/cli.ts:6533"
+rs = "rs/src/channel_write.rs rename"
+proof = "tests/parity/channel-files.test.ts"
+note = "Alias `mv`. Native. Proven by channel rename (13 cases), channel rename, sent (13), the rename case with -w and the one on a terminal: a bare name, an id, a permalink, --dry-run (no gate, no request but the lookups), a DM by handle or id and a group DM refused, unknown channels, conversations.info refused or nameless, a wrong code, the clock, and Slack's errors each with its own guidance (name_taken, invalid_name*, not_authorized, not_in_channel, is_archived, missing_scope, channel_not_found; others as they are). Handed back: a new name whose lower case the binary cannot be sure of (a capital Σ)."
 
 [[feature]]
 name = "channel invite"
-status = "missing"
-ts = "ts/cli.ts:6283"
-note = "--code gate; already_in_channel is not an error."
+status = "verified"
+ts = "ts/cli.ts:6418"
+rs = "rs/src/channel_write.rs invite"
+proof = "tests/parity/channel-files.test.ts"
+note = "Native. Proven by channel invite (14 cases), channel invite, sent (8) and channel invite and create --as-bot (8, and 2 sent): #name, an id labelled from conversations.info, a DM labelled with the person, #G…, @handles and U/W ids, a wrong, empty (a wrong code here) or doubled --code, auth.test failing, the clock, an unknown channel or person, a name without @, already_in_channel not an error, each refusal as `✗ invite failed: …`, a rate limit with no time to wait. A missing_scope on a method SCOPE_FOR_METHOD does not list reads `token lacks the the required scope` (friendlySlackError, ts/cli.ts:1224): a TypeScript bug, copied; for the owner. Handed back: an @handle whose lower case the binary cannot be sure of (a capital Σ)."
 
 [[feature]]
 name = "user ls"
-status = "missing"
-ts = "ts/cli.ts:6488"
-note = "Group alias `usr`. --limit/-n 200, --filter/-f, --format text|jsonl|yaml, --json, --external (Slack Connect people via shared channels); marks guests and external users."
+status = "verified"
+ts = "ts/cli.ts:6622 (inline handler); ts/slack.ts:1223 listUsers"
+rs = "rs/src/user.rs ls, answer_ls; rs/src/tz.rs local_zone"
+proof = "tests/parity/channels-users.test.ts"
+note = "Group alias `usr`; `ls`/`list`. Native with --limit/-n, --filter/-f (name, real name or email, lower-cased past ASCII), --format text|jsonl|yaml, --json and --external (Slack Connect people found through the shared channels' members, skipping what cannot be read); guests, single-channel guests and external people marked, a person's zone shown unless it is the local one. Proven by `parity: user ls` (27 cases; `TZ=Asia/Calcutta` checks bun's different zone names on Linux and macOS, which the binary follows) and the no-JSON, yargs, @who and terminal cases. With TZ unset the local zone comes from the /etc/localtime link on Linux, which no case compares; on macOS see `user ls / user get on macOS without TZ`. Handed back: a limit that is not a whole number, an option given twice, an uncertain lower case, a member id that is not a string, a TZ with a leading `:`, set by a dotenv file or unknown to bun, and the shared cases under `search <query>`."
 
 [[feature]]
 name = "user get"
+status = "verified"
+ts = "ts/cli.ts:6731 (inline handler); ts/slack.ts:1058 resolveUserId"
+rs = "rs/src/user.rs get, answer_get; rs/src/resolve.rs resolve_user_id"
+proof = "tests/parity/channels-users.test.ts"
+note = "`@handle  ID`, then name, email, phone, title, and the zone unless it is the local one; the user as resolveUserId takes it (`U…` with or without `@`, me, you or your own handle, a name in users.list, a Slack Connect partner from the DM scan). Proven by `parity: user get, and resolveUserId` (17 cases) and the no-JSON, @who and installed cases. The local zone as for `user ls`. Handed back: a user_id from auth.test that is not a string, a zone bun does not know, and the hand-backs of `target forms`."
+
+[[feature]]
+name = "user ls / user get on macOS without TZ"
 status = "missing"
-ts = "ts/cli.ts:6597"
+ts = "ts/cli.ts:6699 + ts/cli.ts:6756 (Intl's local zone)"
+rs = "rs/src/tz.rs local_zone; rs/src/user.rs"
+note = "To leave out a zone that is the local one, both need the local zone's name as bun gives it. With TZ set the binary answers from bun's recorded names (rs/src/tznames.rs, rs/src/tznames_macos.rs); without TZ it reads the /etc/localtime link on Linux and hands back on macOS. So on macOS without TZ, the usual setup there, `user ls` in text and `user get` go to the JavaScript whenever a listed person has a zone, which Slack gives nearly everyone; `user ls --json` and `--format yaml` stay native. The same happens on Linux where /etc/localtime is not a link into a zoneinfo directory. No case covers either: the runner sets TZ unless a case removes it."
 
 [[feature]]
 name = "tail [target]"
-status = "missing"
-ts = "ts/tail.ts + dispatch ts/cli.ts:8860"
-note = "Polling follow: --since, --thread, --watch-thread, --me, --interval (ms, 60000), --timeout, --exit-on-message."
+status = "verified"
+ts = "ts/tail.ts:221 cmdTail; ts/cli.ts:9099 dispatch"
+rs = "rs/src/tail.rs; rs/src/realtime.rs"
+proof = "tests/parity/realtime.test.ts"
+note = "Polling follow: --since, --thread, --watch-thread, --me, --interval (ms, 60000), --timeout, --exit-on-message. Proven by `parity: tail` (28 cases) and the four tail cases of `parity: main's diagnostics in the realtime commands`, on Linux and macOS: usage and preflight errors, a rate-limit back-off, every filter, and SIGINT (exit 0) sent half a second after a line is printed. Each case ends by --timeout, --exit-on-message or that one SIGINT within a few polls; pagination after a long pause (5 × --interval), a run of hours and a second signal are covered by no case. Hands back for an option given twice, an --interval below 0 or past 2^31-1 ms, a mention id the TypeScript's RegExp cannot hold, and a non-string auth.test user_id; once a line has reached stdout such a hand-back ends it with exit 1 and a note to rerun with SLACK_HUB_NO_NATIVE=1 (Rust-only). An invalid --timeout is reported as `Invalid --since format` (a TypeScript bug, copied; for the owner)."
 
 [[feature]]
 name = "tail: RTM WebSocket mode (--no-rtm to poll)"
-status = "missing"
-ts = "ts/rtm.ts + ts/slack.ts:1330 clientBoot"
-note = "Used when the token is a desktop session (xoxc + cookie)."
+status = "verified"
+ts = "ts/rtm.ts:170 tailRTMImpl; ts/slack.ts:1443 clientBoot; ts/tail.ts:321"
+rs = "rs/src/tail.rs mod rtm; rs/src/ws.rs"
+proof = "tests/parity/realtime.test.ts"
+note = "Used when the token is a desktop session (xoxc + cookie) and none of --since, --timeout, --exit-on-message, --no-rtm is given: client.boot's WebSocket, three tries 2 s apart, then polling. Proven by `parity: tail over RTM` (6 cases, Linux and macOS): messages and a ping answered over three connections then polling, SIGINT while connected, a refused socket, client.boot failing, and --no-rtm / --since polling. The mock's socket is ws://; the wss:// (TLS) socket Slack really hands out is covered by no case. A frame that is JSON `null` prints JavaScriptCore's TypeError text (`RTM message error: null is not an object (evaluating 'data.type')`), copied with no case (a TypeScript bug, copied; for the owner)."
 
 [[feature]]
 name = "stream --grep"
+status = "verified"
+ts = "ts/stream.ts:674 runStream; ts/cli.ts:8934 dispatch"
+rs = "rs/src/stream.rs; rs/src/jsre.rs; rs/src/realtime.rs"
+proof = "tests/parity/realtime.test.ts"
+note = "All channels the identity is in, threads included. --ignore-case, --channel, --replies-to, --json, --once (exit 0 matches / 2 none / 3 failure), --since, --interval, --thread-window, --thread-scan, --calls-per-min, --as-user (default identity is the bot). Proven by `parity: stream` (39 cases) and three cases of `parity: main's diagnostics in the realtime commands`, on Linux and macOS: --once scans with each option, skipped, fatal, retried and rate-limited reads, and two polling runs ended by SIGTERM or SIGINT a second after a match (exit 0, state saved); more than a cycle or two of polling, --thread-scan's rotation, pacing past the first ten calls, unlimited retries without --once, SIGHUP and a second signal are covered by no case. A --grep that does not compile (its error is JavaScriptCore's), `\\u{…}` without the u flag, and an --interval or --reconcile past 2^31-1 ms hand back (-i with a non-ASCII pattern has its own entry); a hand-back after a line reached stdout ends it with exit 1 (Rust-only, as for tail). Bad --interval, --thread-window, --thread-scan and --reconcile values are reported as `Invalid --since format` (a TypeScript bug, copied; for the owner)."
+
+[[feature]]
+name = "stream -i with a non-ASCII --grep (or a \\u / \\x escape)"
 status = "missing"
-ts = "ts/stream.ts + dispatch ts/cli.ts:8695"
-note = "All channels the identity is in, threads included. --ignore-case, --channel, --replies-to, --json, --once (exit 0 matches / 2 none / 3 failure), --since, --interval, --thread-window, --thread-scan, --calls-per-min, --as-user (default identity is the bot)."
+ts = "ts/cli.ts:8963"
+rs = "rs/src/stream.rs grep_regex"
+note = "Handed back to the JavaScript: with -i the binary does not trust its case folding past ASCII, so `slack stream -e 'デプロイ' -i` (or any -i pattern with a \\u or \\x escape) is answered by the TypeScript. `parity: long-running commands handed back to the JavaScript` checks the hand-back."
 
 [[feature]]
 name = "stream: relay doorbell mode"
-status = "missing"
-ts = "ts/relay.ts + ts/stream.ts"
-note = "WebSocket to the relay with SSE fallback, resumable by seq/epoch; SLACK_RELAY_URL, SLACK_RELAY_TOKEN, SLACK_RELAY_TRANSPORT; --no-relay, --reconcile, --reactions."
+status = "verified"
+ts = "ts/relay.ts:125 relaySubscriber; ts/stream.ts:555 ringBell"
+rs = "rs/src/relay.rs; rs/src/ws.rs; rs/src/stream.rs"
+proof = "tests/parity/realtime.test.ts"
+note = "WebSocket to the relay with SSE fallback, resumable by seq/epoch; SLACK_RELAY_URL, SLACK_RELAY_TOKEN, SLACK_RELAY_TRANSPORT; --no-relay, --reconcile, --reactions. Used only as the bot, and never with --once or --as-user (that case is in `parity: stream`). Proven by `parity: stream over the relay` (8 cases, Linux and macOS, each ended by SIGTERM once a line is printed): a bell read, printed and acked, reactions and --json reactions, a refused WebSocket falling back to SSE, SSE resuming from the saved seq/epoch, a refused token disabling the relay, an abnormal close and one reconnect, a hello with a gap. The relay is the mock's ws:// and http:// endpoints; wss:// and https://, the 25 s pings, the 70 s idle reconnect, acks batched at 32, back-off over several reconnects and the 2,000-bell backlog are covered by no case."
 
 [[feature]]
 name = "stream --inbox (deliver matches to subscribing .slack-hub/ inboxes)"
-status = "missing"
-ts = "ts/inbox.ts deliver + ts/cli.ts:8832"
+status = "partial"
+ts = "ts/inbox.ts:72 deliver; ts/cli.ts:9076 onMatch"
+rs = "rs/src/inbox.rs deliver; rs/src/stream.rs; rs/src/redact.rs"
+note = "Native. One case (`parity: stream`, \"stream --inbox: a match lands in the subscribing scope's inbox\") proves a top-level match written, redacted (the bot token masked by its value), into a registered scope subscribing its channel and into one that `auto_subscribe`s it, which gains a `t-<ts>` alias. Covered by no case: a thread reply delivered through a thread alias, a match already in inbox/ or archived/ (skipped), delivery of a relay bell's message, the `inbox delivery failed` message. A registry, settings or inbox file the YAML reader does not prove (a broken settings.yml in any registered scope among them) ends the stream with exit 1 after the match is printed, where the TypeScript reports `inbox delivery failed` and goes on (Rust-only)."
 
 [[feature]]
 name = "stream cursor file ($XDG_STATE_HOME/slack-hub/stream/<key>.json, --state)"
-status = "missing"
-ts = "ts/cli.ts:8798 + ts/stream.ts"
-note = "One per identity + grep + channels; makes the stream resumable (at-least-once)."
+status = "verified"
+ts = "ts/stream.ts:289 loadState; ts/stream.ts:310 saveState; ts/stream.ts:318 acquireLock; ts/cli.ts:9037"
+rs = "rs/src/stream.rs"
+proof = "tests/parity/realtime.test.ts"
+note = "One per identity + grep + channels (+ --replies-to); makes the stream resumable (at-least-once), with a `<file>.lock` holding the pid. Proven by about a dozen cases of `parity: stream` (the name from a regex with a slash, a class and an escape, XDG_STATE_HOME, a legacy slack-term state dir, --state read and rewritten, a state of another identity or shape, a lock held by a live pid or a stale one taken over, the state saved on SIGTERM and SIGINT) and the relay's seq/epoch in it (`parity: stream over the relay`). An empty --state, and a state file that JSON.parse rejects (its error is JavaScriptCore's), cannot be read, is not UTF-8 or holds channels as an array, hand back."
 
 [[feature]]
 name = "download <ref> [dest]"
-status = "missing"
-ts = "ts/cli.ts:5899 cmdDownload + dispatch ts/cli.ts:8294"
+status = "verified"
+ts = "ts/cli.ts:5915 cmdDownload + ts/cli.ts:5910 parseFileId + dispatch ts/cli.ts:8533"
+rs = "rs/src/files.rs download, cmd_download; rs/src/api.rs raw_get"
+proof = "tests/parity/channel-files.test.ts"
+note = "Native on Linux and macOS: an F-id (any case) or a file permalink, files.info, the bytes fetched with the token (and the cookie, whatever the token), written to dest, into dest when it is a directory (the name's basename), else to the file's own name; then `✓ Downloaded name (size) → path`. Proven by `parity: download` (29 cases, every byte written compared, statuses with node's reason phrases, no answer), `-w: download with a desktop session` and a terminal case, all run with the hand-back trace on. Without dest the file's name is used as a path, so a name like `../x` is written outside the working directory (a TypeScript bug, copied; for the owner). Handed back (4 routes): a write that fails (a missing directory), a file: URL, an answer that redirects (bun follows it), a gzip-encoded body."
 
 [[feature]]
 name = "files ls"
-status = "missing"
-ts = "ts/cli.ts:5609 cmdFilesList + dispatch ts/cli.ts:8162"
-note = "--limit/-l 100, --type/-t, --channel/-c, --user/-u, --format text|jsonl, --json."
+status = "verified"
+ts = "ts/cli.ts:5625 cmdFilesList + dispatch ts/cli.ts:8401; ts/slack.ts:460 filesList"
+rs = "rs/src/files.rs ls, answer_ls"
+proof = "tests/parity/channel-files.test.ts"
+note = "`ls`/`list`. Native with --limit/-l (any finite number; a negative one drops from the end, as slice does), --type/-t, --channel/-c (any target form), --user/-u, --format text|jsonl and --json: files.list 200 a page until the limit or the last page, `id  type  size  name` lines or one JSON object each. Proven by `parity: files ls` (19 cases) and `-w: files ls --as-user`, run with the hand-back trace on. Handed back: an option given twice (`--type a --type b`), and the shared cases under `search <query>`."
 
 [[feature]]
 name = "lists <ref> (read a Slack List's rows)"
-status = "missing"
-ts = "ts/cli.ts:5678 cmdLists + dispatch ts/cli.ts:8272"
-note = "--limit/-l 100, --format text|jsonl, --json, --as-bot (public API instead of the user session)."
+status = "verified"
+ts = "ts/cli.ts:5694 cmdLists + dispatch ts/cli.ts:8511; ts/slack.ts:535 listRecords; ts/slack.ts:491 slackListsItemsList"
+rs = "rs/src/lists.rs read; rs/src/session.rs list_records"
+proof = "tests/parity/session-apis.test.ts"
+note = "Native: a list URL or F-id; its rows through the desktop session's lists.records.list, 200 a page up to --limit/-l, or with --as-bot through the public slackLists.items.list with the bot token; `RecID  col=value | …` lines across the cell shapes, or the raw records with --format jsonl/--json. Proven by `parity: lists reads` (11 cases) and 2 of `parity: session APIs, more` (paging by cursor), run with the hand-back trace on. A missing_scope on the session path reads `token lacks the the required scope` (friendlySlackError's fallback; a TypeScript bug, copied; for the owner). Handed back: an option given twice, and the shared cases under `search <query>`."
 
 # ───────────────────────────── Sending ─────────────────────────────
 
 [[feature]]
 name = "send <target> <message>"
-status = "missing"
-ts = "ts/cli.ts:2471 cmdSend + dispatch ts/cli.ts:6662"
-note = "Handed back to the JavaScript. The first Rust version, which ran only without a package root, is kept in rs/src/legacy.rs but no longer reached; it differed as follows. Both post chat.postMessage with text plus one markdown block, and both have --channel-id and --user-id. Different or absent in Rust: the confirm flag is --confirm, not --code (see the gate); the target must start with # or @ (TS also takes raw ids, permalinks and aliases); success prints `✓ Sent (ts: …)` where TS prints `✓ Sent: <permalink>`; an empty message is not refused; none of TS's other flags (--as-bot, --broadcast, --no-mentions, --to, --any-thread, --json, --fix-urls, --allow-url-adjacent); no sent-log record or message metadata. Rust runtime errors print as `Error: …`; TS maps Slack error codes to guidance."
+status = "verified"
+ts = "ts/cli.ts:2475 cmdSend + ts/cli.ts:6058 runSend + dispatch ts/cli.ts:6797"
+rs = "rs/src/send.rs; rs/src/gate.rs; rs/src/guards.rs; rs/src/target.rs; rs/src/resolve.rs"
+proof = "tests/parity/send.test.ts"
+note = "Native on Linux and macOS. Proven by tests/parity/send.test.ts: send's confirm gate (17 cases), send, confirmed (12: the post with its markdown block, `✓ Sent: <permalink>` or `(ts: …)`, Slack's refusals as friendlySlackError words them, an answer that is not JSON), send's destinations (15: #name case-insensitively, raw ids, --channel-id, --user-id, @user's existing DM, no DM, an alias of the .slack-hub/ scope), send's command lines, as yargs reads them (31) and send's gate on a terminal (1); the text, the warnings and stdin have their own entries. Handed back before anything is sent (send states handed back, 7 cases): --channel-id, --user-id or --to given twice, a language pack whose choice_patterns is an object, an auth.test whose user_id is not a string, a member name whose lower case is uncertain (see the mention entry) and a recipient zone the tz databases disagree on (see the quiet-hours entry). --as-bot, the write refusals, aliases and the sent log: see --as-bot / SLACK_BOT_TOKEN, write refusals, aliases as targets, and sent log and message attribution."
 
 [[feature]]
 name = "confirm-hash safety gate (--code)"
-status = "missing"
-ts = "ts/cli.ts:1267 requireCode + ts/cli.ts:1167 safetyCode"
-note = "Handed back to the JavaScript. The first Rust version, which ran only without a package root, is kept in rs/src/legacy.rs but no longer reached; it differed as follows. Rust gates only `send`, and differently: flag --confirm (TS --code on every gated command); hash = sha256(last 5 plain channel messages as ts:text + message), TS = sha256(channel id, thread ts, last message text, message as it will post, acting user id) so a code is bound to destination and identity; Rust prints the preview only when stderr is a terminal, TS always prints it on stdout; messages are `Rerun with --confirm=` / `Confirm hash mismatch. Expected:` vs `Rerun with --code=` / `Code mismatch (got …, expected …)`. Absent: the From: identity line, the destination label, thread-tail preview, terminal-control stripping of names. TS gates: send, reply, outbox flush, ask, poll, edit, tick, delete, upload, schedule send/rm, pinlog new/set/note, channel create/rename/invite, drafts edit/delete, todos add/done/edit/rm, lists create/add/set/share."
+status = "verified"
+ts = "ts/cli.ts:1274 requireCode + ts/cli.ts:1174 safetyCode + ts/cli.ts:1531 fromLine"
+rs = "rs/src/gate.rs; rs/src/delete.rs code_of/confirms"
+proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts; tests/parity/channel-files.test.ts; tests/parity/session-apis.test.ts"
+note = "Native in every gated command of this section: the preview and the clock line on stdout, `Code mismatch (got …, expected …)` and `Rerun with --code=…` on stderr, exit 1; the code is the first 4 hex digits of sha256 over the destination, the text and the acting user id. Proven by each command's gate block and its 'confirmed' block: send and reply (send.test.ts, send-family.test.ts), edit, tick, delete, schedule send and rm (send-family.test.ts), upload and channel create/rename/invite (channel-files.test.ts), drafts edit and delete (session-apis.test.ts); covered are a wrong code, --code given twice (never matches), an empty --code (a wrong code for the channel commands, none elsewhere, as in the TypeScript), auth.test failing (`(unknown — auth.test failed)`), `[as bot]` in the From line, and bun's red stderr on a terminal. ask, poll, outbox flush, pinlog, todos and lists use the same rs/src/gate.rs: see their entries."
 
 [[feature]]
 name = "send: thread replies (#chan:<ts>, @user:<ts>, message permalink)"
-status = "missing"
-ts = "ts/cli.ts:1327 parseTargetThread"
-note = "Handed back to the JavaScript. The first Rust version, which ran only without a package root, is kept in rs/src/legacy.rs but no longer reached; it differed as follows. Rust replies in a thread only through a --thread <ts> flag that TS does not have. TS reads the thread from the target: `#chan:<ts>` (Slack ts or ISO), or a message permalink (its ?thread_ts, else the message itself). Rust accepts neither form. TS also previews the thread's last 3 messages in the gate."
+status = "verified"
+ts = "ts/cli.ts:1334 parseTargetThread + ts/cli.ts:1299 splitRefTs + ts/slack.ts:1081 parseSlackPermalink + preview ts/cli.ts:2717"
+rs = "rs/src/target.rs; rs/src/send.rs; rs/src/gate.rs thread_msg_line/thread_parent_line"
+proof = "tests/parity/send.test.ts"
+note = "Native. The thread comes from the target: `#chan:<ts>` or `@user:<ts>` (a Slack ts or an ISO stamp with its fraction), or a message permalink (its ?thread_ts, else the message itself). Proven by send's 'gate: a thread reply previews the thread' (the parent line and the last 3 messages, THREAD REPLY), 'a thread of people, off a terminal by id' and its terminal twin in send's gate on a terminal (people named through users.info only on a terminal, since 3b47513), 'a thread nobody could read', 'a message permalink is that message's thread', 'an ISO thread ts', 'dest: a bad ISO ts', and the thread_ts posted in send, confirmed. No send case uses `@user:<ts>`; the same parsing is proven through react's '@alice:<ts> is the DM'."
 
 [[feature]]
 name = "send --broadcast (also send to channel)"
-status = "missing"
-ts = "ts/slack.ts:491 send"
+status = "verified"
+ts = "ts/slack.ts:611 send (reply_broadcast)"
+rs = "rs/src/send.rs post_message"
+proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts"
+note = "Native. Proven by 'sent: a thread reply with --broadcast' (reply_broadcast after thread_ts), 'sent: --broadcast at top level is not sent' and reply's 'replied: --broadcast'."
 
 [[feature]]
 name = "send --json (one JSON line: ok, channel, ts, thread_ts, permalink)"
-status = "missing"
-ts = "ts/cli.ts:2733"
+status = "verified"
+ts = "ts/cli.ts:2749"
+rs = "rs/src/send.rs"
+proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts"
+note = "Native. Proven by 'sent: --json', 'sent: --json in a thread, no permalink' (thread_ts, no permalink key), 'sent: --json twice is --json', reply's 'replied: --json', and the shapes `--json true`, `--no-json` and `--json=false` in send's command lines."
 
 [[feature]]
 name = "send --to <permalink> / --any-thread (refuse a reply in the wrong thread)"
-status = "missing"
-ts = "ts/cli.ts:6680 + ts/cli.ts:1393 messagePlace"
+status = "verified"
+ts = "ts/cli.ts:6814 + ts/cli.ts:1400 messagePlace + ts/scope.ts:468 threadMismatch"
+rs = "rs/src/send.rs to_check/message_place/thread_mismatch; rs/src/reply.rs"
+proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts"
+note = "Native. Proven by send --to (7 cases: another thread refused with exit 2, the same thread goes on, a top-level message nobody answered (thread_not_found), --any-thread skips the check, a --to that is no message, a permalink target read too, the check made before the empty-message refusal) and reply's 7 --to cases (--to alone or with stdin, agreeing and disagreeing destinations, --any-thread/--anyThread, a --to that is no message). Handed back: --to given twice."
 
 [[feature]]
 name = "message from stdin (- as the message)"
-status = "missing"
-ts = "ts/cli.ts:2864 isStdinArg"
-note = "send, reply, outbox add; pinlog reads state with --file -."
+status = "verified"
+ts = "ts/cli.ts:2880 isStdinArg + ts/cli.ts:2885 stdinText + ts/cli.ts:6064 + ts/cli.ts:7095"
+rs = "rs/src/escapes.rs; rs/src/send.rs; rs/src/reply.rs"
+proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts"
+note = "send and reply: `-` as the message (or the empty string yargs makes of a lone `-` while the arguments hold one) reads all of stdin as UTF-8, a BOM dropped, bad bytes as U+FFFD, trailing whitespace trimmed; escapes apply to it too. Native. Proven by send's stdin and empty messages (8 cases) and reply's 3 stdin cases; when a send or reply that has read stdin then hands back, the binary puts the text back on fd 0 for the JavaScript (stdin survives a hand-back; reply's stdin survives a hand-back). A piped text that is exactly `-` makes reply read stdin a second time and refuse an empty message (ts/cli.ts:7095 then 6064; case 'reply: stdin that is `-` itself'): a TypeScript bug, copied; for the owner. outbox add and pinlog's --file -: see their entries."
 
 [[feature]]
 name = "@handle → <@USERID> mention encoding (--no-mentions)"
-status = "missing"
-ts = "ts/format.ts:123 encodeMentionsDetailed"
-note = "On by default for send, reply, edit, ask, poll. ASCII handles and CJK full names (one trailing honorific allowed); workspace list, then channel members for Slack Connect guests; ambiguous or unresolved names stay text and are reported; a Mentions block in the gate preview."
+status = "verified"
+ts = "ts/format.ts:123 encodeMentionsDetailed + ts/format.ts:249 mentionWarnings"
+rs = "rs/src/mentions.rs; rs/src/jsre.rs"
+proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts"
+note = "Native, as far as send's, reply's and edit's cases prove it (ask and poll use the same code: see their entries). Proven by send's 10 'mentions:' cases (ASCII handles, @here looked up like any name, an email, no one and ambiguous, a Slack Connect guest from the channel's members, members or users.list unreadable, a CJK name with an honorific, --no-mentions, users.list in pages) with the gate's Mentions block, reply's '--fix-urls and --no-mentions', and edit's 'mentions', '--no-mentions' and '--as-bot' (looked up on the user token; edit warns with a plain `warn:` line, not red on a terminal). Handed back before anything is sent when a name to compare holds a character whose lower case the binary cannot be sure bun gives alike (a capital Σ, Glagolitic, Adlam, Latin Extended-D and a few other blocks, code points the recorded Unicode table leaves unassigned): a message with an @token hands back in a workspace where any member's name has one (send states handed back: 'a name with a capital sigma to compare')."
 
 [[feature]]
 name = "untagged-mention warning"
-status = "missing"
-ts = "ts/format.ts:361 findUntaggedMentions"
-note = "Warns when a member is named in plain text (山田さん, `Hi Alice`) without a tag; skipped for thread participants and the DM counterpart."
+status = "verified"
+ts = "ts/format.ts:361 findUntaggedMentions + ts/cli.ts:2625"
+rs = "rs/src/mentions.rs; rs/src/send.rs"
+proof = "tests/parity/send.test.ts"
+note = "send and reply. Native. Proven by send's 6 'lint:' cases: a name with an honorific (山田さん), a greeting and a salutation, not for the DM's other member, not for a thread's participants, a tagged name not linted, and --no-mentions --as-bot, where users.list is read with the bot's token (`args.mentionToken ?? token`). A member name whose lower case is uncertain hands back, as for mentions."
 
 [[feature]]
 name = "URL boundary guard (--allow-url-adjacent, --fix-urls)"
-status = "missing"
-ts = "ts/urlGuard.ts"
-note = "Refuses a bare URL that Slack's autolinker would cut wrongly because text is glued before or after it (send, reply, edit, ask, poll, schedule send, pinlog, upload comment, drafts, outbox flush); --allow-url-adjacent only warns; --fix-urls (send, reply, edit) wraps it as <url>."
+status = "verified"
+ts = "ts/urlGuard.ts:121 guardUrlBoundaries + ts/urlGuard.ts:188 fixUrlBoundaries"
+rs = "rs/src/urlguard.rs"
+proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts; tests/parity/channel-files.test.ts; tests/parity/session-apis.test.ts"
+note = "Native, with no hand-back of its own. Proven by send's 7 'url guard:' cases (glued before, non-ASCII after, --allow-url-adjacent, trailing punctuation only warns, --fix-urls, code spans and <url|label>, after an escape), reply's 3, edit's 4 (checked after the mentions; --fix-urls), schedule send's 2 (the raw text), upload's 3 (--comment) and drafts new's 4 (there only text running on after the URL is refused). The write-text corpus (tests/parity/write-text.json) is compared with the Rust by `cargo test` (rs/src/write_text.rs), in CI by the `Rust unit tests on macOS` job (176 tests passed in run 47095543704); the parity suite checks that bun still gives the records. ask, poll, pinlog and outbox flush: see their entries."
 
 [[feature]]
 name = "escape sequences in message arguments (backslash-n, backslash-t, and the ¥ spellings)"
-status = "missing"
-ts = "ts/escapes.ts"
+status = "verified"
+ts = "ts/escapes.ts:32 unescapeArg + ts/cli.ts:2521"
+rs = "rs/src/escapes.rs"
+proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts"
+note = "send and reply turn backslash-n and backslash-t (and ¥n, ¥t) into a newline and a tab and a doubled lead into one, before the URL guard, the mentions and the hash; edit and schedule send do not. Native. Proven by 'gate: escapes become line breaks', 'stdin: escapes in it too', 'url guard: after an escape', 'sent: every kind of character in the body' and edit's 'no escapes'. ask, poll and pinlog's reasons use the same function: see their entries."
 
 [[feature]]
 name = "self-DM warning"
-status = "missing"
-ts = "ts/cli.ts:2430 isSelfDmChannel"
+status = "verified"
+ts = "ts/cli.ts:2434 isSelfDmChannel + ts/cli.ts:2507"
+rs = "rs/src/gate.rs is_self_dm_in/is_self_dm_channel; rs/src/guards.rs"
+proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts; tests/parity/channel-files.test.ts"
+note = "send, reply, schedule send and upload warn on stderr (never blocking) when the destination is your own DM, however it was addressed; --as-bot is exempt for send and schedule send. Native. Proven by 'self-DM: @me', 'self-DM: by channel id', 'as-bot: a DM to yourself is not warned about', schedule send's 'a DM to yourself' (its own wording, suggesting --as-bot) and upload's 'to yourself'. ask and poll: see their entries."
 
 [[feature]]
 name = "unreplied warning (last message is yours; SLACK_UNREPLIED_WARN=0 turns it off)"
-status = "missing"
-ts = "ts/cli.ts:2628"
+status = "verified"
+ts = "ts/cli.ts:2642"
+rs = "rs/src/send.rs; rs/src/guards.rs"
+proof = "tests/parity/send.test.ts"
+note = "send and reply: when the destination's last message (the thread's last, or the channel's last of any subtype) is the acting user's or the acting bot's, four lines on stderr suggest `slack edit` with its permalink (else the `#C…:<ts> --channel-id` form). Native. Proven by send's 4 'unreplied:' cases (the permalink form, the --channel-id form, SLACK_UNREPLIED_WARN=0, the bot's own last message)."
 
 [[feature]]
 name = "duplicate-reply warning (82% similar to a message already in the thread)"
-status = "missing"
-ts = "ts/cli.ts:2664 + ts/cli.ts:1570 textSimilarity"
+status = "verified"
+ts = "ts/cli.ts:2678 + ts/cli.ts:1574 textSimilarity + ts/cli.ts:1562 normalizeForDup"
+rs = "rs/src/guards.rs"
+proof = "tests/parity/send.test.ts"
+note = "Thread replies of send and reply: the thread message most like the text (Dice coefficient of UTF-16 bigrams after normalizeForDup), at 82% or more, is named on stderr. Native. Proven by 'duplicate: near-identical in the thread' (100%) and 'duplicate: close'; textSimilarity is also in the write-text corpus (compared by `cargo test` on macOS in CI). Handed back when the text or a thread message holds a character whose lower case the binary cannot be sure of (a capital Σ, …)."
 
 [[feature]]
 name = "quiet-hours notice in confirm previews"
-status = "missing"
-ts = "ts/quietHours.ts"
-note = "Recipient's zone for DMs, else SLACK_QUIET_TZ (default Asia/Tokyo); SLACK_QUIET_START / SLACK_QUIET_END (23 / 8). For schedule send, judged at the delivery time."
+status = "verified"
+ts = "ts/quietHours.ts:35 quietHoursNotice + ts/cli.ts:1256 recipientTzFor"
+rs = "rs/src/quiet.rs; rs/src/quiet_zones.rs; rs/src/quiet_zones_macos.rs; rs/src/gate.rs clock_line/recipient_tz"
+proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts; tests/parity/channel-files.test.ts; tests/parity/session-apis.test.ts"
+note = "Every gate prints `🕐 <en-GB time> (<zone>, recipient|sender — recipient's timezone unknown)`, plus a QUIET HOURS line between SLACK_QUIET_START and SLACK_QUIET_END (23, 8); the zone is a DM recipient's Slack tz (users.info, cached in cache.json as `tz:U…`, `?` for none or a bot), else SLACK_QUIET_TZ (Asia/Tokyo); a zone Intl refuses prints no line. Native; proven on Linux and macOS by send's clock (3), send's 4 'dest:' zone cases, schedule send's 2 (judged at post_at) and the clock cases of delete, upload, channel invite/create/rename and drafts edit. Which names bun accepts is a table recorded from bun by rs/quiet.gen.mjs (rs/src/quiet_zones.rs from bun's own ICU 78.3; rs/src/quiet_zones_macos.rs from Apple's ICU 78.1, recorded on a Mac by .github/workflows/bun-tables.yml), the time is jiff's tz database, and 'the quiet-hours zones recorded from bun' re-checks the table against the bun at hand on both systems; a bun whose ICU takes a name the table lacks would print a line where the binary prints none. Handed back: Africa/Casablanca and Africa/El_Aaiun, whose rules jiff and bun's ICU disagree on (send states handed back: 'a recipient in a zone whose rules the binary does not share')."
 
 [[feature]]
 name = "choice-question hint (suggests `slack ask`)"
-status = "missing"
-ts = "ts/choiceHint.ts"
-note = "Patterns come from the language packs."
+status = "verified"
+ts = "ts/choiceHint.ts:20 choiceQuestionLang + ts/choiceHint.ts:28 choiceHint + ts/cli.ts:2480"
+rs = "rs/src/guards.rs; rs/src/locales.rs; rs/src/jsre.rs"
+proof = "tests/parity/send.test.ts"
+note = "send and reply, without --code; the patterns come from the language packs (the package's locales/, overridden by .slack-hub/locales/), read at run time. Native. Proven by send's 9 'hint:' cases: prose with (yes/no), (a) … (b) …?, Japanese, not inside code, not with --code, an override that adds a pattern, choice_patterns given as a string (its characters) or holding non-strings (their String()), a broken override pattern skipped. Handed back: a pack whose choice_patterns is an object (send states handed back)."
 
 [[feature]]
 name = "secret masking in confirm previews"
-status = "missing"
-ts = "ts/format.ts:478 maskSecrets"
-note = "Runs of 32+ token characters in other people's quoted messages are cut to 4 characters."
+status = "verified"
+ts = "ts/format.ts:478 maskSecrets + ts/cli.ts:2729 + ts/cli.ts:1544"
+rs = "rs/src/gate.rs mask_secrets"
+proof = "tests/parity/send.test.ts"
+note = "In send's and reply's previews, the channel's last message and each thread line show a run of 32 or more of [A-Za-z0-9_-] as its first 4 characters, `…` and how many were masked. Native. Proven by 'gate: a long last message with a secret', 'gate: the last message by a bot, masked and cut' and the thread cases whose root holds an `sk-` key. todos' and ask's previews use the same function: see their entries."
 
 [[feature]]
 name = "reply"
-status = "missing"
-ts = "ts/cli.ts:6836 + ts/cli.ts:1351 resolveReplyTarget"
-note = "Thread-only send with the directory's prefix: alias | permalink | #chan:<ts> | bare ts in settings' channel; --to, --any-thread, --prefix, --as-bot, --json, --code; refusals under restrict_to_subscriptions."
+status = "verified"
+ts = "ts/cli.ts:7075 + ts/cli.ts:1358 resolveReplyTarget + ts/scope.ts:449 applyPrefix"
+rs = "rs/src/reply.rs; rs/src/send.rs run_send"
+proof = "tests/parity/send-family.test.ts"
+note = "Native, then send's pipeline. Proven by reply (38 cases), reply, confirmed (3) and reply's stdin survives a hand-back: an alias, a permalink (its thread), #chan:<ts>, a bare ts in settings' channel, --to alone or with a destination (exit 2 on a mismatch), the scope's prefix and --prefix (a `[lane]` tag kept once, '' for none, only the prefix refused), settings' as_bot, the restrict_to_subscriptions refusals (7), --fix-urls, --no-mentions, the URL guard, --code given twice, --json and --broadcast. Handed back: --prefix given twice (the send family's states handed back), and whatever send hands back. Settings files and aliases: see .slack-hub/ directory scope and settings.yml."
 
 [[feature]]
 name = "edit <target> <newText>"
-status = "missing"
-ts = "ts/cli.ts:1676 cmdEdit + dispatch ts/cli.ts:7761"
-note = "--code gate, --as-bot, --no-mentions, --fix-urls, --channel-id; refuses an edit that breaks an ask/poll message unless --force; keeps the lane prefix."
+status = "verified"
+ts = "ts/cli.ts:1680 cmdEdit + ts/cli.ts:6007 runEdit + dispatch ts/cli.ts:8001"
+rs = "rs/src/edit.rs; rs/src/delete.rs as_bot_target; rs/src/ask/tick.rs keep_lane_prefix"
+proof = "tests/parity/send-family.test.ts"
+note = "Native. Proven by edit's gate (32 cases), edit, confirmed (9) and edit on a terminal (1): the preview (Editing as, Original message, Replacing with), the lane tag kept, mentions and --no-mentions, no escapes, several lines, the URL guard and --fix-urls, a message not there, no ts (exit 2), an ISO ts, an ask or poll whose new text no longer reads back refused unless --force (and then posted without blocks), --as-bot (the bot's DM for @user, mentions on the user token), --channel-id, restrict_to_subscriptions, chat.update with metadata (once more without when Slack refuses it) and a sent-log row of kind edit. Slack's errors reach yargs' .fail without friendlySlackError, as in the TypeScript (plan appendix B11). In a restricted scope a target without a ts is refused in messagePlace's words, `--to needs a message permalink …` (ts/cli.ts:1414; case 'edit: restricted, no ts'): a TypeScript bug, copied; for the owner. Handed back: --channel-id given twice, a language pack whose ask entries are not strings."
 
 [[feature]]
 name = "tick <target> [n]"
-status = "missing"
-ts = "ts/tick.ts + dispatch ts/cli.ts:7776"
+status = "verified"
+ts = "ts/tick.ts:18 tickText + ts/tick.ts:39 keepLanePrefix + dispatch ts/cli.ts:8016"
+rs = "rs/src/edit.rs tick; rs/src/ask/tick.rs"
+proof = "tests/parity/send-family.test.ts"
+note = "Native (runEdit with the item ticked, no mentions). Proven by tick's gate (11 cases) and tick, confirmed (2): several open items (exit 2: name one), item n, already ticked (exit 0, no request), no such item, a fraction, nothing to tick, the one open item (`:white_large_square:` too), a poll refused, --channel-id, --as-bot, and the update logged as an edit."
 
 [[feature]]
 name = "delete <target>"
-status = "missing"
-ts = "ts/cli.ts:1790 cmdDelete + dispatch ts/cli.ts:7787"
-note = "--code gate, --as-bot, --channel-id."
+status = "verified"
+ts = "ts/cli.ts:1794 cmdDelete + dispatch ts/cli.ts:8027"
+rs = "rs/src/delete.rs"
+proof = "tests/parity/send-family.test.ts"
+note = "Native. Proven by delete's gate (20 cases) and delete, confirmed (4): the preview with the message read back, the clock, wrong and doubled --code, a permalink's channel or a DM labelled from conversations.info, --channel-id, a message not there, no ts (exit 2), --as-bot (the bot's DM for @user; --channel-id opens none; @nobody; no bot token; a bad ISO ts), chat.delete and Slack's refusals in Slack's words (no friendlySlackError, plan appendix B11, as in the TypeScript). Handed back: --channel-id given twice."
 
 [[feature]]
 name = "react <target> <emoji>"
-status = "missing"
-ts = "ts/cli.ts:2369 cmdReact + dispatch ts/cli.ts:7990"
-note = "--remove, --channel-id. No confirm gate."
+status = "verified"
+ts = "ts/cli.ts:2373 cmdReact + ts/slack.ts:743 reactionAdd + dispatch ts/cli.ts:8230"
+rs = "rs/src/react.rs"
+proof = "tests/parity/send-family.test.ts"
+note = "Native; no confirm gate. Proven by react (23 cases): #chan:<ts>, a permalink, an ISO ts, @user:<ts> (the DM), one colon taken off each end, a number as the emoji, --remove, --channel-id, no ts (exit 2), Slack's errors as friendlySlackError words them, a desktop token's cookie, and (new since e315b19) a bot token refused with not_in_channel in a public channel joins it and reacts once more (not a user token, not a DM). Handed back only for an option given twice."
 
 [[feature]]
 name = "upload <target> <file..>"
-status = "missing"
-ts = "ts/cli.ts:5534 cmdUpload + ts/slack.ts:1279 uploadFile"
-note = "--title, --comment, --code gate, --as-bot, --channel-id, --user-id; thread targets."
+status = "verified"
+ts = "ts/cli.ts:5550 cmdUpload + ts/slack.ts:1392 uploadFile + dispatch ts/cli.ts:8366"
+rs = "rs/src/files.rs upload; rs/src/writers.rs fmt_size"
+proof = "tests/parity/channel-files.test.ts"
+note = "Native on Linux and macOS. Proven by upload (22 cases), upload, sent (18) and the upload cases of 'channel writes and files with -w' and '… on a terminal': one file or a batch, --title, a thread, a permalink's thread, an alias, --channel-id, --user-id, a DM to yourself, a file not there, --comment's URL guard (the comment on the first file only), --as-bot, a desktop token's cookie, files.getUploadURLExternal, the bytes POSTed, files.completeUploadExternal and every failure on the way. Under --as-bot the preview's From line lacks `[as bot]` (fromLine without asBot, ts/cli.ts:5592 and 5599): a TypeScript bug, copied; for the owner. Handed back (channel writes and files handed back): a path that is a directory or cannot be read, --title or --channel-id given twice, an upload URL that is not a string or whose scheme fetch answers itself."
 
 [[feature]]
 name = "schedule send"
+status = "verified"
+ts = "ts/cli.ts:5401 cmdScheduleSend + ts/cli.ts:5360 parsePostAt + ts/cli.ts:5373 fmtPostAt + dispatch ts/cli.ts:7878"
+rs = "rs/src/schedule.rs; rs/src/tz.rs; rs/src/postat_zones.rs; rs/src/postat_zones_macos.rs; rs/src/tznames.rs; rs/src/tznames_macos.rs"
+proof = "tests/parity/send-family.test.ts"
+note = "Native. Proven by schedule send's gate (34 cases on Linux, 33 on macOS) and schedule send, confirmed (7): --at as an ISO date (UTC), a date-time (local), Z, an offset, a space for the T, a Unix ts; the local time shown in Tokyo, Stockholm (CET/CEST), New York, Kolkata, UTC and the Azores; a thread, a permalink's thread, an alias, --channel-id/--user-id said in the preview, a DM to yourself, the clock at post_at, an empty message, unparsable and out-of-range times, the URL guard, --as-bot (the bot's DM, its note, the reminder to pass --as-bot to ls/rm). The zone's short name comes from tables recorded from bun (rs/postat.gen.mjs, rs/tz.gen.mjs, with macOS twins recorded on a Mac), re-checked against the bun at hand on both systems. Handed back before anything is sent: a local zone with two names for one offset or with rules the tz databases disagree on (Europe/Istanbul, Europe/Minsk, Europe/Kaliningrad, Europe/Simferopol, Asia/Amman, Asia/Damascus, Asia/Famagusta, Africa/Tripoli, Africa/Casablanca, Africa/El_Aaiun), a TZ the recorded names lack or set from a dotenv file, TZDIR set, a post time before 2000 or from 2041 on, a local time a DST change skips or repeats, --at given twice, and on Linux without TZ an /etc/localtime that is not a link (without TZ and with the link it is native: 'the machine's own zone', Linux only). macOS without TZ and --at forms beyond ISO 8601 have their own entries."
+
+[[feature]]
+name = "schedule send and todos --due on macOS without TZ (the machine's own zone)"
 status = "missing"
-ts = "ts/cli.ts:5385 cmdScheduleSend + dispatch ts/cli.ts:7638"
-note = "--at (ISO or Unix ts), --code gate, --as-bot, --channel-id, --user-id."
+ts = "ts/cli.ts:5373 fmtPostAt + ts/cli.ts:5360 parsePostAt"
+rs = "rs/src/tz.rs local_zone; rs/src/schedule.rs; rs/src/todos.rs"
+note = "Without TZ, bun on macOS takes the machine's zone from Apple's ICU, which the binary does not ask, so every `schedule send` (the gate shows the post time in the local zone, and a confirmed send computes it too) hands back to the JavaScript, before any request. This is the ordinary case on a Mac; the parity cases all set TZ (TZ=Asia/Tokyo by default), so what is native on macOS is the TZ-set case only. Proven to reach the JavaScript by the macOS-only case 'hand-back: schedule send in the machine's own zone, on macOS' (tests/parity/send-family.test.ts, the send family's states handed back). `todos add` and `todos edit` with --due hand back there in the same way, since their gate shows the due time in the local zone (rs/src/todos.rs, fmt_post_at); no case runs them without TZ."
+
+[[feature]]
+name = "schedule send --at in forms other than ISO 8601 or a Unix ts"
+status = "missing"
+ts = "ts/cli.ts:5360 parsePostAt"
+rs = "rs/src/schedule.rs parse_post_at"
+note = "parsePostAt passes anything but a 10+ digit Unix ts to `new Date(at)`, which reads far more than ISO 8601 (`Dec 25 2026 10:00`, `2026/12/25 10:00`, `12/25/2026`, an offset without its colon such as `+0900`, a time without minutes). The binary reads only `YYYY-MM-DD`, `YYYY-MM-DD[T ]HH:mm[:ss[.sss]]` with `Z`, `±HH:MM` or nothing, the Unix ts, and a text with no digit (refused as the TypeScript does); any other --at hands back before any request. The option's help asks for 'ISO datetime or Unix ts'. Proven to reach the JavaScript by 'hand-back: schedule send --at a date JavaScript reads its own way' (tests/parity/send-family.test.ts)."
 
 [[feature]]
 name = "schedule ls"
-status = "missing"
-ts = "ts/cli.ts:5474 cmdScheduleList + dispatch ts/cli.ts:7706"
+status = "verified"
+ts = "ts/cli.ts:5490 cmdScheduleList + dispatch ts/cli.ts:7946"
+rs = "rs/src/schedule.rs ls"
+proof = "tests/parity/send-family.test.ts"
+note = "Alias `list`. Native. Proven by schedule ls (13 cases): one line per message (id, ISO time, [channel], the first line cut at 80 code units), none, no list at all, --channel-id, --target, --as-bot (the bot token; --target @user opens the bot's DM, --channel-id opens none, @nobody, no bot token), Slack's refusal. `schedule ls <target>` fails with Unknown argument because the positional is declared but not in the command string (plan appendix B6; case 'schedule ls: a target as a positional'): a TypeScript bug, copied; for the owner. Handed back: a scheduled_messages that is not a list, an entry that is not an object or whose text is not a string."
 
 [[feature]]
 name = "schedule rm"
-status = "missing"
-ts = "ts/cli.ts:5502 cmdScheduleRm + dispatch ts/cli.ts:7727"
+status = "verified"
+ts = "ts/cli.ts:5518 cmdScheduleRm + dispatch ts/cli.ts:7967"
+rs = "rs/src/schedule.rs rm"
+proof = "tests/parity/send-family.test.ts"
+note = "Native. Proven by schedule rm's gate (6 cases) and schedule rm, confirmed (3): the preview (Channel, ID, --channel-id said), --as-bot @user (the bot's DM), @nobody, an unknown channel, a thread target passed whole to the channel lookup, chat.deleteScheduledMessage and its refusal. Nothing of its own hands back."
 
 [[feature]]
 name = "drafts ls"
-status = "missing"
-ts = "ts/cli.ts:908 cmdDrafts + dispatch ts/cli.ts:8390"
-note = "Also the default of `drafts`. --all/-a. Desktop session token only (internal API)."
+status = "verified"
+ts = "ts/cli.ts:915 cmdDrafts + dispatch ts/cli.ts:8630"
+rs = "rs/src/drafts.rs ls; rs/src/session.rs"
+proof = "tests/parity/session-apis.test.ts"
+note = "Also the default of `drafts`; alias `list`; --all/-a. Desktop session token only (drafts.list, internal API). Native. Proven by 7 cases of drafts reads (none pending, --all with none, the pending ones labelled #channel/@person, -a with [SENT], drafts under `messages`, the session's auth.test failing, drafts.list refused with the session-token hint) and 'drafts -w <profile>' in session APIs, more. The mention lookups never send the -w profile's cookie (plan appendix B12), as in the TypeScript. Handed back: a draft text with a `<@…>` id the TypeScript makes a RegExp of (session APIs handed back)."
 
 [[feature]]
 name = "drafts new"
-status = "missing"
-ts = "ts/cli.ts:8398 + ts/slack.ts:1197 createDraft"
-note = "Alias `save`."
+status = "verified"
+ts = "ts/cli.ts:8638 + ts/slack.ts:1310 createDraft"
+rs = "rs/src/drafts.rs new; rs/src/session.rs create_draft"
+proof = "tests/parity/session-apis.test.ts"
+note = "Alias `save`. Native. Proven by drafts writes and gates (8 'drafts new' cases: no text (usage, exit 2), the URL guard on the after side only, --allow-url-adjacent, links and labels, no id back, an unknown channel, Slack's refusal) and 'drafts new: words that look like numbers'. It posts with no confirm gate, unlike drafts edit/delete (plan appendix B14): TypeScript behaviour, copied; for the owner."
 
 [[feature]]
 name = "drafts get"
-status = "missing"
-ts = "ts/cli.ts:1139 cmdDraftGet"
+status = "verified"
+ts = "ts/cli.ts:1146 cmdDraftGet + dispatch ts/cli.ts:8657"
+rs = "rs/src/drafts.rs get"
+proof = "tests/parity/session-apis.test.ts"
+note = "Native. Proven by 5 'drafts get' cases in drafts reads (found, a numeric id with no times, a deleted one, a draft without an id as `undefined`, not found) and 'drafts get: a label lookup that fails'. A draft without last_updated_ts prints `updated: NaN-NaN-NaN NaN:NaN:NaN` (ts/cli.ts:1167): a TypeScript bug, copied; for the owner."
 
 [[feature]]
 name = "drafts edit"
-status = "missing"
-ts = "ts/cli.ts:8425"
-note = "Alias `update`. --code gate."
+status = "verified"
+ts = "ts/cli.ts:8665 + ts/slack.ts:1330 updateDraft"
+rs = "rs/src/drafts.rs edit"
+proof = "tests/parity/session-apis.test.ts"
+note = "Alias `update`. Native; --code gate on the draft's text. Proven by 3 'drafts edit' and 1 'drafts update' cases in drafts writes and gates (no text, the preview with the current draft, not found, auth.test failing), drafts gates with the clock (1), 'drafts edit: lines before and after' and drafts written (2: drafts.update, no id back)."
 
 [[feature]]
 name = "drafts delete"
-status = "missing"
-ts = "ts/cli.ts:8457"
-note = "Alias `rm`. --code gate."
+status = "verified"
+ts = "ts/cli.ts:8697 + ts/slack.ts:1377 deleteDraft"
+rs = "rs/src/drafts.rs delete"
+proof = "tests/parity/session-apis.test.ts"
+note = "Alias `rm`. Native; --code gate. Proven by 'drafts delete: the preview', 2 'drafts rm' cases (not found, a wrong code) and drafts written (2: drafts.delete, Slack's refusal)."
 
 # ───────────────────────────── ask and poll ─────────────────────────────
 
 [[feature]]
 name = "ask <target> <question> [choices..]"
-status = "missing"
-ts = "ts/cli.ts:3682 cmdAsk + ts/ask.ts + dispatch ts/cli.ts:7080"
-note = "Posts a question with choices pre-seeded as 1️⃣..🔟 reactions (ts/reactionSeed.ts, SLACK_REACTION_SEED_GAP_MS); requires an addressee tag; --body, --lang, --code gate, --as-bot, --channel-id, --user-id. The posted body is a wire format that collect reads back."
+status = "verified"
+ts = "ts/cli.ts:3698 cmdAsk + dispatch ts/cli.ts:7319; ts/ask.ts; ts/reactionSeed.ts"
+rs = "rs/src/ask/mod.rs; rs/src/ask/post.rs; rs/src/ask/model.rs; rs/src/ask/slack.rs"
+proof = "tests/parity/ask-poll.test.ts"
+note = "Proven by 'ask: the confirm gate' (40 cases: the addressee rules, @here/@channel/@everyone and <!here>, raw <@U> tags, unresolved and ambiguous tags, a 1:1 DM, a DM to yourself and tagging yourself from an agent, threads, permalinks, --body, --lang, --channel-id, --user-id, @ops identities, the clock line, a bot's last message masked), 'ask: arguments' (20) and 'ask: posting' (14, with the code: the post, the 1️⃣..🔟 and ➕ pills seeded in order, a pill or the marker that will not go on, a bot that joins the channel to seed them, the metadata retry, Slack's refusals), on Linux and macOS, each run so that a hand-back would show. Handler errors exit 3. The pause between pills (SLACK_REACTION_SEED_GAP_MS, 1100 ms by default) is off in every case. The gate, the URL guard, mention encoding and the sent-log row are shared: see confirm-hash safety gate (--code), URL boundary guard, @handle → <@USERID> mention encoding, sent log and message attribution. Handed back: a binary without its package (the ask copy is read from the package's locales/), a pack it cannot read as bun does, text with code points bun's Unicode does not assign."
+
+[[feature]]
+name = "ask --choices \"A|B\" (alias for the positional choices; --question and --target refused)"
+status = "verified"
+ts = "ts/ask.ts:889 askPositionalFlags; ts/cli.ts:6182 main"
+rs = "rs/src/middleware.rs ask_positional_flags, prelude; rs/src/ask/mod.rs"
+proof = "tests/parity/ask-poll.test.ts"
+note = "New since e315b19 (604ca5f). Taken out of the arguments after `ask` before yargs and before @who is applied, split on |, trimmed, added after the positional choices; --choices with no value, --question and --target exit 3. 15 cases in 'ask: --choices and --timeout' (repeated, split, `--choices=`, a value starting with -, after --, before --help, with @who, poll left alone). A TypeScript bug, copied; for the owner: --choices is taken out only when `ask` is the first word that does not start with -, so after an option with a value (`slack -w acme ask … --choices a|b`) yargs reads --choices as it did before the alias existed (case 'choices: an option before `ask` hides it (yargs then reads --choices)')."
 
 [[feature]]
 name = "ask --wait (block for the answer; exit codes 0/2/3/4/5/6/7; --json; --timeout)"
-status = "missing"
-ts = "ts/cli.ts:3461 askWaitForAnswer + ts/cli.ts:2790"
+status = "verified"
+ts = "ts/cli.ts:3477 askWaitForAnswer + ts/cli.ts:3152 askPoller + ts/cli.ts:2806 exit codes; ts/ask.ts:875 parseAskTimeout"
+rs = "rs/src/ask/wait.rs; rs/src/ask/mod.rs"
+proof = "tests/parity/ask-poll.test.ts"
+note = "'ask --wait' (20 cases, with the code) proves each outcome on the first look: a pill (exit 0, pills off, the ✅ rewrite), --json, a reply that picks a choice and later notes, a free-text reply (5), an ambiguous reply (4), nobody (2), two pills from one person and the invalid-ballot notice, a split, voided while waiting (6), ℹ️ with --explain-exit (7), a look that fails, a question in a thread, the sent-log marks, a refused ✅ rewrite. --timeout as a duration or `forever` (604ca5f) is proven by 4 cases in 'ask: --choices and --timeout' and 3 here ('(up to 2h)', '(up to forever)', 'no answer within 0.001s'). Not compared: the pace of later looks (φ-growing, 1 s up to 5 s, then 20 s), giving up after 8 failed looks in a row, Ctrl-C; no case takes a second look. After the post, a situation only the JavaScript could answer (an answer only bun's JSON.parse reads) ends with exit 1 and `slack: chat.postMessage was sent, but what followed can only be reported by the JavaScript…` instead (Rust-only, shared by every write)."
 
 [[feature]]
 name = "ask --waitFor <permalink> / ask collect <permalink> (--after cursor)"
-status = "missing"
-ts = "ts/cli.ts:4806 cmdAskWaitFor"
+status = "verified"
+ts = "ts/cli.ts:4822 cmdAskWaitFor + ts/cli.ts:4013 askFetchAt"
+rs = "rs/src/ask/wait.rs; rs/src/ask/mod.rs"
+proof = "tests/parity/ask-poll.test.ts"
+note = "'ask --waitFor / collect' (23 cases): already answered (notes on stderr and in --json, the answer reply skipped, --after), void and a hand-voided legacy question (exit 6), open with --timeout 0 (one look: a pill, nobody, the --json cursor, a DM's plain reply, a question in a thread, an overflow choice by number), the ℹ️ note posted once and never for a bot, an invalid-ballot notice taken down, as the bot, and the refusals (not an ask, addressed to nobody, not found, not a link, the read fails). The misuses of collect, --after and --as-bot are in 'ask: arguments'. Rare shapes hand back (an answered question whose recorded reply number is above 1000)."
 
 [[feature]]
 name = "ask --void / ask void <link..> (--reason, --superseded-by, --reask)"
-status = "missing"
-ts = "ts/cli.ts:4691 cmdAskVoid"
+status = "verified"
+ts = "ts/cli.ts:4707 cmdAskVoid + ts/cli.ts:4666 askApplyVoid + ts/cli.ts:4036 askLoadOwnOpen + --reask ts/cli.ts:7481"
+rs = "rs/src/ask/void.rs; rs/src/ask/mod.rs; rs/src/ask/post.rs"
+proof = "tests/parity/ask-poll.test.ts"
+note = "'ask --void: refusals and the gate' (11: the preview, not mine, answered, already void, not found, an unreadable layout, not an ask, --superseded-by not found, not a link, unreadable, a wrong code), 'ask --void' (6 with the code: the 🚫 rewrite and the pills off, replaced by a checked link, a refused rewrite, a 🚫 that will not go on, one of two refused, an unreadable layout), 'ask --reask: the gate' (5) and 'ask --reask' (2: posted, then the old one voided; the old one cannot be voided). A --reask whose read fails exits 1 with Slack's error, as yargs reports a throw outside the handler's try."
 
 [[feature]]
 name = "ask --edit <permalink>"
-status = "missing"
-ts = "ts/cli.ts:4074 cmdAskEdit"
+status = "verified"
+ts = "ts/cli.ts:4090 cmdAskEdit"
+rs = "rs/src/ask/edit.rs; rs/src/ask/mod.rs"
+proof = "tests/parity/ask-poll.test.ts"
+note = "'ask --edit: refusals and the gate' (10: the diff preview, no changes, new choices after a vote refused, before a vote with the thread read, --lang and --body, addressed to nobody, void, answered, not mine as the bot, an unresolved tag) and 'ask --edit' (4 with the code: the rewrite, the pills re-seeded, an old ❓ pill turned ➕, an invalid-ballot notice kept)."
 
 [[feature]]
 name = "ask --ls (--state, --stale, --channel, --limit, --json)"
-status = "missing"
-ts = "ts/cli.ts:4190 cmdAskLs"
+status = "verified"
+ts = "ts/cli.ts:4206 cmdAskLs; ts/sentlog.ts:348 querySent"
+rs = "rs/src/ask/ls.rs; rs/src/sentlog.rs"
+proof = "tests/parity/ask-bookkeeping.test.ts"
+note = "'ask --ls' (21 cases) on a seeded sent.sqlite: every state read with the user token and with a bot token, open by default, --json (age_h), --state, --stale as a duration and as an ISO date with the --void commands it prints, --channel by id and as typed, --limit (0 is 50, -1 is no limit), a failed read is unknown, the 100-character cut, a row from the future, --ls with --pending. A TypeScript bug, copied; for the owner (plan B9): the read creates sent.sqlite when there is none (case 'ls: no log yet (made, empty)'). Copied too: --limit 2.5 exits 1 with SQLite's `datatype mismatch`. Handed back: --stale in a form only Date.parse reads."
 
 [[feature]]
 name = "ask --pending (--since, --channel, --undelivered, --json)"
-status = "missing"
-ts = "ts/cli.ts:4336 cmdAskPending"
+status = "verified"
+ts = "ts/cli.ts:4352 cmdAskPending; ts/sentlog.ts:447 uncollectedAsks; ts/sentlog.ts:466 senderAlive"
+rs = "rs/src/ask/pending.rs; rs/src/sentlog.rs"
+proof = "tests/parity/ask-bookkeeping.test.ts"
+note = "'ask --pending' (19 cases: every outcome a look can have, --json, --undelivered, --channel, --since as a duration and a date, old and collected rows skipped, a rate-limited pass that says how many it skipped, a failed read, auth.test failing, a bot's ask read with the bot token, a question in a thread, a DM's other party, the refusals), 'ask --pending: is the asker alive' (6: `ps -o lstart=,comm=` against the time asked, the CLI's process name, no ps, the agent pid) and 'ask --pending: identities' (7: an ask recorded as @ops-bot read with its token, the identity found for an older row, a profile identity, an unknown one, a missing token). `ps` is a fake on PATH. 429s are never waited out. Handed back, proven by 'ask --pending: hands back what it cannot answer': --since in a form only Date.parse reads (`Dec 1 2026`)."
 
 [[feature]]
 name = "ask --pending --push / --watch (hand answers to the asking agent)"
+status = "verified"
+ts = "ts/cli.ts:4597 askPushAll + ts/cli.ts:4535 askPushWatch; ts/askPush.ts"
+rs = "rs/src/ask/push.rs; rs/src/ask/pending.rs; rs/src/ask/mod.rs"
+proof = "tests/parity/ask-bookkeeping.test.ts"
+note = "'ask --pending --push' (28 cases): `ay send <pid> --force` to the asker or a parent, then the collect run as a child (`slack ask --waitFor=… --timeout 0`, the binary itself; 'ask --pending --push: the collect is the binary's own', 3 cases with a package whose JavaScript only prints its arguments), free-text replies delivered but not collected, late tags, a gone asker's answer to the one live agent in its directory (with two there it stays undelivered; 75d7879), a push longer than 850 characters (answer and question) written whole to a private file under $XDG_STATE_HOME or ~/.local/state, slack-hub/ask-inbox (modes 700/600; 75d7879), the push lock, the legacy slack-term state directory, -w passed to the collect. `ay` is a fake (SLACK_HUB_AY). 'ask --pending --push --watch' (4) proves the first pass without a relay; each run is killed before the second, so later passes and the 2-minute retry after a 429 are not compared. Handed back: --watch with a relay (its own entry); an --interval past setTimeout's range (over 35,791 minutes)."
+
+[[feature]]
+name = "ask --pending --push --watch with a relay (SLACK_RELAY_URL / SLACK_RELAY_TOKEN)"
 status = "missing"
-ts = "ts/askPush.ts + ts/cli.ts:4519 askPushWatch"
-note = "Runs `ay send <pid>` / `ay ls --json` (SLACK_HUB_AY overrides the command); --interval; a push lock; rings from the relay."
+ts = "ts/cli.ts:4535 askPushWatch; ts/relay.ts:125 relaySubscriber"
+rs = "rs/src/ask/mod.rs lists"
+note = "Handed back whenever both variables are set (environment or dotenv): the binary has no relay subscriber for ask, so the JavaScript runs the whole watch, passes included. Proven by the route '--watch with a relay' in 'ask --pending: hands back what it cannot answer'. Anyone who set the relay up for stream or inbox gets this on every --watch."
 
 [[feature]]
 name = "ask --explain / --explain-exit (ℹ️ pill; SLACK_HUB_ASK_EXPLAIN)"
-status = "missing"
-ts = "ts/cli.ts:2811 + ts/ask.ts"
+status = "verified"
+ts = "ts/cli.ts:2834 askExplainDefault + ts/cli.ts:2827 ASK_EXIT_EXPLAIN; ts/ask.ts"
+rs = "rs/src/ask/post.rs; rs/src/ask/wait.rs; rs/src/ask/model.rs"
+proof = "tests/parity/ask-poll.test.ts; tests/parity/ask-bookkeeping.test.ts"
+note = "Gate cases (--explain, SLACK_HUB_ASK_EXPLAIN on, --no-explain over it), 'post: --explain adds ℹ️ last', 'wait: ℹ️ pressed, --explain-exit' (exit 7, one thread note), and in 'ask --waitFor / collect' the note posted once, not again when it is there, never for a bot; 'pending: every outcome' reports the request."
 
 [[feature]]
 name = "language packs for what ask posts (locales/en.json, ja.json; .slack-hub/locales overrides; --lang, SLACK_HUB_LANG)"
-status = "missing"
-ts = "ts/locales.ts"
-note = "Language is chosen from --lang, SLACK_HUB_LANG, the answerers' Slack locale, the question's language, the system locale, then ja. Packs are read from the installed package at run time and reloaded on change."
+status = "partial"
+ts = "ts/locales.ts; locales/en.json; locales/ja.json; ts/ask.ts:109 askResolveLang"
+rs = "rs/src/locales.rs; rs/src/ask/model.rs"
+note = "Native: the packs are read at run time from the installed package's locales/ and the nearest .slack-hub/locales/, as the TypeScript does. Proven: the shipped en and ja copy (every ask and poll case reads it from the package) and the choice of language in order (--lang, SLACK_HUB_LANG and its refusal, the answerers' Slack locale, the question's text, the system locale, the default: 7 cases in 'ask: the confirm gate', plus --lang on --edit). An override of choice_patterns is proven only through send's hint (tests/parity/send.test.ts) and an override pack through edit's parser (tests/parity/send-family.test.ts). Not compared: an override of the ask copy itself (`ask` keys in .slack-hub/locales/<lang>.json), and a pack edited during a long --wait or --watch, which the TypeScript re-reads by mtime and the binary read once at the start. Handed back: no package (the standalone binary), a pack whose choice_patterns cannot be iterated or whose ask entry is not a string, a placeholder naming an Object.prototype property."
+
+[[feature]]
+name = "ask and poll message format (what collect, --void, --edit and --results read back)"
+status = "verified"
+ts = "ts/ask.ts:360 askBuildText + ts/ask.ts:562 askParseMessage; ts/poll.ts:91 pollBuildText + ts/poll.ts:131 pollParseMessage"
+rs = "rs/src/ask/model.rs; rs/src/ask/poll_model.rs"
+proof = "tests/parity/ask-poll.test.ts"
+note = "The posted text is a wire format later commands parse. It is compared in the request bodies of every posting, ✅ and 🚫 rewrite, --edit and --close case, and read back from fixtures the test builds with ts/ask.ts and ts/poll.ts themselves (askBuildText, askBuildResolvedText, askBuildVoidText, applyInvalidNotice, pollBuildText, pollBuildClosedText). tests/parity/ask-model.json (1,555 records of the model functions, reply matching with NFKC included) is checked to be bun's by 'ask/poll model corpus'; the Rust side is compared against it in rs/src/ask/corpus.rs, a cargo test (ask::corpus::as_bun_gives_them) that passes in CI by the `Rust unit tests on macOS` job (176 tests passed in run 47095543704). Handed back: a reply with code points bun's Unicode does not assign (NFKC)."
 
 [[feature]]
 name = "poll / vote"
-status = "missing"
-ts = "ts/cli.ts:5038 cmdPoll + ts/poll.ts + dispatch ts/cli.ts:7446"
-note = "2..10 choices; --multi, --until, --body, --code gate, --as-bot. Errors exit 3."
+status = "verified"
+ts = "ts/cli.ts:5054 cmdPoll + dispatch ts/cli.ts:7686; ts/poll.ts"
+rs = "rs/src/ask/poll.rs; rs/src/ask/poll_model.rs"
+proof = "tests/parity/ask-poll.test.ts"
+note = "'poll: the gate' (13: the ballot preview, vote with --multi --until, an unresolved tag only a warning, 2..10 choices, no target, an empty question, a DM to yourself, a glued URL, --as-bot without a token, --results with --close or with a target, --no-notify) and 'poll: posting' (4 with the code: the marker, then the pills; as the bot; a marker that will not go on; the sent-log row of kind poll). Errors exit 3. Not compared: --as-bot with an @user target (the DM resolved with the bot token)."
 
 [[feature]]
 name = "poll --results / --close (--names, --no-notify)"
-status = "missing"
-ts = "ts/cli.ts:5218 cmdPollResults"
+status = "verified"
+ts = "ts/cli.ts:5234 cmdPollResults + ts/cli.ts:5182 pollFetch"
+rs = "rs/src/ask/poll.rs; rs/src/ask/poll_model.rs"
+proof = "tests/parity/ask-poll.test.ts"
+note = "'poll --results / --close' (15 cases): the tally and bars with the poster left out, invalid double votes and the notice written back, --names, --noNotify, multi with a deadline, the notice taken down, a notice that cannot be written, a closed poll, not a poll, not found, not a link, reactions.get refused, a poll in a thread, --close frozen into the message (📊 on, 🗳 off), as the bot, a refused rewrite. A TypeScript bug, copied; for the owner (plan B2): --no-notify cannot be used, yargs turns it into `notify` and .strict() refuses that (`Unknown argument: notify`, exit 1; case 'poll: --no-notify is not an option' in 'poll: the gate'); --noNotify works."
 
 # ───────────────────────────── Boards, tasks, lists ─────────────────────────────
 
 [[feature]]
 name = "pinlog new"
-status = "missing"
-ts = "ts/cli.ts:1932 cmdPinlogCreate + ts/pinlog.ts + dispatch ts/cli.ts:7853"
-note = "--file (- = stdin), --code gate, --as-bot (refused when -w names another workspace)."
+status = "verified"
+ts = "ts/cli.ts:1936 cmdPinlogCreate + dispatch ts/cli.ts:8093; ts/pinlog.ts"
+rs = "rs/src/pinlog.rs"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "'parity: pinlog new, the gate and its refusals' (42 cases: the preview with the other boards in the channel, over pages, and the JST footer; codes; the clock; a message, board id or permalink instead of a channel; --file from a file, --file=- from stdin, missing, empty, a directory, bytes that are not UTF-8; the URL guard; sizes past 40000; unknown channels; --as-bot, and -w naming the bot's workspace or another; a DM) and 'parity: pinlog new, confirmed' (16: posted, pinned, the reason in the thread; not pinned for want of pins:write; the HEAD refused, maybe landed, rate limited, not JSON, without a ts; the reason refused or maybe landed with the retry command; metadata and the sent-log row; quiet hours). The runner normalises the footer's minute. Handed back: a --file that cannot be read for another reason than ENOENT or EISDIR (EACCES)."
 
 [[feature]]
 name = "pinlog set"
-status = "missing"
-ts = "ts/cli.ts:2060 cmdPinlogUpdate + ts/readback.ts"
-note = "--file, --adopt, --code gate, --as-bot. Holds a per-board lock file under ~/.config/slack-cli/locks and reads the stored message back to check what Slack kept."
+status = "verified"
+ts = "ts/cli.ts:2064 cmdPinlogUpdate + dispatch ts/cli.ts:8128; ts/readback.ts; ts/pinlog.ts:162 acquireLock"
+rs = "rs/src/pinlog.rs; rs/src/readback.rs"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "'parity: pinlog set, the gate and its refusals' (27: the preview with the current HEAD, an unchanged state, not a board and --adopt, a hand-edited footer, #chan:ts and permalinks, a channel instead of a board, a missing or empty state or reason, --file, sizes, no message there, replies refused, the URL guard, the lock under ~/.config/slack-cli/locks held, a dead holder's lock broken, unreadable and empty locks young and old, a breaker's mutex, --as-bot) and 'parity: pinlog set, confirmed' (15: updated, read back and logged; the read-back not JSON, not returned, failed, or not matching (exit 3, shortcodes and links normalised as readback.ts does); not the author; maybe landed; the log line refused or maybe landed, with the `pinlog note` retry; the metadata rows; quiet hours; --file=-; --adopt). Handed back (route 'set: the locks directory is a file'): a lock that cannot be made or written; a new state with code points bun's Unicode does not assign."
 
 [[feature]]
 name = "pinlog note"
-status = "missing"
-ts = "ts/cli.ts:7930"
+status = "verified"
+ts = "ts/cli.ts:2064 cmdPinlogUpdate (log only) + dispatch ts/cli.ts:8170"
+rs = "rs/src/pinlog.rs"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "'parity: pinlog note, the gate' (4: the preview, an empty reason, not a board, a channel) and 'parity: pinlog note, confirmed' (2: logged with the HEAD untouched; refused). Shares set's lock and target forms."
 
 [[feature]]
 name = "pinlog get / show (--json)"
-status = "missing"
-ts = "ts/cli.ts:2234 cmdPinlogShow"
+status = "verified"
+ts = "ts/cli.ts:2238 cmdPinlogShow + dispatch ts/cli.ts:8191"
+rs = "rs/src/pinlog.rs"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "12 cases in 'parity: pinlog get, ls and pin': the HEAD and its log with authors (users.info once each; bots, hooks, unknown users), show with #chan:ts, --json, not a board (warned, shown anyway), every page and incomplete after 50, no HEAD, a channel, refused, an unknown #channel, --as-bot. Handed back (route 'get: a log entry with no ts'): a log reply without a ts, on which the TypeScript throws after printing the HEAD; also an author name that is not a string."
 
 [[feature]]
 name = "pinlog ls <channel>"
-status = "missing"
-ts = "ts/cli.ts:2314 cmdPinlogList"
+status = "verified"
+ts = "ts/cli.ts:2318 cmdPinlogList + dispatch ts/cli.ts:8203"
+rs = "rs/src/pinlog.rs"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "10 cases in 'parity: pinlog get, ls and pin': the boards (📌 when pinned in that channel), `list` by channel id, none in what was looked at, -n/--limit (500 by default; fractional and zero), paging, a board or a message instead of a channel, history refused."
 
 [[feature]]
 name = "pinlog pin (hidden recovery command)"
-status = "missing"
-ts = "ts/cli.ts:2341 cmdPinlogPin"
+status = "verified"
+ts = "ts/cli.ts:2345 cmdPinlogPin + dispatch ts/cli.ts:8215"
+rs = "rs/src/pinlog.rs"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "5 cases in 'parity: pinlog get, ls and pin': pinned, already pinned (exit 0), refused, a channel, an unknown channel."
 
 [[feature]]
 name = "todo ls"
-status = "missing"
-ts = "ts/cli.ts:708 cmdTodoLs + ts/todo.ts + dispatch ts/cli.ts:8021"
-note = "--state (open, untriaged, pending, doing, done, dropped, stuck), --in, --from, -n/--count 50, --json, --mine; hidden --shared kept for old scripts."
+status = "verified"
+ts = "ts/cli.ts:715 cmdTodoLs + ts/cli.ts:6156 runTodoLs + dispatch ts/cli.ts:8261; ts/todo.ts"
+rs = "rs/src/todo.rs; rs/src/search.rs"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "17 cases in 'parity: todo ls and mytodo ls': the query for each --state, with --mine, --in (#chan, @user) and --from, `list`, --json (no auth.test, nothing on stderr), -n/--count, names from todo.json, cache.json and --no-cache, auth.test failing, search refused, rate limits retried and given up (NODE_ENV=test, so no sleeps), a bot token falling back to a user profile. The listing is search's (see search <query>). The hidden --shared is accepted."
 
 [[feature]]
 name = "mytodo ls"
-status = "missing"
-ts = "ts/cli.ts:8109"
+status = "verified"
+ts = "ts/cli.ts:8355 dispatch + ts/cli.ts:6156 runTodoLs"
+rs = "rs/src/todo.rs"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "2 cases in 'parity: todo ls and mytodo ls' (ls; list --state doing --json) and 'not refused: todo ls inside an agent'. todo ls's code with hasmy:."
 
 [[feature]]
 name = "todo set <target> <state>"
-status = "missing"
-ts = "ts/cli.ts:735 cmdTodoSet + ts/todo.ts"
+status = "verified"
+ts = "ts/cli.ts:742 cmdTodoSet + dispatch ts/cli.ts:8273; ts/todo.ts:402 todoSet"
+rs = "rs/src/todo.rs"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "18 cases in 'parity: todo set, flag and doctor': from nothing, from another state (the old one removed), already there, others retired, a remove that fails (the warning), no or odd reactions, the add refused, reactions.get refused, no ts in the target, a bad ISO ts, --channel-id, a permalink, the channel from cache.json and --no-cache, an unknown channel, auth.test failing, todo.json names. Handed back (route 'todo set: reactions that are not a list'): a reactions.get answer whose reactions are not a list."
 
 [[feature]]
 name = "todo flag <target> <flag> (--remove)"
-status = "missing"
-ts = "ts/cli.ts:756 cmdTodoFlag + ts/todo.ts"
+status = "verified"
+ts = "ts/cli.ts:763 cmdTodoFlag + dispatch ts/cli.ts:8296; ts/todo.ts:447 todoFlag"
+rs = "rs/src/todo.rs"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "5 cases in 'parity: todo set, flag and doctor': flagged, --remove, already there (exit 1), no ts, a 429 retried."
 
 [[feature]]
 name = "todo doctor --in <#chan> (--fix, --limit)"
-status = "missing"
-ts = "ts/cli.ts:766 cmdTodoDoctor + ts/todo.ts"
+status = "verified"
+ts = "ts/cli.ts:773 cmdTodoDoctor + dispatch ts/cli.ts:8326; ts/todo.ts:493 todoDoctor"
+rs = "rs/src/todo.rs"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "12 cases in 'parity: todo set, flag and doctor': nothing to fix, findings with the text cut at 60 UTF-16 units, --fix (already_reacted tolerated, a failed add or remove reported per message), paging and the scan limit (fractional, zero), an empty page with a cursor, an unknown channel, history refused, no --in. A TypeScript bug, copied; for the owner (plan B10): --fix adds and removes reactions but is not in the write set, so the refusals inside an agent skip it (case 'not refused: todo doctor --fix inside an agent')."
 
 [[feature]]
 name = "todo emoji config (~/.config/slack-cli/todo.json)"
-status = "missing"
-ts = "ts/todo.ts:100"
+status = "verified"
+ts = "ts/todo.ts:110 loadTodoConfig"
+rs = "rs/src/todo.rs load_todo_config"
+proof = "tests/parity/pinlog-todo.test.ts"
+note = "'todo ls: names from todo.json' (marker, progress and flag names trimmed and stripped of colons; blank and non-string values ignored), 'a broken todo.json', 'todo.json is null' and 'todo set: todo.json names'. Handed back: JSON only JavaScript's JSON.parse reads (a lone surrogate escape, a number past f64)."
 
 [[feature]]
 name = "todos ls (Slack's To-dos tab)"
-status = "missing"
-ts = "ts/cli.ts:947 cmdTodos + ts/slackTodos.ts + dispatch ts/cli.ts:8318"
-note = "Also the default of `todos`. --filter todo|saved|completed|archived, --limit/-n 50, --json. Desktop session token only."
+status = "verified"
+ts = "ts/cli.ts:954 cmdTodos + dispatch ts/cli.ts:8558; ts/slackTodos.ts"
+rs = "rs/src/todos.rs; rs/src/session.rs"
+proof = "tests/parity/session-apis.test.ts"
+note = "'parity: todos ls' (23 cases) and 6 in 'parity: session APIs, more': none, --json, --filter saved, completed and archived, -n/--limit and its refusals (0, 1.5, given twice, negative; 1e21 shows all), the cookie sent only to the session API, auth.test failing or rate limited, label lookups failing or not JSON, paging and the 20-page note, the session refusing an xoxp token or wanting its cookie, other errors, an answer that is not JSON, sorted by due then newest, saved.list rate limits, a -w profile's token and cookie. Handed back (route in 'parity: session APIs handed back'): two undated items whose ts is not a number."
 
 [[feature]]
 name = "todos add"
-status = "missing"
-ts = "ts/cli.ts:1062 cmdTodosWrite + dispatch ts/cli.ts:8333"
+status = "verified"
+ts = "ts/cli.ts:1069 cmdTodosWrite + dispatch ts/cli.ts:8573"
+rs = "rs/src/todos.rs; rs/src/session.rs; rs/src/schedule.rs parse_post_at"
+proof = "tests/parity/session-apis.test.ts"
+note = "21 cases in 'parity: todos write gates', 1 in 'parity: todos write gates with the clock' and 3 in 'parity: todos writes': --due as Unix seconds and as ISO with and without Z, --saved, codes, already a to-do, done or saved (found in the third view), not checked past 1000 items, targets without a ts, a channel permalink, an ISO ts, an unknown channel, nothing readable, --due that is no date or given twice; written with and without --due. Handed back: --due in a form only Date.parse reads (`Nov 1 2026 18:00`), or a local time in a DST gap or fold."
 
 [[feature]]
 name = "todos done / complete (--undo)"
-status = "missing"
-ts = "ts/cli.ts:8346"
+status = "verified"
+ts = "ts/cli.ts:1069 cmdTodosWrite + dispatch ts/cli.ts:8586"
+rs = "rs/src/todos.rs; rs/src/session.rs"
+proof = "tests/parity/session-apis.test.ts"
+note = "4 cases in 'parity: todos write gates' (done; complete --undo; not a to-do; past 1000 items) and 2 in 'parity: todos writes' (done; --undo)."
 
 [[feature]]
 name = "todos edit (--due, --todo, --saved)"
-status = "missing"
-ts = "ts/cli.ts:8357"
+status = "verified"
+ts = "ts/cli.ts:1069 cmdTodosWrite + dispatch ts/cli.ts:8597"
+rs = "rs/src/todos.rs; rs/src/session.rs"
+proof = "tests/parity/session-apis.test.ts"
+note = "5 cases in 'parity: todos write gates' (--due ISO; nothing to edit; --no-todo; --due none --saved; --todo) and 2 in 'parity: todos writes' (--due none --todo; --due as Unix seconds). --due hands back in the forms todos add does."
 
 [[feature]]
 name = "todos rm / remove / delete"
-status = "missing"
-ts = "ts/cli.ts:8375"
+status = "verified"
+ts = "ts/cli.ts:1069 cmdTodosWrite + dispatch ts/cli.ts:8615"
+rs = "rs/src/todos.rs; rs/src/session.rs"
+proof = "tests/parity/session-apis.test.ts"
+note = "3 cases in 'parity: todos write gates' (rm; remove with auth.test failing; delete in a DM), 1 in 'parity: todos write gates with the clock' and 2 in 'parity: todos writes' (removed; Slack refuses)."
 
 [[feature]]
 name = "lists create"
-status = "missing"
-ts = "ts/cli.ts:5781 cmdListsCreate + ts/lists.ts"
-note = "--col name:type (repeatable), --todo, --code gate. All list writes use the bot token."
+status = "verified"
+ts = "ts/cli.ts:5797 cmdListsCreate + dispatch ts/cli.ts:8431; ts/lists.ts"
+rs = "rs/src/lists.rs; rs/src/session.rs"
+proof = "tests/parity/session-apis.test.ts"
+note = "7 cases in 'parity: lists gates' (the preview with --col types, select options and --todo; no columns; a primary that is not text; an unknown type; no bot token; a bot without lists:write; auth.test failing) and 3 in 'parity: lists written' (created, with its URL; no URL; Slack refuses). All list writes use the bot token."
 
 [[feature]]
 name = "lists add"
-status = "missing"
-ts = "ts/cli.ts:5807 cmdListsAdd"
+status = "verified"
+ts = "ts/cli.ts:5823 cmdListsAdd + dispatch ts/cli.ts:8450; ts/lists.ts"
+rs = "rs/src/lists.rs; rs/src/session.rs"
+proof = "tests/parity/session-apis.test.ts"
+note = "8 cases in 'parity: lists gates' (the preview with select, number, user, link and date cells; an unknown column; not an option; not a number; a column the CLI cannot write; --set without =; no schema; not a list) and 1 in 'parity: lists written'. A column schema the binary cannot read as the TypeScript does hands back."
 
 [[feature]]
 name = "lists set (--set column=value, --done)"
-status = "missing"
-ts = "ts/cli.ts:5834 cmdListsSet"
+status = "partial"
+ts = "ts/cli.ts:5850 cmdListsSet + dispatch ts/cli.ts:8469; ts/lists.ts"
+rs = "rs/src/lists.rs; rs/src/session.rs"
+proof = "tests/parity/session-apis.test.ts"
+note = "5 cases in 'parity: lists gates' (the preview with --done and --set; --no-done; nothing to set; --done on a list without a Completed column; a checkbox that is not true or false) and 1 in 'parity: lists written' (--done). Not compared: the write of --set cells alone (only its preview), so the plain `lists set <ref> <row> --set col=value` is proven only up to the gate."
 
 [[feature]]
 name = "lists share (--user, --channel, --level)"
-status = "missing"
-ts = "ts/cli.ts:5866 cmdListsShare"
+status = "partial"
+ts = "ts/cli.ts:5882 cmdListsShare + dispatch ts/cli.ts:8490"
+rs = "rs/src/lists.rs; rs/src/session.rs"
+proof = "tests/parity/session-apis.test.ts"
+note = "6 cases in 'parity: lists gates' (--user twice; --channel with --level owner; both kinds; neither; --channel --level read; --user --level owner) and 1 in 'parity: lists written' (--channel --level read). Not compared: the write with --user (only its preview), so sharing with a person is proven only up to the gate."
 
 # ───────────────────────────── Logs, diagnostics, agents ─────────────────────────────
 
 [[feature]]
 name = "sent [query]"
-status = "missing"
-ts = "ts/cli.ts:7568 + ts/sentlog.ts"
-note = "Reads only the local log; no token, no network. --channel, --since, --session, --cwd, --kind, --json, --count/-n 50."
+status = "verified"
+ts = "ts/cli.ts:7807 dispatch; ts/sentlog.ts:348 querySent; ts/cli.ts:1497 formatSentRow"
+rs = "rs/src/sent.rs; rs/src/sentlog.rs"
+proof = "tests/parity/outbox-sent.test.ts"
+note = "Reads only the local log; no token, no network. --channel, --since, --session, --cwd, --kind, --json, --count/-n 50. Proven by `parity: sent` (39 cases, Linux and macOS, the binary run with RUSTIFY_HANDBACK_TRACE so a hand-back would show), the log seeded with SQL and compared by its rows; every case runs with TZ=Asia/Tokyo, so the system zone (TZ unset) is covered by no case. Hands back for a --since only JavaScriptCore's date parser reads (`Jan 1 2026`, a fraction past milliseconds), a fractional --count, an option given twice, a blob or non-UTF-8 text in the log, and a TZ bun reads otherwise (POSIX rules, set from a dotenv file). Reading creates an empty sent.sqlite, and any failure to open the log is reported as `this runtime has no SQLite`: TypeScript bugs, copied; for the owner."
 
 [[feature]]
 name = "sent log and message attribution"
-status = "missing"
-ts = "ts/sentlog.ts"
-note = "Every send/ask/poll/edit is recorded in ~/.config/slack-cli/sent.sqlite (SLACK_HUB_SENT_DB) with pid, agent pid, host, cwd, git branch, agent CLI and session id, and stamped into Slack message metadata (event_type slack_hub_sent). SLACK_HUB_ATTRIBUTION=off turns both off."
+status = "verified"
+ts = "ts/sentlog.ts:301 recordSent; ts/sentlog.ts:138 captureAttribution; ts/sentlog.ts:186 attributionMetadata"
+rs = "rs/src/sentlog.rs; rs/src/attribution.rs"
+proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts; tests/parity/ask-poll.test.ts; tests/parity/pinlog-todo.test.ts"
+note = "Every send/ask/poll/edit is recorded in ~/.config/slack-cli/sent.sqlite (SLACK_HUB_SENT_DB) with pid, agent pid, host, cwd, git branch, agent CLI and session id, and stamped into Slack message metadata (event_type slack_hub_sent). SLACK_HUB_ATTRIBUTION=off turns both off. Proven as far as these cases exercise it: `parity: send with attribution and the sent log` (9 cases: the SLACK_HUB_AGENT_* overrides, AI_AGENT / CLAUDE_PID / CLAUDE_CODE_SESSION_ID, as the bot, SLACK_HUB_SENT_DB, a log that cannot be opened, metadata refused and the message posted without it, SLACK_HUB_ATTRIBUTION=No) and the rows that edit, tick, ask, ask --wait, poll and pinlog new/set leave. Covered by no case: a git branch (the runs are not in a git repository) and an agent CLI found up the process tree (CI has none)."
 
 [[feature]]
 name = "doctor (bot token can carry a two-way DM)"
-status = "missing"
-ts = "ts/botdoctor.ts + ts/cli.ts:5296 cmdDoctor"
-note = "The same diagnosis runs after every --as-bot DM."
+status = "verified"
+ts = "ts/botdoctor.ts:29 diagnoseBotMessaging + ts/botdoctor.ts:70 formatDiagnosis + ts/cli.ts:5312 cmdDoctor + dispatch ts/cli.ts:7858"
+rs = "rs/src/doctor.rs"
+proof = "tests/parity/send-family.test.ts; tests/parity/send.test.ts"
+note = "Native. Proven by doctor (9 cases): every scope, no reply scopes (exit 1), cannot send, no scopes reported and no bot id, bots.info refused, auth.test refused or rate limited, no bot token, a SLACK_BOT_TOKEN that is not xoxb-. The compact form after every --as-bot DM is proven by send's 3 'as-bot sent:' cases and schedule send's 'scheduled: as the bot' cases (to a DM, missing scopes; nothing for a channel). Nothing of its own hands back."
 
 [[feature]]
 name = "agent status <target> <status>"
-status = "missing"
-ts = "ts/agent.ts:114"
-note = "--title, --bot-token-env. Bot token only."
+status = "verified"
+ts = "ts/agent.ts:120; ts/cli.ts:6339 dispatch"
+rs = "rs/src/agent.rs"
+proof = "tests/parity/realtime.test.ts"
+note = "--title, --bot-token-env. Bot token only. Proven by `parity: agent status` (22 cases, Linux and macOS): every target form (id:ts, #channel:ts, permalink, ISO time, alias), the token and --title refusals, missing_scope, a failed rename, a rate limit, an answer that is not JSON. --title or --bot-token-env given twice hands back."
 
 [[feature]]
 name = "agent run <target> -- <command...>"
-status = "missing"
-ts = "ts/agent.ts:40 runAgent"
-note = "Heartbeat while the child runs (--every 300), --close, forwards signals, exits with the child's code or 128+signal."
+status = "verified"
+ts = "ts/agent.ts:40 runAgent; ts/agent.ts:128"
+rs = "rs/src/agent.rs; rs/src/realtime.rs"
+proof = "tests/parity/realtime.test.ts"
+note = "Heartbeat while the child runs (--every 300), --close, forwards SIGINT and SIGTERM, exits with the child's code or 128+signal. Proven by `parity: agent run` (21 cases, Linux and macOS): exit codes, a command that cannot start (127), a 2 s heartbeat and a failed one retried, the session or the final status failing, and SIGTERM / SIGINT sent to `slack` alone 100 ms after the command printed (passed on; exit 143 / 130). Covered by no case: the SIGKILL 5 s after a command ignores the signal, a second signal, Ctrl-C on a terminal (which reaches the command as well), a heartbeat at the default 300 s. A status write whose answer only the JavaScript can word is reported as `… was sent, but what followed can only be reported by the JavaScript` (Rust-only)."
 
 # ───────────────────────────── .slack-hub/ directory scope ─────────────────────────────
 
 [[feature]]
 name = ".slack-hub/ directory scope and settings.yml / settings.local.yml"
-status = "missing"
-ts = "ts/scope.ts"
-note = "Nearest .slack-hub/ walking up from the cwd, else ~/.config/slack-hub (SLACK_HUB_HOME). Keys: prefix, channel, as_bot, subscriptions, identities, restrict_to_subscriptions, auto_subscribe, nudge_after_min. Writes are tmp + rename under a lock file; a registry of scopes on the machine. YAML is parsed with Bun.YAML."
+status = "verified"
+ts = "ts/scope.ts:33 findScope; ts/scope.ts:200 readSettingsFile; ts/scope.ts:154 atomicWrite; ts/scope.ts:163 withFileLock; ts/scope.ts:399 registerScope"
+rs = "rs/src/settings.rs; rs/src/scope.rs; rs/src/yaml.rs"
+proof = "tests/parity/scope.test.ts; tests/parity/read.test.ts; tests/parity/outbox-sent.test.ts"
+note = "Nearest .slack-hub/ (or legacy .slack-term/) walking up from the cwd, else ~/.config/slack-hub (SLACK_HUB_HOME). Keys: prefix, channel, as_bot, subscriptions, restrict_to_subscriptions, owner, auto_subscribe, nudge_after_min (identities: see settings.yml). Writes are tmp + rename (mode 600) under a lock file (stale after 10 s, given up after 5 s), YAML as Bun.YAML.stringify writes it, plus a registry of scopes in <global>/scopes. Proven by the cases of scope.test.ts, outbox-sent.test.ts and `parity: read <alias>` on Linux and macOS, which compare every file left and its mode; yaml-stringify.json records what bun writes for 5,697 values, which `cargo test` compares rs/src/yaml.rs against, in CI by the `Rust unit tests on macOS` job (176 tests passed in run 47095543704). A file the YAML reader does not prove (anchors, tags, several documents, hex/octal numbers, infinities, raw control characters, or a broken file, whose error is bun's) hands the command back; an empty SLACK_HUB_HOME makes the global scope the working directory (a TypeScript bug, copied; for the owner)."
 
 [[feature]]
 name = "init [dir]"
-status = "missing"
-ts = "ts/scope.ts initScope + dispatch ts/cli.ts:6698"
+status = "verified"
+ts = "ts/scope.ts:132 initScope; ts/cli.ts:6936 dispatch"
+rs = "rs/src/alias.rs init; rs/src/scope.rs"
+proof = "tests/parity/scope.test.ts"
+note = "Creates inbox/, archived/, outbox/, sent/, .gitignore, README.md and settings.yml (--prefix, --channel, --as-bot) and registers the scope. Proven by `parity: init` (30 cases, Linux and macOS): absolute, relative and parent directories, a scope completed or already set up, a legacy .slack-term/, the registry rewritten, SLACK_HUB_HOME, stale and held locks, @bot. A registry that is a directory hands back. It demands a Slack token without calling Slack, and --prefix given twice writes a YAML list: TypeScript bugs, copied; for the owner."
 
 [[feature]]
 name = "alias ls"
-status = "missing"
-ts = "ts/cli.ts:6719"
+status = "verified"
+ts = "ts/cli.ts:6957; ts/scope.ts:265 listAliases"
+rs = "rs/src/alias.rs ls; rs/src/settings.rs"
+proof = "tests/parity/scope.test.ts"
+note = "Both files merged and sorted; --json. Proven by `parity: alias ls` (12 cases): no scope, an empty one, a parent's, the global one, a restricted one ignoring settings.local.yml. A settings file the YAML reader does not prove hands back. It demands a Slack token without calling Slack (a TypeScript bug, copied; for the owner)."
 
 [[feature]]
 name = "alias set"
-status = "missing"
-ts = "ts/cli.ts:6734"
-note = "--note, --shared, --dir."
+status = "verified"
+ts = "ts/cli.ts:6972; ts/scope.ts:350 setAlias"
+rs = "rs/src/alias.rs set; rs/src/scope.rs"
+proof = "tests/parity/scope.test.ts"
+note = "--note, --shared, --dir. Proven by `parity: alias set` (22 cases): a channel id, #name, #chan:ts, a reply's permalink naming its root, a permalink's thread_ts, an alias as the target, replacing one, --shared keeping settings.yml's comments, --dir, restricted and owned scopes, Slack's errors. Subscriptions written as a list, and --note given twice, hand back."
 
 [[feature]]
 name = "alias unset / rm"
-status = "missing"
-ts = "ts/cli.ts:6770"
+status = "verified"
+ts = "ts/cli.ts:7008; ts/scope.ts:370 unsetAlias"
+rs = "rs/src/alias.rs unset; rs/src/scope.rs"
+proof = "tests/parity/scope.test.ts"
+note = "Proven by `parity: alias unset` (15 cases): settings.local.yml rewritten (mode 600), the last alias, one not there (exit 2), one in settings.yml with and without --shared, restricted scopes and their owner, --dir, a held lock. Subscriptions written as a list hand back."
 
 [[feature]]
 name = "alias who <channel> <ts>"
-status = "missing"
-ts = "ts/cli.ts:6791"
-note = "Exit 2 when nobody subscribes."
+status = "verified"
+ts = "ts/cli.ts:7029; ts/scope.ts:433 whoSubscribes"
+rs = "rs/src/alias.rs who; rs/src/scope.rs"
+proof = "tests/parity/scope.test.ts"
+note = "Exit 2 when nobody subscribes. Proven by `parity: alias who` (5 cases): the registry's scopes (one gone, a legacy .slack-term/), the global one, thread and channel-only subscriptions, --json."
 
 [[feature]]
 name = "alias import <tsv>"
-status = "missing"
-ts = "ts/cli.ts:6805"
-note = "One-shot import of a legacy allowlist; a candidate for not porting."
+status = "verified"
+ts = "ts/cli.ts:7043"
+rs = "rs/src/alias.rs import; rs/src/scope.rs"
+proof = "tests/parity/scope.test.ts"
+note = "One-shot import of a legacy allowlist (<thread_ts> TAB <lane>) into each lane's settings.yml; --channel, --lane-dir <lane>=<dir>. Proven by `parity: alias import` (14 cases). --channel given twice hands back."
 
 [[feature]]
 name = "aliases as targets (read, send, reply, alias-named threads)"
-status = "missing"
-ts = "ts/scope.ts lookupAlias + ts/cli.ts:1340"
+status = "verified"
+ts = "ts/scope.ts:276 lookupAlias; ts/cli.ts:1334 parseTargetThread; ts/cli.ts:6353 read"
+rs = "rs/src/settings.rs lookup_alias; rs/src/target.rs; rs/src/read.rs"
+proof = "tests/parity/read.test.ts; tests/parity/send.test.ts; tests/parity/send-family.test.ts; tests/parity/channel-files.test.ts; tests/parity/realtime.test.ts; tests/parity/outbox-sent.test.ts"
+note = "A bare name that is an alias in the nearest scope (else the global one) stands for its channel or thread. Proven by `parity: read <alias>` (22 cases: a thread alias read as its thread, channel and DM aliases, nearest over global, settings.local.yml over settings.yml, a restricted scope, the legacy .slack-term/) and single cases for send, reply, schedule send, upload, agent status, alias set and outbox flush. An unquoted thread_ts (which YAML reads as a number) is dropped, so the alias names only its channel, as the TypeScript does on purpose (ts/scope.ts:192)."
 
 [[feature]]
 name = "inbox ls"
-status = "missing"
-ts = "ts/inbox.ts + dispatch ts/cli.ts:6893"
+status = "verified"
+ts = "ts/cli.ts:7131; ts/inbox.ts:125 listInbox"
+rs = "rs/src/inbox.rs ls"
+proof = "tests/parity/scope.test.ts"
+note = "Pending messages by ts; --json. Proven by `parity: inbox ls` (7 cases). An inbox file the YAML reader does not prove, or several entries whose ts are not numbers, hand back. In --json an entry's own `file` key replaces the file's path (a TypeScript bug, copied; for the owner)."
 
 [[feature]]
 name = "inbox listen"
-status = "missing"
-ts = "ts/cli.ts:6903"
-note = "--timeout 3600, --new-only, --thread, --alias, --from."
+status = "partial"
+ts = "ts/cli.ts:7141"
+rs = "rs/src/inbox.rs listen"
+note = "--timeout 3600, --new-only, --thread, --alias, --from; polls inbox/ every 500 ms. Native; `parity: inbox listen` (12 cases, Linux and macOS) proves what is pending when it starts, every filter, --timeout 0, 1 and -5, and no token (demanded though it never calls Slack: a TypeScript bug, copied; for the owner). No case adds an inbox file while it listens, which is what it is for, nor runs it to its default 3600 s or ends it with a signal. An inbox file the YAML reader does not prove hands back, or once a line was printed ends it with exit 1 (Rust-only); its lines share inbox ls's `file` key bug."
 
 [[feature]]
 name = "inbox nudge (--eyes, --as-bot, --json; exit 1 when anything is overdue)"
-status = "missing"
-ts = "ts/cli.ts:6933 + ts/inbox.ts overdue"
+status = "verified"
+ts = "ts/cli.ts:7171; ts/inbox.ts:190 overdue; ts/inbox.ts:196 markNudged"
+rs = "rs/src/inbox.rs nudge"
+proof = "tests/parity/scope.test.ts"
+note = "Proven by `parity: inbox nudge` (22 cases, Linux and macOS): the wait measured from each file's mtime against nudge_after_min (default 30; fractional), --eyes reacting once and recording nudged_at (already_reacted counted as done, Slack's refusals reported), the user's session and cookie, --as-bot and settings' as_bot, @bot (see slack @<who>), the middleware's refusals. An inbox file the YAML reader does not prove hands back."
 
 [[feature]]
 name = "done <ref..>"
-status = "missing"
-ts = "ts/cli.ts:6969 + ts/inbox.ts markDone"
+status = "verified"
+ts = "ts/cli.ts:7207; ts/inbox.ts:130 markDone"
+rs = "rs/src/inbox.rs done"
+proof = "tests/parity/scope.test.ts"
+note = "Proven by `parity: done` (7 cases): by ts, file name, name without .yml, path and the end of a path; one not there (exit 2); no archived/. An inbox file the YAML reader does not prove hands back."
 
 [[feature]]
 name = "outbox add"
-status = "missing"
-ts = "ts/cli.ts:6988 + ts/inbox.ts addOutbox"
+status = "verified"
+ts = "ts/cli.ts:7226; ts/inbox.ts:163 addOutbox"
+rs = "rs/src/outbox.rs add; rs/src/redact.rs"
+proof = "tests/parity/outbox-sent.test.ts"
+note = "Writes outbox/<ISO time>-<pid>.yml ({to, text, in_reply_to}), the text redacted first; - reads stdin. Proven by `parity: outbox add` (29 cases, Linux and macOS, the binary run with RUSTIFY_HANDBACK_TRACE): the nearest, a parent's, the global, SLACK_HUB_HOME's and a legacy scope, YAML quoting, Unicode, redaction, stdin, empty messages. --in-reply-to given twice hands back. It demands a Slack token without calling Slack (a TypeScript bug, copied; for the owner)."
 
 [[feature]]
 name = "outbox ls"
-status = "missing"
-ts = "ts/cli.ts:7003"
+status = "verified"
+ts = "ts/cli.ts:7241; ts/inbox.ts:158 listOutbox"
+rs = "rs/src/outbox.rs ls"
+proof = "tests/parity/outbox-sent.test.ts"
+note = "Proven by `parity: outbox ls` (7 cases). A queued file the YAML reader does not prove hands back. It demands a Slack token without calling Slack (a TypeScript bug, copied; for the owner)."
 
 [[feature]]
 name = "outbox flush (one --code for the batch)"
-status = "missing"
-ts = "ts/cli.ts:7011"
+status = "verified"
+ts = "ts/cli.ts:7249; ts/inbox.ts:174 recordSent; ts/inbox.ts:185 recordFailure"
+rs = "rs/src/outbox.rs flush; rs/src/send.rs; rs/src/gate.rs"
+proof = "tests/parity/outbox-sent.test.ts"
+note = "Resolves each queued reply as `reply` does (alias, #chan:ts, permalink, a bare ts in settings' channel; the lane prefix; the URL guard; restrict_to_subscriptions), one --code for the batch, posts each, moves it to sent/ and archives the inbox entry it answers; a failure stays queued with attempts and error. Proven by `parity: outbox flush` (37 cases, Linux and macOS). --code given twice, and an in_reply_to that is not a string, hand back. A string `attempts` is counted up by concatenation (\"2\" becomes \"21\"), and a reply that was posted but could not be moved to sent/ is kept as a failure, so the next flush posts it again: TypeScript bugs, copied; for the owner. Its posts carry no attribution metadata and leave no sent-log row, unlike `reply`'s (copied, and proven by every confirmed case; whether that is meant is for the owner)."
 
 [[feature]]
 name = "secret redaction of inbox/outbox files"
-status = "missing"
-ts = "ts/redact.ts + ts/vendor/gitleaks.toml"
-note = "gitleaks' default rules run in-process (Go RE2 patterns converted to JS regexes) plus the project's own rules and exact-value masking of its own credentials."
+status = "verified"
+ts = "ts/redact.ts:207 redact; ts/redact.ts:79 loadGitleaksRules; ts/vendor/gitleaks.toml"
+rs = "rs/src/redact.rs; rs/src/gitleaks.rs; rs/src/jsre.rs"
+proof = "tests/parity/outbox-sent.test.ts; tests/parity/realtime.test.ts"
+note = "gitleaks' default rules (Go RE2 patterns converted to ECMAScript regexes, run by regress over UTF-16 code units) plus the project's own rules and exact-value masking of its own credentials. Proven as far as the cases exercise it: outbox add's and flush's redaction cases (a GitHub token, an api_key assignment, a URL token parameter, a one-time code, an OpenAI key; placeholders left alone; a hand-written secret redacted in sent/) and stream --inbox masking the bot token by its value. redact.json records what bun finds in 958 texts and a digest of its rules, which `cargo test` compares the Rust against (redact::tests::as_bun_finds_them), in CI by the `Rust unit tests on macOS` job (176 tests passed in run 47095543704). A text whose lower case the binary is unsure of, or a rule regress cannot compile, hands back."
 
 [[feature]]
 name = "relay init [dir]"
-status = "missing"
-ts = "ts/relayInit.ts + dispatch ts/cli.ts:8659"
-note = "Scaffolds a Worker folder that re-exports the npm package's `slack-hub/worker`; --name, --force, --slack-hub."
+status = "verified"
+ts = "ts/relayInit.ts:139 initRelay; ts/cli.ts:8898 dispatch"
+rs = "rs/src/relay_init.rs init"
+proof = "tests/parity/auth.test.ts"
+note = "Scaffolds a Worker folder that re-exports the npm package's `slack-hub/worker` and prints a fresh RELAY_TOKEN; --name, --force, --slack-hub. Proven by the 12 init cases of `parity: relay init and health` (Linux and macOS; the token masked, but the same wherever it is printed). Hands back without --slack-hub when the binary has no package root to read its version from (never when installed from npm), and when a file to write is a directory, or src/ or the folder is a file."
 
 [[feature]]
 name = "relay health"
-status = "missing"
-ts = "ts/relayInit.ts relayHealth + dispatch ts/cli.ts:8681"
+status = "verified"
+ts = "ts/relayInit.ts:182 relayHealth; ts/cli.ts:8920 dispatch"
+rs = "rs/src/relay_init.rs health"
+proof = "tests/parity/auth.test.ts"
+note = "GET <url>/health with Bearer SLACK_RELAY_TOKEN (--url, --token), 10 s limit; exit 0 ok, 1 not, 2 not configured. Proven by the 16 health cases of `parity: relay init and health` and `parity: relay health without an answer in 10 s` (Linux and macOS), against the mock's http:// endpoint. A relay that cannot be reached has its own entry; a redirect, a compressed body, a URL that is not http(s) or carries credentials, and a body that is `null` or JSON serde_json reads otherwise hand back."
 
 [[feature]]
-name = "relay Worker (npm export `slack-hub/worker`)"
+name = "relay health: a relay that cannot be reached"
 status = "missing"
-ts = "worker/src/index.ts"
-note = "A Cloudflare Worker, not part of the CLI. projects.toml lists `worker` under keep_ts as undecided; it is here so the owner can decide (stay TypeScript, or dropped from the port)."
+ts = "ts/relayInit.ts:182 relayHealth"
+rs = "rs/src/relay_init.rs get_health"
+note = "Handed back to the JavaScript: a refused connection, a host name that does not resolve or a TLS failure is reported in bun's words, so the binary leaves it to the TypeScript (`parity: auth and relay invocations handed back`, \"relay health: nothing listening\"). A relay that is down is what `relay health` is there to report."
 
 # ───────────────────────────── Credentials and identity ─────────────────────────────
 
 [[feature]]
 name = "token resolution order"
-status = "partial"
-ts = "ts/profiles.ts:251 resolveToken"
-rs = "rs/src/config.rs resolve_token"
-note = "All of resolveToken is ported and proven through search (and news): -w, SLACK_TOKEN, the legacy variables and their warning, the directory walk, SLACK_WORKSPACE, both lockfiles and every error text. Other commands are handed back."
+status = "verified"
+ts = "ts/profiles.ts:263 resolveToken + ts/cli.ts:6288 middleware"
+rs = "rs/src/config.rs resolve_token; rs/src/middleware.rs run"
+proof = "tests/parity.test.ts; tests/parity/auth.test.ts; tests/parity/diagnostics.test.ts"
+note = "All of resolveToken: -w, SLACK_TOKEN, the legacy SLACK_BOT_TOKEN / SLACK_MCP_XOXP_TOKEN and their once-per-run warning, the directory walk (.slack-hub/, .slack-term/ and .env.local up to HOME, then ~/.slack-hub/.env.local), SLACK_WORKSPACE, both lockfiles and every error text, and which commands the middleware lets through without a token. Proven by the 28 `token:` cases of `parity: TypeScript against Rust` (search), the auth token cases of `parity: auth (reading)` and `parity: the token's source` (21, through search, channel ls, user ls, send); every other suite resolves its token the same way. Copied TypeScript bugs, for the owner: an empty SLACK_BOT_TOKEN hides SLACK_MCP_XOXP_TOKEN (`??`, ts/profiles.ts:282; `token: an empty SLACK_BOT_TOKEN hides SLACK_MCP_XOXP_TOKEN`), and init, alias, inbox ls/listen, done and outbox add/ls demand a token although they call no Slack API (ts/cli.ts:6298; `init: no token`, `alias ls: no token`). Handed back: HOME unset, a lockfile that is a directory, a -w or lockfile naming an Object.prototype member, and the middleware's `No profiles configured` branch, which nothing reaches (dead code in the TypeScript)."
 
 [[feature]]
 name = "dotenv files"
+status = "verified"
+ts = "ts/cli.ts:181 loadDotenv + ts/cli.ts:210 loadDotenvFiles"
+rs = "rs/src/config.rs Config::load; rs/src/dotenv.rs cli_line"
+proof = "tests/parity.test.ts; tests/parity/diagnostics.test.ts"
+note = "ts/cli.ts's own five files (~/.slack-cli/.env.local, ~/.config/slack-cli/.env, ./.slack-cli/.env.local, ./.env.local, ./.env) with its parser (trimmed, one pair of quotes stripped, no `export`), the first value of a key winning and the shell's beating them all, and which file set SLACK_BOT_TOKEN or SLACK_TOKEN (for the refusals and the token's source). Proven by the 9 `dotenv:` cases of `parity: TypeScript against Rust` (search) and `timing: set in a dotenv file`. The first value wins although ts/cli.ts:213 says the project's files are loaded last so that they win (plan G2): a TypeScript bug, copied; for the owner. SLACK_RATELIMIT_WAIT_SEC set only in these files does not count (ts/slack.ts reads it at import, before them): copied likewise. A dotenv file that is a directory hands back; proxy variables or LANG set here act as their own entries say, and TZ set here hands back the commands that print local times."
+
+[[feature]]
+name = "bun's .env files in the working directory (.env, .env.local, .env.<NODE_ENV>[.local])"
 status = "partial"
-ts = "ts/cli.ts:174 loadDotenv + ts/cli.ts:203"
-rs = "rs/src/config.rs Config::load"
-note = "The CLI's own loader is ported (five files, the first value wins, its quote stripping) and proven through search. The files bun loads from the cwd before the script runs (.env, .env.local, .env.<NODE_ENV>[.local]) are not: their presence hands back. Under bun those beat the global files, while ./.slack-cli/.env.local does not. SLACK_RATELIMIT_WAIT_SEC from a dotenv file is ignored, as in the TypeScript (read at import)."
+ts = "ts/cli.ts:5946 main() (bun loads them before the script runs)"
+rs = "rs/src/dotenv.rs bun_env; rs/src/config.rs Config::load"
+note = "Native for the forms proven to read as bun reads them: KEY=value, `export`, single and double quotes (`\\n` in double quotes), comments, blank lines, a BOM, CRLF, `$VAR` and `${VAR}` from the environment, the files' precedence by NODE_ENV, the shell's value winning; proven by `parity: dotenv files` (19, search and news) and the bun .env cases of the refusals. Anything else in any of these files hands every command back (17 .env routes in `parity: what the middleware hands back to the JavaScript`): a `$VAR` naming a key the files define, `${VAR:-default}`, other backslash escapes, values over several lines, backticks, an unquoted value holding a quote or a backslash, `KEY: value`, a key bun's runtime reads itself when the environment does not set it (NODE_OPTIONS, BUN_*, NO_COLOR, LANG, LC_*, PATH, TZ), a .env that is a directory. A project's own .env often has such lines, so `slack` run in such a project is still the JavaScript's."
 
 [[feature]]
 name = "-w / --workspace"
-status = "partial"
-ts = "ts/cli.ts:6152"
-rs = "rs/src/search.rs parse; rs/src/config.rs"
-note = "On search and news, after the command; before it (`slack -w x search …`) is handed back."
+status = "verified"
+ts = "ts/cli.ts:6286"
+rs = "rs/src/yargs.rs; rs/src/middleware.rs run; rs/src/cli.rs workspace"
+proof = "tests/parity.test.ts; tests/parity/cli.test.ts; tests/parity/auth.test.ts; tests/parity/channel-files.test.ts"
+note = "Before or after the command: `-w x`, `--workspace x`, `--workspace=x`; the profile's token and cookie, the missing-profile error. Proven through search, news and thread (10 cases of `parity: TypeScript against Rust`), `search: a global option before the command` and `a usage error after a global option` (cli.test.ts), the auth token / env / tokens / save -w cases, `parity: channel writes and files with -w` (4) and `parity: the token's source`. The subcommands that declare -w again (auth tokens, save, cookie, firefox, login firefox) are read as yargs reads them. Handed back: -w given twice, an empty -w or one starting with `-`, a name that is an Object.prototype member."
 
 [[feature]]
 name = "profiles.json (several workspaces; one cookie shared per identity; mode 0600)"
-status = "partial"
-ts = "ts/profiles.ts"
-rs = "rs/src/config.rs load_profiles"
-note = "Read for the token and the cookie (an identity's shared cookie included) and proven through search; a file of another shape hands back. Writing it (auth) is not ported."
+status = "verified"
+ts = "ts/profiles.ts:65 load + ts/profiles.ts:71 save + ts/profiles.ts:225 cookieFor"
+rs = "rs/src/config.rs load_profiles; rs/src/profiles_write.rs"
+proof = "tests/parity.test.ts; tests/parity/auth.test.ts; tests/parity/auth-import.test.ts"
+note = "Read for the token and the cookie (a profile's own, else its identity's in `users`); written by auth token --token, login (and its imports), auth app, auth logout, auth login chrome, auth cookie and auth firefox: rewritten whole as JSON.stringify(…, null, 2) writes it, mode 0600 (made 0600 when it was not), one identity's cookie set once for all its workspaces. Proven by the profiles cases of `parity: TypeScript against Rust`, `parity: auth token and login (saving a token)` and `parity: auth save, use and logout` (contents and modes compared), and the imports that save a shared cookie (`auth login chrome: added to the profiles there, the identity's cookie kept` and `auth firefox --yes: an identity's workspace` on Linux and macOS, `auth cookie --yes: an identity's workspace, the cookie shared` on Linux). Handed back: a profiles.json that is not JSON, not of the shape the TypeScript reads, or a directory, and profile names that are Object.prototype members (`auth use toString`, `auth logout __proto__`, `--name __proto__`)."
 
 [[feature]]
 name = "desktop session tokens (xoxc-) with the xoxd cookie"
-status = "partial"
-ts = "ts/slack.ts:78 callOnce + ts/profiles.ts:353 resolveCookie"
-rs = "rs/src/api.rs call_once; rs/src/config.rs resolve_cookie"
-note = "On the public Web API calls search makes: where the cookie comes from, the `Cookie: d=…` header, the missing-cookie error; proven through search. The internal endpoints are not ported."
+status = "verified"
+ts = "ts/slack.ts:113 callOnce + ts/slack.ts:186 callSessionOnce + ts/profiles.ts:365 resolveCookie"
+rs = "rs/src/api.rs; rs/src/config.rs resolve_cookie, default_cookie"
+proof = "tests/parity.test.ts; tests/parity/session-apis.test.ts; tests/parity/auth.test.ts"
+note = "Where the cookie comes from (-w's profile, SLACK_COOKIE, SLACK_MCP_XOXD_COOKIE, the directory walk, the profile SLACK_WORKSPACE or a lockfile selects, an identity's shared cookie), the `Cookie: d=…` header on the public Web API and on the session-only endpoints (drafts, lists, saved), and the errors when it is missing or stale. Proven by the 8 `cookie:` cases of `parity: TypeScript against Rust` (search, news, thread), the xoxc cases of tests/parity/session-apis.test.ts (`todos: the session wants its cookie` among them), auth env and `auth token --token xoxc-`, and the xoxc profile cases of send, read and channel writes. read without a target, dump, news and the drafts mention lookups never pass the -w profile's cookie (plan B12; `news: xoxc- profile via -w sends resolveCookie()'s cookie, not the profile's`): a TypeScript bug, copied; for the owner."
 
 [[feature]]
 name = "--as-bot / SLACK_BOT_TOKEN"
-status = "missing"
-ts = "ts/profiles.ts:347 resolveBotToken + ts/cli.ts:1642 asBotTarget"
-note = "On send, reply, ask, poll, edit, tick, delete, upload, schedule, pinlog, lists, inbox nudge, outbox flush. The @user of a bot DM is resolved with the user token."
+status = "verified"
+ts = "ts/profiles.ts:359 resolveBotToken + ts/cli.ts:1646 asBotTarget + ts/cli.ts:5322 requireBotToken"
+rs = "rs/src/config.rs resolve_bot_token; rs/src/delete.rs as_bot_target, require_bot_token; rs/src/middleware.rs run"
+proof = "tests/parity/send.test.ts; tests/parity/channel-files.test.ts; tests/parity/send-family.test.ts; tests/parity/global.test.ts"
+note = "SLACK_BOT_TOKEN (xoxb- only) for --as-bot, the @user of a bot DM resolved with the user token, the missing-bot-token error, `@bot` turning --as-bot on where a command has it. Proven by about 80 --as-bot cases: `parity: send --as-bot` (6) and `…, confirmed` (4), `parity: channel invite and create --as-bot` (8, and 2 sent), and those of reply, edit, tick, delete, schedule, upload, ask, poll, pinlog, lists, inbox nudge and outbox flush; a read with only SLACK_BOT_TOKEN set uses it as the token (`parity: the global middleware`)."
 
 [[feature]]
 name = "slack @<who> <command> (named identities)"
-status = "missing"
-ts = "ts/identity.ts + ts/cli.ts:6124"
-note = "identities: in settings.yml map a name to an env var, env file or profile; sets SLACK_HUB_IDENTITY."
+status = "verified"
+ts = "ts/identity.ts + ts/cli.ts:6178 splitWho, applyIdentity + ts/cli.ts:6288 middleware"
+rs = "rs/src/identity.rs; rs/src/middleware.rs prelude, run"
+proof = "tests/parity/global.test.ts; tests/parity/cli.test.ts; tests/parity/read.test.ts; tests/parity/channels-users.test.ts"
+note = "`identities:` from the global scope (SLACK_HUB_HOME, ~/.config/slack-hub, the legacy ~/.config/slack-term) and the nearest .slack-hub/ (its settings.local.yml unless the scope is restricted), nearer winning; env, env_file (its own parser, `~` expanded) and profile; SLACK_HUB_IDENTITY; every error with exit 2, before --help too. Proven by the identities block of global.test.ts (28), `cli: an identity, then the command line` (11), `parity: read/thread/dump with @who` (5), `parity: channel/user/thread with settings.yml and @who` (7), `ask --pending: identities` (7) and `async: as @ops, the worker runs it as @ops`. Handed back: an env_file that is not UTF-8, and a settings.yml the binary does not read (see the settings.yml entry)."
 
 [[feature]]
 name = "write refusals (bot token exported without --as-bot; user session inside an agent; --as-user)"
-status = "missing"
-ts = "ts/botIntent.ts + ts/identity.ts:134 userSessionRefusal + ts/cli.ts:6154"
-note = "Exit 2. Agent detection: AY_AGENT_ID, AGENT_YES_PID, CLAUDECODE."
+status = "verified"
+ts = "ts/botIntent.ts:52 botIntentRefusal + ts/identity.ts:134 userSessionRefusal + ts/cli.ts:6288 middleware"
+rs = "rs/src/bot_intent.rs; rs/src/identity.rs user_session_refusal; rs/src/middleware.rs run"
+proof = "tests/parity/send.test.ts; tests/parity/pinlog-todo.test.ts; tests/parity/global.test.ts; tests/parity/cli.test.ts"
+note = "Exit 2 with the TypeScript's text: SLACK_BOT_TOKEN exported, or set in a project dotenv, for a write without --as-bot; a write as the user session from inside an agent (AY_AGENT_ID, AGENT_YES_PID, CLAUDECODE) or with several identities and no --as-user; --as-user from an agent; @user with --as-bot. Proven by `parity: the middleware's refusals of a write` (send, 11), `parity: pinlog and todo under the middleware's refusals` (8), inbox nudge's refusal, `a refusal comes before the usage error`, and `parity: writes the middleware refuses` (8: send, react, pinlog new, channels invite; run with the package as root but without the hand-back trace, so this block alone would not show who answered). `todo doctor --fix` is not in the write set (plan B10; `not refused: todo doctor --fix inside an agent`): a TypeScript bug, copied; for the owner."
 
 [[feature]]
 name = "auth login / login"
-status = "missing"
-ts = "ts/auth.ts:710 cmdAuthLogin + dispatch ts/cli.ts:8532, ts/cli.ts:8891"
-note = "Interactive wizard (5 choices); --token/--name; a token piped on stdin; --from-desktop, --from-chrome, --from-firefox, --from-all, --yes."
+status = "verified"
+ts = "ts/auth.ts:710 cmdAuthLogin + dispatch ts/cli.ts:8772, ts/cli.ts:9130"
+rs = "rs/src/auth.rs login; rs/src/auth_import.rs wizard, login_from"
+proof = "tests/parity/auth.test.ts; tests/parity/auth-import.test.ts"
+note = "--token and --name, a token piped on stdin, the profiles listed first, the five-choice wizard on a terminal (desktop app, Chrome, an existing app, a new user or bot app), --from-desktop, --from-chrome, --from-firefox, --from-all, --yes. Proven by the 16 login cases of `parity: auth token and login (saving a token)`, `parity: auth login --from-*` (18 on Linux; 5 on macOS, where the --yes browser imports and the snap and flatpak apps do not run) and the 13 login and --from-* cases of `parity: auth's prompts on a terminal` (under a pty, on both). Handed back: a token with characters outside visible ASCII, --token given twice, auth.test naming a team that is not a string; a token already read from stdin is given back to the JavaScript (`parity: a hand-back after reading stdin gives the JavaScript the same stdin`, 2)."
 
 [[feature]]
 name = "auth login chrome (--profile)"
-status = "missing"
-ts = "ts/auth.ts:463 cmdAuthLoginChrome"
+status = "verified"
+ts = "ts/auth.ts:463 cmdAuthLoginChrome + ts/slack-app.ts:257 discoverChromeSessions + dispatch ts/cli.ts:8776"
+rs = "rs/src/auth_import.rs login_chrome; rs/src/browser/chrome.rs; rs/src/browser/scan.rs; rs/src/browser/leveldb.rs"
+proof = "tests/parity/auth-import.test.ts"
+note = "Chrome's profiles (Local State, Preferences, the folder name), their local storage as LevelDB logs and Snappy tables, -p/--profile by email or folder, XDG_CONFIG_HOME, profiles.json written. Proven by `parity: auth login chrome` (20, the same on Linux and macOS), the Chrome cases of `parity: auth's prompts on a terminal`, and on macOS `macOS: auth login chrome, the cookie captured` (the Keychain's key). Handed back: --profile given twice, a Local State only JSON.parse reads, an account that is not text."
 
 [[feature]]
 name = "auth firefox / auth login firefox"
-status = "missing"
-ts = "ts/auth.ts:551 cmdAuthFirefox"
+status = "verified"
+ts = "ts/auth.ts:551 cmdAuthFirefox + ts/slack-app.ts:536 discoverFirefoxCookies + dispatch ts/cli.ts:8883, ts/cli.ts:8785"
+rs = "rs/src/auth_import.rs firefox, login_firefox; rs/src/browser/firefox.rs"
+proof = "tests/parity/auth-import.test.ts"
+note = "profiles.ini and each profile's cookies.sqlite, the consent prompt or --yes, the profile choice, -w, an identity's shared cookie. Proven by `parity: auth firefox and auth login firefox` (14 on Linux; 12 on macOS, without the snap and flatpak profiles) and 2 cases of `parity: auth's prompts on a terminal`. `auth login firefox --yes` ignores --yes (plan B3: ts/cli.ts:8790 does not pass it on; `auth login firefox --yes: --yes is not passed on`): a TypeScript bug, copied; for the owner. Handed back: a profile folder, or a profiles.ini Path, named as an Object.prototype member."
 
 [[feature]]
 name = "auth cookie / auth chrome"
-status = "missing"
-ts = "ts/auth.ts:320 cmdAuthChrome + ts/chromeCookieWin.ts"
-note = "macOS keychain, Linux, and Windows app-bound encryption (elevated PowerShell, VSS snapshot; SLACK_KEEP_ABE keeps the work dir)."
+status = "verified"
+ts = "ts/auth.ts:320 cmdAuthChrome + ts/slack-app.ts:372 discoverChromeCookies + dispatch ts/cli.ts:8868"
+rs = "rs/src/auth_import.rs cookie; rs/src/browser/chrome.rs"
+proof = "tests/parity/auth-import.test.ts"
+note = "Chrome's cookie databases (Network/Cookies and the older Cookies, rows in the write-ahead log) decrypted as Chrome encrypts them: v10 with the `peanuts` key and v11 through secret-tool on Linux, the Keychain's key through `security` on macOS; v20 refused; the workspace, consent and profile choices, --yes. Proven on Linux by `parity: auth cookie` (31) and `terminal: auth cookie, the workspace, the consent, the profile`; on macOS by 6 cases of `parity: auth cookie` and the 3 auth cookie cases of `parity: macOS' Keychain`, which are all that prove the macOS decryption. Handed back: a profile whose token is not text."
 
 [[feature]]
 name = "Slack desktop app session import"
-status = "missing"
-ts = "ts/slack-app.ts + ts/leveldb.ts"
-note = "Reads xoxc tokens from the app's LevelDB (own SSTable reader and Snappy decompressor) on macOS, Linux (deb, snap, flatpak) and Windows; the cookie from the Cookies database on macOS."
+status = "verified"
+ts = "ts/slack-app.ts:214 extractSessions + ts/leveldb.ts + ts/auth.ts:117 importFromDesktop"
+rs = "rs/src/browser/desktop.rs; rs/src/browser/leveldb.rs; rs/src/browser/scan.rs; rs/src/auth_import.rs"
+proof = "tests/parity/auth-import.test.ts"
+note = "xoxc tokens from the app's local storage (LevelDB logs and Snappy tables; the deb, snap and flatpak installs on Linux), the app's own cookie through the Keychain on macOS, and a browser's cookie per --from-*. Proven by the --from-desktop cases of `parity: auth login --from-*` (7 on Linux, the snap and flatpak apps among them; 5 on macOS), `macOS: login --from-desktop, the app's own cookie` and the desktop-app choices of the login wizard in `parity: auth's prompts on a terminal`."
 
 [[feature]]
 name = "auth token (print the active token, or save one)"
-status = "missing"
-ts = "ts/auth.ts:635 cmdAuthToken + dispatch ts/cli.ts:8487"
+status = "verified"
+ts = "ts/auth.ts:635 cmdAuthToken + ts/auth.ts:64 saveToken + dispatch ts/cli.ts:8727"
+rs = "rs/src/auth.rs token, save_token; rs/src/auth_import.rs token_wizard"
+proof = "tests/parity/auth.test.ts; tests/parity/auth-import.test.ts"
+note = "Without --token, resolveToken (with -w) printed; with --token, verified with auth.test and saved under --name or the team's slug; an empty --token reads the token from stdin, or asks on a terminal. Proven by 10 cases of `parity: auth (reading)`, 25 of `parity: auth token and login (saving a token)` (rate limits, Slack's errors, no answer and not JSON, xoxc and xoxb tokens, piped tokens) and the existing-app questions of `parity: auth's prompts on a terminal`. Handed back as for login: --token given twice, a token outside visible ASCII, a team that is not a string, `--name __proto__`."
 
 [[feature]]
 name = "auth env"
-status = "missing"
-ts = "ts/cli.ts:8504"
+status = "verified"
+ts = "ts/cli.ts:8744"
+rs = "rs/src/auth.rs env"
+proof = "tests/parity/auth.test.ts"
+note = "SLACK_TOKEN and, for an xoxc- token, SLACK_COOKIE as single-quoted dotenv lines, -w, the refusal of a quote, CR, LF or NUL. Proven by the 7 auth env cases of `parity: auth (reading)`."
 
 [[feature]]
 name = "auth tokens"
-status = "missing"
-ts = "ts/auth.ts:676 cmdAuthTokens"
+status = "verified"
+ts = "ts/auth.ts:676 cmdAuthTokens + dispatch ts/cli.ts:8824"
+rs = "rs/src/auth.rs tokens"
+proof = "tests/parity/auth.test.ts"
+note = "SLACK_TOKEN, SLACK_COOKIE and (without -w) SLACK_BOT_TOKEN as dotenv assignments, quoted as JSON.stringify quotes where needed, the newline refusal. Proven by the 8 auth tokens cases of `parity: auth (reading)`."
 
 [[feature]]
 name = "auth save --envfile"
-status = "missing"
-ts = "ts/auth.ts:692 cmdAuthSave"
+status = "verified"
+ts = "ts/auth.ts:692 cmdAuthSave + ts/profiles.ts:148 saveToEnvFile + dispatch ts/cli.ts:8830"
+rs = "rs/src/auth.rs save; rs/src/profiles_write.rs save_to_env_file"
+proof = "tests/parity/auth.test.ts"
+note = "The selected (or only) profile's token and cookie written to an env file: lines replaced where they stand, the rest kept, directories made, mode 0600. Proven by the 13 auth save cases of `parity: auth save, use and logout` (contents and modes compared). Handed back: an --envfile that is a directory, or empty."
 
 [[feature]]
 name = "auth app (--bot)"
-status = "missing"
-ts = "ts/auth.ts:657 cmdAuthApp"
+status = "verified"
+ts = "ts/auth.ts:657 cmdAuthApp + ts/auth.ts:227 loginNewApp + dispatch ts/cli.ts:8764"
+rs = "rs/src/auth_import.rs app; rs/src/readline.rs"
+proof = "tests/parity/auth-import.test.ts"
+note = "The token kind asked or given (--bot, --no-bot), the manifest and steps, the token pasted and verified, where it is saved (profiles.json, ./.env.local, ./.slack-hub/.env.local, ~/.slack-hub/.env.local). Proven by `parity: auth app (prompts off a terminal)` (15) and the 16 auth app cases of `parity: auth's prompts on a terminal`, where readline's echo, line editing, history, kill ring, Ctrl+C, Ctrl+D and TERM=dumb are compared byte for byte. With stdin at its end it asks its first question and exits 0 without an answer (plan B5; `auth app: stdin at its end, the question left open`; ts/auth.ts:668): a TypeScript bug, copied; for the owner."
 
 [[feature]]
 name = "auth ls / status"
-status = "missing"
-ts = "ts/cli.ts:8601"
+status = "verified"
+ts = "ts/cli.ts:8840 + ts/profiles.ts:169 listProfiles"
+rs = "rs/src/auth.rs ls"
+proof = "tests/parity/auth.test.ts; tests/parity/cli.test.ts"
+note = "Proven by the 6 auth ls / status cases of `parity: auth (reading)` (the current profile marked from either lockfile, fields of any type, names in JavaScript's key order, settings.yml never read, not even a broken one) and `@bot: auth ls` (cli.test.ts)."
 
 [[feature]]
 name = "auth use <name> (-g)"
-status = "missing"
-ts = "ts/cli.ts:8607 + ts/profiles.ts:241 useProfile"
-note = "Writes .slack-cli/workspace (with a .gitignore) or ~/.slack-cli/workspace."
+status = "verified"
+ts = "ts/cli.ts:8847 + ts/profiles.ts:241 useProfile"
+rs = "rs/src/auth.rs use_; rs/src/profiles_write.rs write_lockfile, ensure_slack_cli_dir"
+proof = "tests/parity/auth.test.ts"
+note = "Writes .slack-cli/workspace (with a .gitignore) or ~/.slack-cli/workspace. Proven by the 9 auth use cases of `parity: auth save, use and logout`. ./.slack-cli/ is made before the name is checked, so a name that is not a profile still leaves it behind (`auth use: not a profile, the directory made anyway`; ts/cli.ts:8853): a TypeScript bug, copied; for the owner. Handed back: a name that is an Object.prototype member."
 
 [[feature]]
 name = "auth logout / rm / remove"
-status = "missing"
-ts = "ts/cli.ts:8619"
+status = "verified"
+ts = "ts/cli.ts:8859 + ts/profiles.ts:234 removeProfile"
+rs = "rs/src/auth.rs logout; rs/src/profiles_write.rs"
+proof = "tests/parity/auth.test.ts"
+note = "Proven by the 6 logout / rm / remove cases of `parity: auth save, use and logout` (profiles.json rewritten, `users` kept, made 0600). Handed back: `__proto__` and the other Object.prototype names."
 
 # ───────────────────────────── Cross-cutting ─────────────────────────────
 
 [[feature]]
 name = "target forms (#channel, @user, permalink, raw id)"
+status = "verified"
+ts = "ts/slack.ts:1116 resolveChannel + ts/slack.ts:1081 parseSlackPermalink + ts/slack.ts:1058 resolveUserId"
+rs = "rs/src/resolve.rs resolve_channel, resolve_user_id, search_users; rs/src/target.rs parse_slack_permalink"
+proof = "tests/parity/channels-users.test.ts; tests/parity/read.test.ts"
+note = "resolveChannel natively: permalinks of both forms (`<ws>.slack.com/archives/…`, `app.slack.com/client/T…/…`, with ?thread_ts and cid), C/D/G ids with or without `#`, `#name` ignoring case over every page of the channels that are not archived, and a person as the DM with them (`U…` bare or with `@`, `@me`/`@you`/your handle through auth.test, a name in users.list, a Slack Connect partner from the DM scan), with the not-found errors that say what was searched. Proven by `parity: channel get, and resolveChannel` (40 cases) and `parity: thread by every target form` (17), with the target cases of read and files ls. `@me` without a DM opens one (conversations.open, a write): from there nothing is handed back and failures are the TypeScript's texts (`parity: after a write, nothing is handed back`). Handed back before any write: a name whose lower case is uncertain (a capital sigma, rarer scripts), a null among the channels, a handle that is not a string. `#chan:<ts>` and alias names are not resolved here: see `send: thread replies (#chan:<ts>, @user:<ts>, message permalink)` and `aliases as targets (read, send, reply, alias-named threads)`."
+
+[[feature]]
+name = "settings.yml / settings.local.yml as Bun.YAML reads them (read before every command)"
+status = "verified"
+ts = "ts/scope.ts:200 readSettingsFile + ts/identity.ts:51 listIdentities"
+rs = "rs/src/yaml.rs; rs/src/settings.rs; rs/src/identity.rs list_identities"
+proof = "tests/parity/global.test.ts"
+note = "The middleware reads every scope's settings files for `identities:` before each command but auth, login, agent, sent, relay and jobs (`@who` reads them first), so a settings.yml the binary cannot read sends any command back. Native: the YAML rs/src/yaml.rs has shown to read as bun does (block and one-line flow maps and lists, plain and quoted scalars, comments, a BOM, CRLF, one `---`), and a file that is a directory or under a file (ts/scope.ts's error, exit 1). Proven by `parity: settings.yml` (17) and the identities block of global.test.ts (28), and by the settings cases of the read, channels-users, send, send-family, scope, outbox-sent and ask suites. Handed back (16 settings.yml routes in `parity: what the middleware hands back to the JavaScript`): anchors and aliases, tags, directives, several documents or `...`, .inf and .nan, hexadecimal and octal numbers, integers longer than a double holds, flow collections over several lines, tabs in indentation, keys that are not scalars, and any file bun fails to parse (the message is bun's). The corpus tests/parity/settings-yaml.ts (305 documents, 60 of them marked to hand back) is compared with bun's readings by the Rust's unit tests (settings::tests::settings_agree_with_bun, yaml::tests::agrees_with_bun), in CI by the `Rust unit tests on macOS` job (176 tests passed in run 47095543704); its bun side (`settings.yml corpus`) passes in the parity runs. Where scopes are found and what the keys mean: the `.slack-hub/ directory scope` entry."
+
+[[feature]]
+name = "a bunfig.toml in the working directory, or BUN_OPTIONS"
 status = "missing"
-ts = "ts/slack.ts:1003 resolveChannel + ts/slack.ts:968 parseSlackPermalink"
-note = "Handed back to the JavaScript. The first Rust version, which ran only without a package root, is kept in rs/src/legacy.rs but no longer reached; it differed as follows. Rust has #name (exact, case-insensitive), @user (normalised match on handle, real name, display name; existing DM only), app.slack.com/client/T…/C… links and raw ids. Absent: <workspace>.slack.com/archives/… permalinks (with ?thread_ts and &cid); `#C…` and `@U…` id forms; a bare U… id meaning the DM with that person; @me / @you / your own handle through auth.test; Slack Connect partners found through the DM list; the not-found error that says how many accounts were searched. Rust accepts any 9+ alphanumeric string as an id; TS requires C/D/G plus 8+ capitals or digits."
+ts = "ts/cli.ts:5946 main() (bun reads them before the script runs)"
+rs = "rs/src/config.rs Config::load"
+note = "Either hands every command back before anything else is read (`a bunfig.toml in the cwd` and `BUN_OPTIONS` in `parity: what the binary hands back to the JavaScript`; BUN_OPTIONS for --help in cli.test.ts). A bunfig.toml sits at the root of many bun projects, so `slack` run there is always the JavaScript's. YARGS_MIN_NODE_VERSION in the environment hands back too."
+
+[[feature]]
+name = "proxy and certificate variables (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY, NODE_EXTRA_CA_CERTS, NODE_TLS_REJECT_UNAUTHORIZED, NODE_USE_SYSTEM_CA, SSL_CERT_FILE, SSL_CERT_DIR)"
+status = "missing"
+ts = "ts/slack.ts:55 fetchOrSay (bun's fetch reads them)"
+rs = "rs/src/config.rs NET_VARS"
+note = "Any of them, upper or lower case, in the environment or in a dotenv file, hands every command back (5 routes in `parity: what the binary hands back to the JavaScript`): bun's fetch and the binary's HTTP client are not shown to read them alike. Users behind a proxy, or with a CA of their own, get the JavaScript for everything."
 
 [[feature]]
 name = "SLACK_API_BASE"
 status = "verified"
-ts = "ts/slack.ts:40"
+ts = "ts/slack.ts:41 base"
 rs = "rs/src/api.rs base"
 proof = "tests/parity.test.ts"
-note = "Every case points both implementations at the mock with it; one sets it from a dotenv file with a trailing slash. An empty value hands back."
+note = "Every case points both implementations at the mock with it; one sets it in a dotenv file with a trailing slash. An empty value is kept (`??`), so every request fails with `no answer from /<method>…` in both (`search: an empty SLACK_API_BASE`): a TypeScript bug, copied; for the owner. A base whose scheme is not http or https hands back."
 
 [[feature]]
 name = "rate-limit waiting (HTTP 429 / ratelimited; SLACK_RATELIMIT_WAIT_SEC)"
-status = "partial"
-ts = "ts/slack.ts:60 withRateLimitWait"
-rs = "rs/src/api.rs get, retry"
-note = "withRateLimitWait and withRateLimitRetry are ported and proven through search: Retry-After as parseInt reads it, the budget read before the dotenv files, no sleep under a test runner, setTimeout's 1 ms floor. Waits during attachment lookups run one after another in Rust, concurrently in the TypeScript. A server that keeps answering 429 with Retry-After: 0 is retried forever by both."
+status = "verified"
+ts = "ts/slack.ts:95 withRateLimitWait + ts/slack.ts:85"
+rs = "rs/src/api.rs"
+proof = "tests/parity.test.ts; tests/parity/global.test.ts; tests/parity/channels-users.test.ts; tests/parity/read.test.ts; tests/parity/auth.test.ts"
+note = "HTTP 429 and `ratelimited`, Retry-After as parseInt reads it (60 when absent or not a number), one `— waiting` line per wait, the budget (SLACK_RATELIMIT_WAIT_SEC, default 120; from the environment or bun's .env, not from ts/cli.ts's dotenv files), no sleep under a test runner. Proven by the 8 `rate limit:` cases of `parity: TypeScript against Rust` and some 30 more across channel ls, channel get, read, dump, thread, todo, pinlog, auth token, session APIs, agent status, stream and tail. Where the TypeScript waits out several lookups at once (Promise.all), the binary sends them one after another and waits for each in turn: the same output after a longer wait (no case has two waits at once). A server that keeps answering 429 with Retry-After: 0 is retried forever by both."
 
 [[feature]]
 name = "error messages and exit codes"
-status = "partial"
-ts = "ts/cli.ts:6142 + ts/cli.ts:1210 friendlySlackError + ts/cli.ts:8916"
-rs = "rs/src/api.rs; rs/src/search.rs fail"
-note = "search's and news' are ported and proven: Slack's error with the query as URLSearchParams spells it, the xoxc and xoxb guidance, the handler's message with exit 1. Usage errors are handed back. Other commands' codes are not ported."
+status = "verified"
+ts = "ts/cli.ts:6276 .fail + ts/cli.ts:9155 main().catch + ts/cli.ts:1217 friendlySlackError"
+rs = "rs/src/main.rs usage_error; rs/src/cli.rs fail; rs/src/gate.rs friendly_slack_error; rs/src/api.rs"
+proof = "tests/parity.test.ts; tests/parity/cli.test.ts; tests/parity/channels-users.test.ts; tests/parity/send-family.test.ts"
+note = "A handler's thrown error as its message with exit 1, Slack's errors with the query as URLSearchParams spells it, the xoxc- and xoxb- guidance, friendlySlackError's mappings, the source of a failing token (own entry), exit 2 for refusals and identities, exit 3 for ask's. Proven through every suite: the `error:` and `bot token:` cases of `parity: TypeScript against Rust` and each block's failure cases. What only bun words (an answer JSON.parse reads and serde_json does not, a lone surrogate, a `null` answer) hands back while nothing has been printed or sent; after that the binary ends with a message of its own naming SLACK_HUB_NO_NATIVE=1 (see the hand-back in the header)."
+
+[[feature]]
+name = "a request with no answer, or an answer that is not JSON"
+status = "verified"
+ts = "ts/slack.ts:55 fetchOrSay + ts/slack.ts:65 jsonOrSay"
+rs = "rs/src/api.rs no_answer, json_body"
+proof = "tests/parity.test.ts; tests/parity/channels-users.test.ts; tests/parity/auth.test.ts"
+note = "`Slack request failed on <method>: no answer from <origin>` and `Slack error on <method>: the answer (HTTP <status>) is not JSON`, exit 1, after a write too. Proven by `parity: channel/user/thread, no answer or no JSON` (19), 5 search and news cases of `parity: TypeScript against Rust`, 3 auth token cases, and single cases in read, dump, react, send, upload, channel invite, pinlog, todos, session APIs, agent status and the jobs worker. A header value bun's fetch refuses (a character past U+00FF) is the no-answer error here too. `… the answer (HTTP <status>) was cut off` is ported but covered by no case."
 
 [[feature]]
 name = "--help and usage errors"
+status = "verified"
+ts = "ts/cli.ts:6266 yargs + ts/cli.ts:6276 .fail + ts/cli.ts:9148 .demandCommand, .strict, .help"
+rs = "rs/src/yargs.rs; rs/src/cli_table.rs; rs/src/main.rs usage_error; rs/src/auth.rs help"
+proof = "tests/parity/cli.test.ts; tests/parity/auth.test.ts"
+note = "yargs' help for every command path, generated from ts/cli.ts into rs/src/cli_table.rs (`cli table` fails while it is stale); help asked as -h, `help` or before the command; the usage errors before and after the global middleware, in yargs' order; bare `auth`'s help on stderr with exit 0; red (and the message `null` yellow) on a terminal. Proven by `cli: --help for every command path` (158), `cli: help, asked for other ways` (26), the three usage-error blocks of cli.test.ts (19, 29, 32), `cli: an identity, then the command line` (11), `cli: on a terminal` (8), `cli: terminal width` (4), `parity: auth and relay help and usage errors` (17) and bare auth in `parity: auth (reading)` (9). Copied TypeScript bugs, for the owner: help prints `-w, -w, --workspace` where a subcommand declares -w again (plan B13), and bare channel, user, files and schedule print `null` before their help (plan B7). Handed back: another language or a terminal under 80 columns (next entry), YARGS_DISABLE_WRAP, an unknown option that camel-cases to an Object.prototype member (yargs throws), `--undefined` showing the hidden options."
+
+[[feature]]
+name = "--help and usage errors in another language (LC_ALL, LC_MESSAGES, LANG, LANGUAGE) or on a terminal under 80 columns"
 status = "missing"
-ts = "ts/cli.ts:6135"
-note = "Handed back to the JavaScript: yargs prints them, and Rust takes only the argument shapes it implements. The clap help of the first Rust commands (rs/src/legacy.rs) is no longer reached."
+ts = "ts/cli.ts:6266 yargs (y18n's locales, wrapped at the terminal's width)"
+rs = "rs/src/yargs.rs text_as_generated"
+note = "The binary has yargs' text only in English at 80 columns. When the locale yargs picks (LC_ALL, then LC_MESSAGES, LANG, LANGUAGE; a dotenv file's too) has a yargs translation other than English (ja, de, zh_CN, …), or stdout is a terminal narrower than 80 columns, every --help, every usage error and bare `auth` is handed back (`cli: what the binary hands back to the JavaScript`: LANG=ja_JP.UTF-8, LC_ALL=zh_CN, LANGUAGE=de, LC_MESSAGES over LANG, LANG from a dotenv file; `cli: terminal width`: 60 and 79 columns handed back, 80 and 120 native; auth in German and Japanese). C, POSIX, en_* and no locale are native. This is the common case for the owner, who works in Japanese (LANG=ja_JP.UTF-8), and for a narrow split pane. The commands themselves are native under any locale."
 
 [[feature]]
 name = "--version"
-status = "missing"
-ts = "ts/cli.ts:6135"
-note = "TS never calls .version(), so this is yargs' default; what it prints from the bundled dist/cli.js was not checked. The Rust Cli declares no version, so clap has no --version."
+status = "verified"
+ts = "ts/cli.ts:6270 .version(pkgJson.version)"
+rs = "rs/src/main.rs version"
+proof = "tests/parity/cli.test.ts"
+note = "The version in the package.json of the npm package the binary was installed with, anywhere on the command line (--help wins). Proven by `cli: --version` (6; run with the real package as root, so these alone would pass handed back) and `cli: --version is answered by the binary` (a stand-in package's 9.8.7). Without a package root the binary prints the version built into it. A package.json without a version hands back."
 
 [[feature]]
 name = "complete output on a pipe; exit 141 when the reader goes away"
 status = "verified"
 ts = "ts/stdout.ts"
 rs = "rs/src/out.rs"
-proof = "tests/parity.test.ts"
-note = "Every case reads both outputs whole through a pipe, and `| head -c 100` makes both exit 141 with nothing on stderr. A bun parent gives the child a socket pair instead (Node's libuv does the same, not checked here), where the writer sees EPIPE or ENOTCONN depending on timing, for both implementations alike; ENOTCONN is reported as the TypeScript reports it. On a terminal stderr is red as bun's console.error prints it, unless NO_COLOR is set (proven through a pty)."
+proof = "tests/parity.test.ts; tests/parity/cli.test.ts"
+note = "Every case reads both outputs whole through a pipe, and `parity: a reader that goes away` (`| head -c 100`, Linux and macOS) makes both exit 141 with nothing on stderr. A bun parent gives the child a socket pair instead (Node's libuv does the same), where the writer sees EPIPE or ENOTCONN depending on timing, for both alike; ENOTCONN is reported as the TypeScript reports it. On a terminal stderr is red as bun's console.error prints it unless NO_COLOR is set to something, and `null` yellow: `parity: on a terminal` (6) and `cli: on a terminal` (8), under a pty."
 
 [[feature]]
 name = "lookup cache (~/.config/slack-cli/cache.json; --no-cache on todo / mytodo)"
-status = "partial"
+status = "verified"
 ts = "ts/cache.ts"
 rs = "rs/src/cache.rs"
-note = "The user-handle half is ported and proven through search: scoped by team, the hour's TTL, expired and malformed entries, the whole file rewritten in JavaScript key order. Channel entries are only kept. A cache.json that is not JSON hands back. --no-cache is not ported."
+proof = "tests/parity.test.ts; tests/parity/pinlog-todo.test.ts; tests/parity/read.test.ts; tests/parity/send.test.ts"
+note = "Users (and users' time zones) and channels, per team, for an hour; expired and malformed entries; the whole file rewritten in JavaScript key order; fail-soft; --no-cache. Proven by the 6 `cache:` cases of `parity: TypeScript against Rust` (search), `news: the lookup cache`, `read: the lookup cache`, send's `dest: the zone from the cache`, and todo's `cache.json written`, `the channel from cache.json` and both --no-cache cases. A cache.json that is not JSON hands back."
+
+[[feature]]
+name = "lookups reused within a command (the read cache: auth.test, conversations.info, users.info)"
+status = "verified"
+ts = "ts/slack.ts:238 READ_CACHE_METHODS + ts/cli.ts:6174 enableReadCache"
+rs = "rs/src/api.rs READS"
+proof = "tests/parity/diagnostics.test.ts; tests/parity.test.ts"
+note = "One answer per method and arguments for a minute, a failed one not kept, all forgotten after a write. Proven by `parity: the read cache` (3, send), `timing: a thread whose author is asked once, then cached` and `search: two attachments mention the same person`; every suite's request lists depend on it."
+
+[[feature]]
+name = "SLACK_HUB_TIMING=1 (a stderr line per Slack call, and one at exit)"
+status = "verified"
+ts = "ts/slack.ts:269 timing + ts/cli.ts:6175"
+rs = "rs/src/out.rs timing, timing_exit; rs/src/api.rs; rs/src/middleware.rs prelude"
+proof = "tests/parity/diagnostics.test.ts; tests/parity/realtime.test.ts"
+note = "Method, status (or `cached`) and milliseconds per call, never the token or the arguments, and `slack-hub timing: <s>s exit` on every exit (usage errors, refusals, unknown identities and --help included); SLACK_TERM_TIMING too, from a dotenv file too, and only the value 1. Proven by `parity: SLACK_HUB_TIMING` (13, through search, news, thread, channel ls, send) and the 3 timing cases of `parity: main's diagnostics in the realtime commands` (tail, stream). The runner keeps what was called and where the lines fall, not the times."
+
+[[feature]]
+name = "the token's source named on stderr (the override note; the source of a failing token)"
+status = "verified"
+ts = "ts/cli.ts:5955 tok + ts/slack.ts:172 authSourceHint + ts/profiles.ts:257 tokenSource"
+rs = "rs/src/config.rs prepare_cli_token, auth_source_hint"
+proof = "tests/parity/diagnostics.test.ts; tests/parity/realtime.test.ts"
+note = "`note: using SLACK_TOKEN …, which overrides profiles.json (…)` once per run when an environment token wins over profiles (not with -w, an identity, or a handler that never asks for the user token), and `(token from …)` or `(bot token from …)` after invalid_auth, not_authed, token_revoked, token_expired or account_inactive. Proven by `parity: the token's source` (21, through search, channel ls, user ls, send, lists create) and 4 tail and stream cases."
 
 [[feature]]
 name = "slack-term rename notice (SLACK_HUB_NO_RENAME_NOTICE)"
 status = "missing"
-ts = "ts/brand.ts:45 renameNotice"
-note = "Printed on stderr when installed under the old npm name. A candidate for not porting."
+ts = "ts/brand.ts:45 renameNotice + ts/cli.ts:5950"
+note = "Printed on stderr when installed under the old npm name. release.yml publishes `slack-term` as a JavaScript-only mirror of each release (it never carries the binary), so whoever sees the notice is running the JavaScript; the binary has no notice. Only the owner can decide that it is not ported (`dropped`)."
 
 [[feature]]
 name = "legacy slack-term names still read (SLACK_TERM_* variables, .slack-term/ and slack-term config dirs)"
-status = "partial"
+status = "verified"
 ts = "ts/brand.ts"
-rs = "rs/src/config.rs"
-note = "What search reads, proven through search: ./.slack-term/.env.local in the directory walk, ~/.slack-term/.env.local, SLACK_TERM_HOME and ~/.config/slack-term (a settings.yml in either hands back)."
+rs = "rs/src/config.rs; rs/src/settings.rs; rs/src/attribution.rs hub_env"
+proof = "tests/parity.test.ts; tests/parity/global.test.ts; tests/parity/diagnostics.test.ts; tests/parity/outbox-sent.test.ts; tests/parity/scope.test.ts"
+note = "SLACK_TERM_<X> behind SLACK_HUB_<X> (SLACK_TERM_TIMING, SLACK_TERM_SENT_DB proven), ./.slack-term/ and ~/.slack-term/.env.local in the token walk, ~/.config/slack-term and a parent's .slack-term/ for settings and identities, a legacy .slack-term/ scope for init, read and outbox add, the legacy state directories of ask --pending --push and stream. No case sets SLACK_TERM_HOME."
+
+[[feature]]
+name = "--async on any command (--async-callback; queued for a background worker)"
+status = "verified"
+ts = "ts/cli.ts:6203 + ts/asyncArgs.ts"
+rs = "rs/src/jobs.rs queue, async_command_args; rs/src/main.rs"
+proof = "tests/parity/jobs.test.ts"
+note = "Taken out before yargs, after `@who` (--help and -h win, `--` ends it); the job written to ~/.local/state/slack-post/jobs/<id>.json (0600, directories 0700) with any piped stdin, the worker started detached, the last failure and the jobs in flight reported, --json. Proven by `parity: --async queues the command` (13, each waiting for the worker to finish, so its requests, files and callback are compared) and `parity: --async that queues nothing` (7). The binary's worker, and the command it runs, are the binary itself where the TypeScript starts `bun ts/cli.ts` (either still hands back as usual). As in the TypeScript, a command yargs refuses is queued all the same and fails in the worker, and a last-failed.json that is not an object is reported as `undefined` three times. Handed back: a last-failed.json or job file only JSON.parse reads, a stdin that cannot be read."
+
+[[feature]]
+name = "jobs [jobId]"
+status = "verified"
+ts = "ts/cli.ts:6833"
+rs = "rs/src/jobs.rs jobs"
+proof = "tests/parity/jobs.test.ts"
+note = "The recent jobs newest first (--limit, at least one; --json), or one job with who ran it, the command, the times, the permalink and the output, never its stdin; no token needed. Proven by `parity: jobs` (16). A failed job's output loses its line breaks (ts/cli.ts:6857 strips control characters, newlines included, before splitting into lines; `jobs <id>: who, the command, the times, the output`): a TypeScript bug, copied; for the owner. Handed back (`parity: jobs and the worker hand back`): --limit that is not a number, a job file that is not JSON, a status that is not a string."
+
+[[feature]]
+name = "_post-worker <jobFile> (hidden)"
+status = "verified"
+ts = "ts/cli.ts:6878"
+rs = "rs/src/jobs.rs worker"
+proof = "tests/parity/jobs.test.ts"
+note = "Runs the queued command as the identity it was queued as, with its stdin; records done or failed (the output's last 500 UTF-16 units), writes or clears last-failed.json, runs the callback with `bash -lc` and SLACK_POST_*. Proven by `parity: _post-worker` (3) and every case of `parity: --async queues the command`, which runs it. A job file that is missing or not JSON hands back (bun's own words)."
+
+[[feature]]
+name = "the command line as yargs reads it (option shapes, aliases, --, number coercion, .strict())"
+status = "verified"
+ts = "ts/cli.ts:6266 yargs(cliArgs) + ts/cli.ts:9149 .strict()"
+rs = "rs/src/yargs.rs; rs/src/cli_table.rs"
+proof = "tests/parity/cli.test.ts; tests/parity/channels-users.test.ts; tests/parity/send.test.ts"
+note = "A port of yargs 18 and yargs-parser 22 driven by the command table generated from ts/cli.ts (`cli table` checks it is current): -n10, -n=10, --x=v, --no-x, repeated options, camelCase twins, Number() on number options, `--` (bun's leading one dropped), command aliases, $0 default commands. Proven by `cli: option shapes the native commands take` (22), `parity: channel/user/thread command lines as yargs reads them` (35), `parity: send's command lines, as yargs reads them` (31) and the usage-error blocks. Handed back: a number option yargs makes NaN or ±Infinity (`--count abc`), an option word with characters outside the BMP, a dotted option through an Object.prototype member; and each command hands back shapes its handler does not take (mostly an option given twice)."
+
+# ───────────────────────────── Windows ─────────────────────────────
+# No parity job runs on Windows (parity-platforms is linux-x64 and
+# darwin-arm64). Only CI's install test runs there: `slack --version` and
+# `slack --help` on windows-latest and windows-11-arm. What the binary still
+# hands back on Windows is listed here. What it answers there itself is the
+# last entry.
+
+[[feature]]
+name = "auth writes and imports on Windows (saving a token, login, auth save, use, logout, auth app, the browser and desktop imports)"
+status = "missing"
+ts = "ts/auth.ts:64 saveToken; ts/auth.ts:692 cmdAuthSave; ts/auth.ts:710 cmdAuthLogin; ts/profiles.ts"
+rs = "rs/src/auth.rs (`!cfg!(unix)` in save_token, cmd_save, cmd_use, cmd_logout, cmd_login, read_stdin); rs/src/auth_import.rs"
+note = "Handed back on Windows: what writes profiles.json, the lockfiles or an env file (node's path.resolve and chmod are those of Linux and macOS in the Rust), reading a token from stdin, every prompt, and the browser and desktop imports (Chrome's app-bound cookies there need the TypeScript's elevated helper, ts/chromeCookieWin.ts). The reads (`auth ls`, `auth env`, `auth tokens`, `auth token` printing the active token) are native there; see the last entry."
+
+[[feature]]
+name = "outbox add, ls and flush on Windows"
+status = "missing"
+ts = "ts/inbox.ts:158 listOutbox; ts/inbox.ts:163 addOutbox; ts/cli.ts:7223 outbox"
+rs = "rs/src/outbox.rs windows()"
+note = "Handed back on Windows: node's path.join writes `\\` in the paths the outbox prints and stores, which the Rust's paths do not."
+
+[[feature]]
+name = "sent on Windows"
+status = "missing"
+ts = "ts/cli.ts:7808 sent; ts/sentlog.ts"
+rs = "rs/src/sent.rs run"
+note = "Handed back on Windows: node's path writes `\\` in the log's path and resolves --cwd its own way. The sent log itself is written natively by the writers there (no case proves it on Windows)."
+
+[[feature]]
+name = "download and upload on Windows"
+status = "missing"
+ts = "ts/cli.ts:5915 cmdDownload; ts/cli.ts:5550 cmdUpload"
+rs = "rs/src/files.rs download, upload"
+note = "Handed back on Windows."
+
+[[feature]]
+name = "stream, tail, agent run and inbox listen on Windows"
+status = "missing"
+ts = "ts/stream.ts; ts/tail.ts:221 cmdTail; ts/agent.ts:40 runAgent; ts/cli.ts:7142 inbox listen"
+rs = "rs/src/stream.rs; rs/src/tail.rs; rs/src/agent.rs run; rs/src/inbox.rs listen; rs/src/realtime.rs"
+note = "Handed back on Windows: their signal handling (rs/src/realtime.rs) is written for Unix, and inbox listen names each file as node's path.join writes it there (with `\\`). `agent status` is native there."
+
+[[feature]]
+name = "relay init on Windows"
+status = "missing"
+ts = "ts/relayInit.ts"
+rs = "rs/src/relay_init.rs cmd_init (cfg(not(unix)))"
+note = "Handed back on Windows: the Rust resolves paths and writes the scaffold as on Linux and macOS. `relay health` is native there."
+
+[[feature]]
+name = "a message read from stdin on Windows (send -, reply -, outbox add -)"
+status = "missing"
+ts = "ts/cli.ts:2880 isStdinArg, stdinText"
+rs = "rs/src/send.rs; rs/src/reply.rs run; rs/src/escapes.rs put_back"
+note = "Handed back on Windows before stdin is read: the binary can put what it read back for the JavaScript only on Unix (rs/src/escapes.rs put_back), so it does not start reading there."
+
+[[feature]]
+name = "local time zone on Windows (schedule send, todos --due, the tz line of user ls and user get, a TZ that is set)"
+status = "missing"
+ts = "ts/cli.ts:5373 fmtPostAt; ts/cli.ts:6699 user ls; ts/cli.ts:6731 user get"
+rs = "rs/src/tz.rs local_zone, check_local_clock; rs/src/schedule.rs fmt_post_at"
+note = "On Windows the binary does not know the local zone as Intl names it: `schedule send` (its gate shows the post time in the local zone), `todos add`/`todos edit` with --due (the due time in their gate), and `user ls`/`user get` in text form when a user has a time zone (the line is printed only when it differs from the local one), hand back. With TZ set, every command that prints local times hands back too (news, dump, sent, todos, ask --pending, read and thread lines). With TZ unset, those use the system's zone, which no case checks on Windows."
+
+[[feature]]
+name = "--help and usage errors on a Windows terminal"
+status = "missing"
+ts = "ts/cli.ts main(), yargs wrapping at min(80, the terminal width)"
+rs = "rs/src/yargs.rs text_as_generated, terminal_columns (cfg(not(unix)))"
+note = "yargs wraps its text at the terminal's width; the binary cannot read a Windows console's width, so on a Windows terminal every --help page and usage error is handed back. Through a pipe they are native there."
+
+[[feature]]
+name = "every other command on Windows (native, without a parity run there)"
+status = "ported"
+ts = "ts/cli.ts"
+rs = "rs/src/main.rs NATIVE"
+note = "On Windows the binary answers natively what the entries above do not list: the reads, send and the rest of the send family, ask and poll, pinlog, todo, todos, drafts, lists, init, alias, inbox ls/nudge, done, relay health, auth's reads, agent status, --async and jobs, --help, --version and the usage errors. Smaller hand-backs there: `pinlog set`/`note` meeting another writer's lock (the holder's pid cannot be checked), and a settings, TSV or --file path that is a directory. Their cases pass on linux-x64 and darwin-arm64 only; on Windows nothing compares them with the TypeScript, so they count as ported there. Some Rust paths are written for Unix only and simply answer `false` elsewhere: whether a process is alive (rs/src/sentlog.rs pid_alive, used by ask --pending's \"is the asker alive\" and ask --push), where the TypeScript's process.kill(pid, 0) works on Windows too. Nothing checks what that changes there."
