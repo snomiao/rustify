@@ -89,13 +89,13 @@
 
 **Checkout**
 
-- `info` `/tmp/rustify-slack-hub/slack-hub-main` on `main` at `1e0a142`
+- `info` `/tmp/slack-hub-dec4-shipped` on `HEAD` at `1e0a142`
 
 **Code**
 
 - `info` TypeScript/JS to replace: 20,818 lines in 42 files; its tests: 33,658 lines, about 1,584 cases
 - `info` Rust: 53,339 lines in 107 files, 176 tests
-- `info` `worker` stays TypeScript: Cloudflare Worker; undecided whether it moves to Rust
+- `info` `worker` stays TypeScript: Cloudflare Worker; intentionally retained as TypeScript and excluded from the native CLI ledger
 - `info` by file name, 16 of 42 TypeScript modules have no Rust module of the same name (3,495 lines). A rough signal only: Rust code is often organised differently. Largest: `ts/ask.ts` (911), `ts/slack-app.ts` (572), `ts/format.ts` (480), `ts/profiles.ts` (397), `ts/chromeCookieWin.ts` (230), `ts/rtm.ts` (197), `ts/askPush.ts` (132), `ts/botdoctor.ts` (96)
 
 **Parity ledger**
@@ -113,7 +113,7 @@
 - `ok  ` publishing goes through the shared pipeline
 - `ok  ` 1 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `slack-hub` is not on crates.io (the name is free)
-- `info` npm has `slack-hub` 1.58.0
+- `info` npm has `slack-hub` 1.58.1
 - `info` Cargo.toml says 0.2.0 and package.json says 1.8.0; at release the workflow stamps one version into the binary and the package
 - `ok  ` `bun i -g slack-hub` installs the native binary on all 6 platforms
 
