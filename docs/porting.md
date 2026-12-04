@@ -41,7 +41,7 @@ found by a port or by the verification of one, and each was visible to a user.
   multi-line values). A project's own tests often run with `--no-env-file`
   and never see this. It goes into `process.env` only, not into the
   environment the system keeps for the process, so the binary started by
-  launcher v3 does not get it either (see "The launcher's environment" in
+  launcher v3 or later does not get it either (see "The launcher's environment" in
   [npm-distribution.md](npm-distribution.md)); the JavaScript it hands back
   to loads the files itself, as before;
 - reads `bunfig.toml` from the directory and from the user's configuration,

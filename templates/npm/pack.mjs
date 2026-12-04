@@ -286,7 +286,7 @@ function pack(opts) {
     fail(`unknown rustify.mode "${mode}" (use "native" or "hybrid")`);
   }
   manifest.version = version;
-  manifest.rustify = { bins: cfg.bins, extra: cfg.extra, launcher: 3 };
+  manifest.rustify = { bins: cfg.bins, extra: cfg.extra, launcher: 4 };
   if (Object.keys(cfg.extraPlatforms).length) manifest.rustify.extraPlatforms = cfg.extraPlatforms;
   if (cfg.rootEnv) manifest.rustify.rootEnv = cfg.rootEnv;
 

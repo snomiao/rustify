@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// rustify install smoke test v2 — zero dependencies, runs on node or bun.
+// rustify install smoke test v3 — zero dependencies, runs on node or bun.
 //
-// Installs a packed release the way a user would (`bun i -g` or `npm i -g`),
-// runs a command from it, and fails unless the native binary answered.
+// Installs a packed release the way a user would (`bun i -g`, `npm i -g` or
+// `pnpm add -g`), runs a command from it, and fails unless the native binary
+// answered.
 // Run it on every OS in CI: it is the proof that the release installs and
 // starts there.
 //
@@ -12,7 +13,8 @@
 //     smoke.mjs --dist npm-dist --run "<command> --version" --registry https://registry.npmjs.org
 //
 // Options:
-//   --installer bun|npm   default: both, when available
+//   --installer bun|npm|pnpm
+//                         default: each of them that is available
 //   --run "[N] <command> [args]"
 //                         the command run first, through the launcher; a
 //                         leading [N] says it is meant to exit N (default 0),
@@ -34,6 +36,9 @@
 //   --real-home           every command under test gets your own home directory
 //
 // Installs go to a temp directory. Your real global installs are not touched.
+// pnpm gets a PNPM_HOME, store and cache of its own there, and the commands
+// under test see that PNPM_HOME and its command directory in PATH, as a pnpm
+// user's commands do.
 //
 // A command under test that has not ended after 300 s (or
 // RUSTIFY_SMOKE_COMMAND_TIMEOUT_MS) is stopped and fails its check; the
@@ -105,7 +110,7 @@ const opts = parseArgs(process.argv.slice(2));
 if (!opts.run) {
   console.error(
     'usage: smoke.mjs --dist <dir> --run "<command> [args]" [--expect <text>] [--also "<command> [args] => <text>"]... ' +
-      "[--registry <url>] [--installer bun|npm] [--env NAME=value]... [--real-home]",
+      "[--registry <url>] [--installer bun|npm|pnpm] [--env NAME=value]... [--real-home]",
   );
   process.exit(2);
 }
@@ -177,8 +182,46 @@ function isScript(file) {
 // Where `installer` puts a command of the package.
 function binFor(installer, home, name) {
   if (installer === "bun") return path.join(home, "bin", name + (isWindows ? ".exe" : ""));
+  if (installer === "pnpm") return path.join(pnpmBinDir(home), name + (isWindows ? ".cmd" : ""));
   return isWindows ? path.join(home, `${name}.cmd`) : path.join(home, "bin", name);
 }
+
+// pnpm's command directory for the PNPM_HOME `home`: PNPM_HOME/bin from pnpm
+// 11 on, PNPM_HOME itself before.
+function pnpmBinDir(home) {
+  const bin = path.join(home, "bin");
+  return fs.existsSync(bin) ? bin : home;
+}
+
+// The environment pnpm runs with: its PNPM_HOME, with the command directory in
+// PATH (pnpm refuses a global install otherwise), and a store and a cache
+// of the test's own.
+function pnpmEnv(home) {
+  return withPath({ ...process.env, PNPM_HOME: home }, [path.join(home, "bin"), home]);
+}
+const pnpmArgs = () => ["--store-dir", path.join(work, "pnpm-store"), "--cache-dir", path.join(work, "pnpm-cache")];
+
+// Where pnpm installed the package globally: `pnpm root -g`/<name> up to
+// pnpm 10; pnpm 11 gives every global install a directory of its own below
+// it, <root>/<id>/node_modules/<name> (the newest one, after a reinstall).
+function pnpmPackageDir(home) {
+  // (pnpm 11 refuses --store-dir and --cache-dir here.)
+  const root = String(sh("pnpm", ["root", "-g"], pnpmEnv(home)).stdout || "").trim();
+  const flat = path.join(root, plan.name);
+  if (fs.existsSync(path.join(flat, "package.json"))) return flat;
+  let newest = flat;
+  let newestTime = -1;
+  for (const id of fs.existsSync(root) ? fs.readdirSync(root) : []) {
+    const dir = path.join(root, id, "node_modules", plan.name);
+    try {
+      const time = fs.statSync(path.join(dir, "package.json")).mtimeMs;
+      if (time > newestTime) [newest, newestTime] = [dir, time];
+    } catch {}
+  }
+  return newest;
+}
+// The pnpm sh script beside the command a test runs (on Windows the .cmd).
+const pnpmScriptOf = (bin) => (isWindows ? bin.replace(/\.cmd$/i, "") : bin);
 
 // A new, empty home directory for the commands under test.
 function makeHome(label) {
@@ -198,12 +241,15 @@ const runtimeDirs = [];
 // then the switch that makes a hand-back visible. That switch is on for the
 // marked lines only: switched on where the test runs, it would also show the
 // panics a binary hands back without a word.
-function environment(userHome, { realHome = false, trace = false } = {}) {
+function environment(userHome, { realHome = false, trace = false, pnpmHome = null } = {}) {
   let env = withEnv(process.env, { [TRACE_ENV]: undefined });
   if (!realHome && !everyRealHome) {
     env = withEnv(env, homeVariables(userHome));
     if (runtimeDirs.length) env = withPath(env, runtimeDirs);
   }
+  // A pnpm user's commands run with PNPM_HOME set and its command directory
+  // in PATH, the directory the launcher finds pnpm's scripts in.
+  if (pnpmHome) env = withPath(withEnv(env, { PNPM_HOME: pnpmHome }), [pnpmBinDir(pnpmHome)]);
   env = withEnv(env, commandEnv);
   if (trace) env = withEnv(env, { [TRACE_ENV]: "1" });
   return env;
@@ -251,12 +297,20 @@ function runOnce(bin, runArgs, env) {
   return { ms, code: timedOut ? "timeout" : result.status, stdout, stderr: stderr + note, text: `${stdout}${stderr}${note}`, error: result.error };
 }
 
+// The platform package installed beside the package in `packageDir`. From
+// the package's real directory: pnpm keeps a package's dependencies beside
+// it in its store, not under the path the package was installed by.
+function platformPackageOf(packageDir) {
+  const manifest = fs.realpathSync(path.join(packageDir, "package.json"));
+  return path.dirname(createRequire(manifest).resolve(`${plan.name}-${hostKey}/package.json`));
+}
+
 // The binary the platform package holds for the command `name`, or null.
 function binaryOf(packageDir, name) {
   try {
     const manifest = path.join(packageDir, "package.json");
     const cargoBin = JSON.parse(fs.readFileSync(manifest, "utf8")).rustify.bins[name];
-    const dir = path.dirname(createRequire(manifest).resolve(`${plan.name}-${hostKey}/package.json`));
+    const dir = platformPackageOf(packageDir);
     const file = path.join(dir, "bin", cargoBin + (isWindows ? ".exe" : ""));
     return fs.existsSync(file) ? file : null;
   } catch {
@@ -292,18 +346,29 @@ function check(installer, registry) {
   const spec = `${plan.name}@${plan.version}`;
   const home = path.join(work, installer);
   const userHome = makeHome(installer);
-  const env = environment(userHome, { realHome: runRealHome });
+  const pnpmHome = installer === "pnpm" ? home : null;
+  const env = environment(userHome, { realHome: runRealHome, pnpmHome });
   const run = (file) => runOnce(file, args, env);
+  const installAgain = () =>
+    installer === "bun"
+      ? sh("bun", ["i", "-g", spec, "--registry", registry], { BUN_INSTALL: home, BUN_INSTALL_CACHE_DIR: path.join(work, "bun-cache") })
+      : installer === "pnpm"
+        ? sh("pnpm", ["add", "-g", spec, "--registry", registry, ...pnpmArgs()], pnpmEnv(home))
+        : sh("npm", ["i", "-g", "--prefix", home, spec, "--registry", registry]);
   let install;
   let bin;
   let packageDir;
   if (installer === "bun") {
-    const env = { BUN_INSTALL: home, BUN_INSTALL_CACHE_DIR: path.join(work, "bun-cache") };
-    install = sh("bun", ["i", "-g", spec, "--registry", registry], env);
+    install = installAgain();
     bin = binFor(installer, home, command);
     packageDir = path.join(home, "install", "global", "node_modules", plan.name);
+  } else if (installer === "pnpm") {
+    fs.mkdirSync(home, { recursive: true });
+    install = installAgain();
+    bin = binFor(installer, home, command);
+    packageDir = pnpmPackageDir(home);
   } else {
-    install = sh("npm", ["i", "-g", "--prefix", home, spec, "--registry", registry]);
+    install = installAgain();
     bin = binFor(installer, home, command);
     packageDir = path.join(home, isWindows ? "" : "lib", "node_modules", plan.name);
   }
@@ -322,10 +387,11 @@ function check(installer, registry) {
     }
     return bad(`${installer}: install of ${spec} failed\n${output}`);
   }
-  // bun does not run install scripts on a global install. The release must
-  // not need one of its own; a dependency's is not the release's business.
-  if (ownInstallScripts.length && installer === "bun") {
-    bad(`${installer}: the package has its own ${ownInstallScripts.join(", ")} script, which bun does not run for a global install`);
+  // bun does not run install scripts on a global install, and pnpm (10 on)
+  // runs none it was not told to trust. The release must not need one of its
+  // own; a dependency's is not the release's business.
+  if (ownInstallScripts.length && installer !== "npm") {
+    bad(`${installer}: the package has its own ${ownInstallScripts.join(", ")} script, which ${installer} does not run for a global install`);
   } else if (/blocked \d+ postinstall/i.test(`${install.stdout}${install.stderr}`)) {
     console.log(`  note  ${installer}: bun did not run an install script of a dependency (\`bun pm -g untrusted\` names it); the package behaves as it does for every bun user`);
   }
@@ -348,7 +414,7 @@ function check(installer, registry) {
   // Binaries the package ships without a command must have arrived as well.
   for (const extra of (plan.extra || {})[hostKey] || []) {
     try {
-      const dir = path.dirname(createRequire(path.join(packageDir, "package.json")).resolve(`${plan.name}-${hostKey}/package.json`));
+      const dir = platformPackageOf(packageDir);
       const file = path.join(dir, "bin", extra + (isWindows ? ".exe" : ""));
       if (fs.existsSync(file)) ok(`${installer}: the \`${extra}\` binary for ${hostKey} is installed beside the package`);
       else bad(`${installer}: ${file} is missing`);
@@ -360,11 +426,33 @@ function check(installer, registry) {
   // A command that stays JavaScript has nothing to turn native.
   if (plan.commands && !plan.commands.includes(command)) {
     ok(`${installer}: \`${command}\` is a JavaScript command of this package (second run: ${second.ms.toFixed(0)} ms)`);
-    return extras(installer, home, packageDir, userHome);
+    extras(installer, home, packageDir, userHome);
+    return removal(installer, home, bin);
   }
 
-  const native = path.join(packageDir, plan.launcherDir || "bin", command + (isWindows ? ".exe" : ""));
-  if (isWindows) {
+  // The launcher puts the binary beside itself (bun, npm), or points pnpm's
+  // scripts at the platform package's and leaves pnpm's store alone.
+  const launcherFile = path.join(packageDir, plan.launcherDir || "bin", command);
+  const native = installer === "pnpm" ? binaryOf(packageDir, command) : launcherFile + (isWindows ? ".exe" : "");
+  if (installer === "pnpm") {
+    if (!native) return bad(`${installer}: the binary behind \`${command}\` was not found in the platform package`);
+    const scripts = isWindows ? [bin, pnpmScriptOf(bin), `${pnpmScriptOf(bin)}.ps1`] : [bin];
+    const stale = scripts.filter((file) => {
+      const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+      const named = [native, native.split("\\").join("/")].some((form) => text.includes(form));
+      return !named || text.includes("cmd-shim-target=");
+    });
+    if (stale.length) {
+      const names = stale.map((f) => path.basename(f)).join(", ");
+      bad(`${installer}: pnpm's ${names} still ${stale.length === 1 ? "starts" : "start"} the launcher, so every start pays for a JS runtime`);
+    }
+    else ok(`${installer}: pnpm's command starts the binary directly`);
+    if (!isScript(launcherFile) || fs.existsSync(`${launcherFile}.exe`)) {
+      bad(`${installer}: the launcher in pnpm's store was changed or got a copy beside it; other installs share those files`);
+    } else {
+      ok(`${installer}: pnpm's store is as pnpm left it`);
+    }
+  } else if (isWindows) {
     if (!fs.existsSync(native)) {
       return bad(`${installer}: ${native} is missing, so the binary runs from the platform package`);
     }
@@ -391,9 +479,9 @@ function check(installer, registry) {
   }
 
   // Installing the same version again must leave a working command.
-  const again = installer === "bun"
-    ? sh("bun", ["i", "-g", spec, "--registry", registry], { BUN_INSTALL: home, BUN_INSTALL_CACHE_DIR: path.join(work, "bun-cache") })
-    : sh("npm", ["i", "-g", "--prefix", home, spec, "--registry", registry]);
+  const again = installAgain();
+  // pnpm 11 puts a global install in a new directory each time.
+  if (installer === "pnpm") packageDir = pnpmPackageDir(home);
   const afterReinstall = [run(bin), run(bin)];
   if (again.status !== 0 || afterReinstall.some((r) => r.code !== runCode || !r.text.includes(expect))) {
     bad(`${installer}: the command broke after installing the same version again\n${afterReinstall.map((r) => r.text).join("\n")}`);
@@ -411,6 +499,18 @@ function check(installer, registry) {
   );
   timings.push({ installer, first: first.ms, installed, direct });
   extras(installer, home, packageDir, userHome);
+  removal(installer, home, bin);
+}
+
+// pnpm removes a package's commands by their names, whatever the launcher
+// made of its scripts: after `pnpm remove -g` none of them may be left.
+function removal(installer, home, bin) {
+  if (installer !== "pnpm") return;
+  const removed = sh("pnpm", ["remove", "-g", plan.name, ...pnpmArgs()], pnpmEnv(home));
+  const left = (isWindows ? [bin, pnpmScriptOf(bin), `${pnpmScriptOf(bin)}.ps1`] : [bin]).filter((file) => fs.existsSync(file));
+  if (removed.status !== 0) bad(`${installer}: \`pnpm remove -g ${plan.name}\` failed\n${removed.stdout || ""}${removed.stderr || ""}`);
+  else if (left.length) bad(`${installer}: \`pnpm remove -g\` left ${left.map((f) => path.basename(f)).join(", ")} behind`);
+  else ok(`${installer}: \`pnpm remove -g\` takes the command away`);
 }
 
 // Whether the package's own dependency `top`, in the range the package asks
@@ -440,7 +540,7 @@ function extras(installer, home, packageDir, userHome) {
     const result = runOnce(
       binFor(installer, home, name),
       parsed.args,
-      environment(userHome, { realHome: parsed.realHome, trace: Boolean(who) }),
+      environment(userHome, { realHome: parsed.realHome, trace: Boolean(who), pnpmHome: installer === "pnpm" ? home : null }),
     );
     // The hand-back line answers this test's question. It is not part of
     // what the command prints for its users, so it is taken out again.
@@ -493,7 +593,7 @@ try {
     ok(`published to a local registry (${registry})`);
   }
   if (!everyRealHome) findRuntimes();
-  const wanted = typeof opts.installer === "string" ? [opts.installer] : ["bun", "npm"];
+  const wanted = typeof opts.installer === "string" ? [opts.installer] : ["bun", "npm", "pnpm"];
   const usable = wanted.filter(has);
   if (!usable.length) bad(`none of ${wanted.join(", ")} is installed`);
   for (const installer of usable) check(installer, registry);

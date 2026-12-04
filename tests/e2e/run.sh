@@ -159,6 +159,73 @@ is_script "$BUN_INSTALL/bin/toy" && [[ "$out" == *"root=$BUN_INSTALL/install/glo
   && pass "RUSTIFY_NO_LINK=1 leaves the package untouched and tells the binary where the package is" \
   || die "opt out: $out"
 
+echo "== pnpm add -g"
+# pnpm writes its commands as sh scripts, and the package sits in its store,
+# which other installs share. The launcher leaves the store alone and points
+# the script at the platform package's binary.
+if command -v pnpm >/dev/null 2>&1; then
+  PNPM_ENV=(env "PNPM_HOME=$WORK/pnpm" "PATH=$WORK/pnpm/bin:$WORK/pnpm:$PATH")
+  PNPM_OPTS=(--registry "$REGISTRY" --store-dir "$WORK/pnpm-store" --cache-dir "$WORK/pnpm-cache")
+  mkdir -p "$WORK/pnpm"
+  "${PNPM_ENV[@]}" pnpm add -g "$NAME@1.2.3" "${PNPM_OPTS[@]}" >"$WORK/pnpm-install.log" 2>&1 \
+    || { cat "$WORK/pnpm-install.log"; die "pnpm add -g failed"; }
+  PNPM_BIN="$WORK/pnpm/bin"; [ -e "$PNPM_BIN/toy" ] || PNPM_BIN="$WORK/pnpm"
+  [ -f "$PNPM_BIN/toy" ] && ! [ -L "$PNPM_BIN/toy" ] && is_script "$PNPM_BIN/toy" \
+    && pass "pnpm $("${PNPM_ENV[@]}" pnpm --version): the command is a script of pnpm's" || die "pnpm: no script at $PNPM_BIN/toy"
+  # The launcher as it is in pnpm's store (pnpm 11: its global virtual store;
+  # before: global/5/.pnpm), and every file beside it.
+  store_launcher="$(find "$WORK/pnpm-store" "$WORK/pnpm" -path "*/node_modules/$NAME/rustify/toy" -type f 2>/dev/null | head -1)"
+  [ -n "$store_launcher" ] || die "pnpm: the launcher was not found in pnpm's store"
+  store_files() { find "$(dirname "$(dirname "$store_launcher")")" -type f -exec cksum {} + | sort; }
+  store_before="$(store_files)"; cp "$store_launcher" "$WORK/pnpm-launcher.before"
+  out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy" hello)"
+  [[ "$out" == *"version=1.2.3"* && "$out" == *'args=["hello"]'* ]] && pass "pnpm: first run works ($RUNTIME launcher)" \
+    || die "pnpm: first run printed: $out"
+  if grep -q "cmd-shim-target=\|exec $RUNTIME \|/$RUNTIME\" " "$PNPM_BIN/toy"; then die "pnpm: the script still starts the launcher:
+$(cat "$PNPM_BIN/toy")"; fi
+  # The platform package in pnpm's store: .pnpm/<name>@<version>-<key>/… up to
+  # pnpm 10, <store>/v11/links/@/<name>/<version>-<key>/… from pnpm 11.
+  starts_binary() { grep -q "^exec '.*-$KEY/.*/bin/toy' \"\$@\"$" "$1"; }
+  starts_binary "$PNPM_BIN/toy" && pass "pnpm: after the first run its script starts the platform package's binary" \
+    || die "pnpm: the script is now: $(cat "$PNPM_BIN/toy")"
+  out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy" again)"
+  [[ "$out" == *"exe=$(realpath "$(dirname "$store_launcher")/../../$NAME-$KEY/bin/toy") "* ]] \
+    && [[ "$out" == *"root=$(realpath "$(dirname "$store_launcher")/..") "* ]] \
+    && pass "pnpm: second run is native, with no launcher in between, and the binary knows its package" \
+    || die "pnpm: second run printed: $out"
+  out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy-alias")"
+  [[ "$out" == *"argv0=toy-alias "* ]] && is_script "$PNPM_BIN/toy-alias" \
+    && pass "pnpm: a second command of the same binary keeps the launcher, and its own name" || die "pnpm: alias printed: $out"
+  set +e; "${PNPM_ENV[@]}" "$PNPM_BIN/toy" exit 7 >/dev/null; code=$?; set -e
+  [ "$code" = 7 ] && pass "pnpm: exit code is passed through" || die "pnpm: exit code was $code"
+  cmp -s "$store_launcher" "$WORK/pnpm-launcher.before" && [ "$(store_files)" = "$store_before" ] \
+    && pass "pnpm: nothing in pnpm's store was written" || die "pnpm: the store changed: $(store_files)"
+  "${PNPM_ENV[@]}" pnpm add -g "$NAME@1.2.4" "${PNPM_OPTS[@]}" >"$WORK/pnpm-upgrade.log" 2>&1 \
+    || { cat "$WORK/pnpm-upgrade.log"; die "pnpm upgrade failed"; }
+  out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy")"
+  [[ "$out" == *"version=1.2.4"* ]] && pass "pnpm: upgrade runs the new binary, not the old one" || die "pnpm: after upgrade: $out"
+  out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy")"
+  [[ "$out" == *"version=1.2.4"* ]] && starts_binary "$PNPM_BIN/toy" \
+    && pass "pnpm: upgraded command is native again" || die "pnpm: after upgrade, second run: $out"
+  # A project's own install, its command started from the project's directory
+  # (`pnpm exec` and package scripts put node_modules/.bin in PATH instead).
+  mkdir -p "$WORK/pnpm-project"
+  printf '{ "name": "pnpm-project", "version": "1.0.0", "private": true }\n' > "$WORK/pnpm-project/package.json"
+  (cd "$WORK/pnpm-project" && "${PNPM_ENV[@]}" pnpm add "$NAME@1.2.4" "${PNPM_OPTS[@]}" >"$WORK/pnpm-project.log" 2>&1) \
+    || { cat "$WORK/pnpm-project.log"; die "pnpm add in a project failed"; }
+  out="$(cd "$WORK/pnpm-project" && "${PNPM_ENV[@]}" ./node_modules/.bin/toy hello)"
+  [[ "$out" == *"version=1.2.4"* ]] && starts_binary "$WORK/pnpm-project/node_modules/.bin/toy" \
+    && pass "pnpm: a project's node_modules/.bin/toy is pointed at the binary too" \
+    || die "pnpm: in a project: $out / $(cat "$WORK/pnpm-project/node_modules/.bin/toy")"
+  # (pnpm remove takes no --registry.)
+  "${PNPM_ENV[@]}" pnpm remove -g "$NAME" --store-dir "$WORK/pnpm-store" --cache-dir "$WORK/pnpm-cache" >"$WORK/pnpm-remove.log" 2>&1 \
+    || { cat "$WORK/pnpm-remove.log"; die "pnpm remove -g failed"; }
+  [ ! -e "$PNPM_BIN/toy" ] && [ ! -e "$PNPM_BIN/toy-alias" ] && pass "pnpm: \`pnpm remove -g\` takes the rewritten command away" \
+    || die "pnpm: remove left $(ls "$PNPM_BIN")"
+else
+  echo "  skip  pnpm is not installed on this machine"
+fi
+
 echo "== the binary's environment, in a directory with .env files"
 # The launcher's bun loads them into process.env. The binary has to start with
 # what the shell gave the command instead, byte for byte, and the root

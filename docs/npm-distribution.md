@@ -6,7 +6,7 @@ no JavaScript runtime in between — without anyone having to know which
 platform they are on.
 
 Status: implemented, and proven by this repo's `ci` workflow on a toy binary
-on all six platforms, with bun and with npm. slack-hub is the first project
+on all six platforms, with bun, npm and pnpm. slack-hub is the first project
 wired to it (snomiao/slack-hub PR #117: build and install test only). No
 project has released through it yet; the publish step has never run against
 the real npm registry.
@@ -57,18 +57,17 @@ Packaging follows codex; the speed comes from a step none of them have.
     command *is* the binary. It does so only where the command is a symbolic
     link to the launcher, which the system starts by its `#!` line: in bun's
     global bin directory (or `BUN_INSTALL_BIN`), npm's (`<prefix>/bin`), or the
-    `node_modules/.bin` of the install. pnpm writes the command as a script
-    that hands the launcher to the runtime of its `#!` line (`exec bun
-    "<launcher>"`), globally and in `node_modules/.bin`; replaced by the
-    binary, the launcher would be handed to bun as a script from the second
-    run on, so there it stays and runs the binary of the platform package on
-    every run.
+    `node_modules/.bin` of the install.
   - Windows: package managers write a command shim at install time that is
     bound to the launcher, so the launcher file cannot be swapped. The first
     run instead puts a native copy beside the launcher and repoints the shim
     at it: bun's `<command>.bunx`, or npm's `.cmd`/`.ps1`/sh trio. From the
     second run on the chain is shim → binary, the same chain every native tool
     installed by that package manager has.
+  - pnpm, on every system (launcher v4): see [Under pnpm](#under-pnpm). The
+    package is in pnpm's store, which other installs share, so nothing there
+    is written; the first run points pnpm's own command scripts at the
+    platform package's binary instead.
 - **Launchers use bun** (`#!/usr/bin/env bun`), like these projects' current
   entry points; `rustify.runtime` can switch a project to node. The launcher
   code itself runs on either.
@@ -94,6 +93,85 @@ The launcher only rewrites a `.bunx` whose format version it knows and whose
 target is this very launcher; anything else is left alone and the command
 keeps working through the launcher. The `.bunx` layout is bun-internal, so the
 Windows smoke test in CI is what notices if bun changes it.
+
+### Under pnpm
+
+pnpm (checked with 9.15.9, 10.34.9 and 11.7.0) writes a command as scripts
+made by @zkochan/cmd-shim, never as a link to the launcher: an sh script that
+hands the launcher to the runtime of its `#!` line (`exec bun
+"$basedir/<launcher>" "$@"`), and on Windows a `.cmd` and a `.ps1` beside it.
+Global commands are in `PNPM_HOME` (pnpm 10 and before) or `PNPM_HOME/bin`
+(pnpm 11), a project's in its `node_modules/.bin`. The package is in pnpm's
+store: `node_modules/.pnpm/<name>@<version>/node_modules/<name>` of the install
+(pnpm 10 and before; global installs under `PNPM_HOME/global/5`), or pnpm 11's
+global virtual store, `<store>/v11/links/@/<name>/<version>/<hash>/node_modules/<name>`,
+which every install with the same dependencies shares. Its files are hard
+links into pnpm's content-addressable store.
+
+So the launcher writes nothing there: no hard link over itself (the other
+installs' scripts would hand the binary to bun), no copy beside it on
+Windows. On its first run it does this instead:
+
+1. It looks for pnpm's scripts for the package's commands in `PNPM_HOME/bin`,
+   `PNPM_HOME`, every directory in `PATH` (the command was found there;
+   `pnpm exec` and package scripts put `node_modules/.bin` in it), and the
+   working directory's `node_modules/.bin`. bun hands the launcher its
+   resolved path, so the script cannot be found from that.
+2. A script is pnpm's script for this launcher when it is an sh script whose
+   `# cmd-shim-target=<path>` line (pnpm 11), or else every one of its
+   `exec … "$basedir/<path>" "$@"` lines (pnpm 9 and 10), names a file whose
+   real path is the launcher's. Only where the package is in pnpm's store:
+   npm's sh script on Windows looks like pnpm's older ones. Anything else is
+   left alone.
+3. It rewrites that script, and on Windows the `.cmd` and `.ps1` beside it that
+   start the same file, to start the platform package's binary with the
+   package's root variable set (`rootEnv`, `RUSTIFY_PACKAGE_ROOT` by default),
+   keeping the `NODE_PATH` pnpm's script gave. The `.ps1` puts both variables
+   back afterwards, as pnpm's does. Each file is written under a temporary
+   name and renamed into place.
+4. It starts the binary.
+
+From the second run on the chain is pnpm's command → the binary.
+
+The rewritten script ends with `# rustify-launcher=<launcher>`, not with
+pnpm's `# cmd-shim-target=` line. pnpm 11 reads that line to see whether a
+script is up to date, and leaves one that is alone; without it, pnpm writes
+its own script again on every install, reinstall and upgrade (pnpm 9 and 10
+always do), and the next run of the launcher rewires it, as with bun and npm.
+`pnpm remove -g` removes a package's commands by name, whatever is in them.
+
+Only a command named as its binary is rewritten (`"bins": { "x": "x" }`). An
+sh script cannot start a program under another name, and a binary may tell
+its commands apart by the name it was started as (the toy's `toy-alias`
+does), so under pnpm a command named otherwise keeps the launcher: it works,
+and pays for a bun start each time. A rewritten command's binary sees its
+path in the platform package as its name, where bun and npm give it the
+command's.
+
+Measured on linux-x64 with the toy (`smoke.mjs --installer pnpm`, best of 7
+starts, one run each, bun 1.4.0 on a shared machine):
+
+| pnpm | launcher v3, every run | launcher v4, later runs | binary run directly |
+|---|---|---|---|
+| 11.7.0 | 47.2 ms | 3.5 ms | 2.8 ms |
+| 10.34.9 | 34.8 ms | 5.4 ms | 2.6 ms |
+| 9.15.9 | 32.9 ms | 4.3 ms | 2.2 ms |
+
+Not covered: pnpm's `prefer-symlinked-executables`, which makes it link
+commands on Linux and macOS (into the store, so the launcher stays), and
+`node-linker=hoisted`, which puts packages outside the store layout (the
+launcher stays, as it did before v4; on Windows it keeps a copy beside
+itself, as for npm).
+
+### yarn
+
+Not supported, and not tested. yarn classic's global installs link commands
+the way npm does, so the launcher probably turns native there as under npm.
+yarn berry has no global installs; with Plug'n'Play, its default and also
+what `yarn dlx` uses, the launcher leaves every file alone
+(`process.versions.pnp`), and since the platform packages do not set
+`preferUnplugged`, the binary stays inside a zip archive, where it cannot be
+started. A project with `nodeLinker: node-modules` is like an npm install.
 
 ### The launcher's environment
 
@@ -401,9 +479,10 @@ jobs:
    list ships what it lists. If `bin` names a file inside the crate's
    directory, packing stops.
 3. **smoke** — on real Linux, macOS and Windows runners, x64 and arm64: install
-   the packed release from a throwaway local registry with bun and with npm,
-   run it, check that the command became native, install the same version
-   again, and time it. `smoke-extra` adds more commands to run: the ones that
+   the packed release from a throwaway local registry with bun, npm and pnpm
+   (the latest of each), run it, check that the command became native (under
+   pnpm: that pnpm's scripts start the binary and its store is untouched),
+   install the same version again, and time it; under pnpm, then remove it. `smoke-extra` adds more commands to run: the ones that
    are still JavaScript or handed back to it, and ported ones, to see on
    every platform who answers them. The registry answers ordinary
    dependencies from the real one. The commands run with an empty home
@@ -489,16 +568,21 @@ the very commit they were loaded from, so a project never mixes versions.
 ## What is and is not verified
 
 Verified by this repo's CI, on GitHub-hosted runners for all six platforms,
-with bun and with npm:
+with bun, npm and pnpm (the latest; pnpm 9 and 10 as well on Linux x64,
+macOS arm64 and Windows x64, in the `pnpm-versions` job):
 
 - cross-compiling for musl Linux and macOS with cargo-zigbuild, and for
   Windows x64 and arm64 on a Windows runner; each machine then ran the build
   for its own CPU
-- pack → publish to a local registry → `bun i -g` and `npm i -g`
+- pack → publish to a local registry → `bun i -g`, `npm i -g` and
+  `pnpm add -g`
 - first run works through the launcher; afterwards the command is native
   (hard link on Linux and macOS, repointed shim on Windows, with bun's real
-  shim and npm's real shims)
+  shim and npm's real shims; under pnpm its real scripts, sh and on Windows
+  `.cmd` and `.ps1`, start the platform package's binary, and nothing in
+  pnpm's store was written)
 - installing the same version again leaves a working command
+- `pnpm remove -g` takes a rewritten command away
 - a second command name for the same binary works
 - `hybrid` mode: a command that is still JavaScript keeps working, and a
   command the binary hands back to JavaScript works
@@ -525,6 +609,12 @@ Verified additionally on Linux x64 by `tests/e2e/run.sh`:
 - only the machine's own platform build is installed
 - exit codes pass through
 - an upgrade runs the new binary, not a stale link
+- under pnpm (when it is installed; CI's `tool` job has the latest, and pnpm
+  9, 10 and 11 were run by hand): a global install turns native, an alias keeps
+  the launcher and its name, nothing in pnpm's store is written, an upgrade
+  runs the new binary and turns native again, a project's
+  `node_modules/.bin` command turns native, and `pnpm remove -g` takes the
+  rewritten command away
 - publishing the same release twice is harmless
 - the hand-back also works while the launcher is still in the path
 - a ported command run through `js_fallback::attempt` that declines, or
@@ -582,10 +672,13 @@ Not verified:
 - `npm publish` against the real registry with a suffixed version, a dist-tag
   and trusted publishing (codex does this in production; rustify has only
   published to the local test registry)
-- pnpm and yarn global installs on Windows (they keep the launcher); a pnpm
-  install on Linux and macOS is checked by the unit tests with a script of
-  the same kind, and by wtx's proofs with pnpm itself
-- yarn's installs on Linux and macOS
+- under pnpm on Windows, upgrading while the binary runs from pnpm's store
+  (pnpm 11 keeps an old version's directory until `pnpm store prune`; pnpm 10
+  and before remove it on upgrade, which a running `.exe` may block, as it
+  could the launcher's copy before v4)
+- pnpm's `prefer-symlinked-executables` and `node-linker=hoisted` (the
+  launcher stays; see "Under pnpm")
+- yarn, which is not supported (see "yarn")
 
 ## Known limits
 
@@ -603,8 +696,9 @@ Not verified:
 - Windows keeps the package manager's shim in the path (a few milliseconds).
 - If the package directory is read-only, the launcher cannot link and stays in
   use on every run. Nothing breaks.
-- So it does where the command is not a symbolic link to the launcher, as
-  after a pnpm install: every run starts bun first (see "What rustify does").
+- So it does where the command is neither a symbolic link to the launcher nor
+  pnpm's script in pnpm's store, and under pnpm for a command not named as its
+  binary: every run starts bun first (see "Under pnpm").
 - `RUSTIFY_NO_LINK=1` turns all rewiring off.
 - `npm view <package> versions` lists seven entries per release.
 - The smoke test's home directory cannot hide the system keychain, agents
