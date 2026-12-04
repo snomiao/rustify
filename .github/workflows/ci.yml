@@ -156,8 +156,8 @@ jobs:
 
   # The pipeline's smoke test installs with the latest pnpm. Users still run
   # older ones, laid out differently (up to pnpm 10: commands in PNPM_HOME,
-  # packages in global/5/.pnpm; pnpm 11: PNPM_HOME/bin and the global virtual
-  # store), so the packed release is installed with those too.
+  # packages in global/5/.pnpm; from pnpm 11: PNPM_HOME/bin and the global
+  # virtual store), so the packed release is installed with those too.
   pnpm-versions:
     name: smoke with pnpm ${{ matrix.pnpm }} on ${{ matrix.os }}
     needs: pipeline
@@ -167,7 +167,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        pnpm: [9, 10]
+        pnpm: [9, 10, 11]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

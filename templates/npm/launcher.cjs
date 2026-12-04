@@ -392,45 +392,58 @@ function retargetShims(root, name, launcher, native) {
 
 // ─────────────────────────────── pnpm's commands ─────────────────────────────
 
-// pnpm writes a command as scripts (@zkochan/cmd-shim), not as a link: an sh
-// script that hands this file to the runtime of its #! line
+// pnpm writes a command as scripts (@zkochan/cmd-shim; pnpm 12 its own), not
+// as a link: an sh script that hands this file to the runtime of its #! line
 // (`exec bun "$basedir/<path to this file>" "$@"`), and on Windows a .cmd and
-// a .ps1 beside it. pnpm 11 ends the sh script with
-// `# cmd-shim-target=<path to this file>`, by which a later install sees that
-// the script is up to date and leaves it alone; pnpm 9 and 10 write no such
-// line. The package itself is in pnpm's store, whose files other installs
-// share (node_modules/.pnpm, or pnpm 11's global virtual store), so nothing
-// there is written. The scripts are rewritten instead, to start the platform
-// package's binary with the root variable set. A rewritten script carries
-// PNPM_MARK in place of pnpm's line, so pnpm writes its own script again on
-// the next install or upgrade, and the next run of this file rewires it.
+// a .ps1 beside it. From pnpm 11 on the sh script ends with
+// `# cmd-shim-target=<path to this file>` (pnpm 12: relative to the script's
+// directory in a project), by which a later install sees that the script is
+// up to date and leaves it alone. The package itself is in pnpm's store,
+// whose files other installs share (node_modules/.pnpm, or the global virtual
+// store of pnpm 11 and later), so nothing there is written. The scripts are
+// rewritten instead, to start the platform package's binary with the root
+// variable set. A rewritten script carries PNPM_MARK in place of pnpm's line,
+// so pnpm writes its own script again on the next install or upgrade, and the
+// next run of this file rewires it.
+//
+// pnpm's scripts also set NODE_PATH, in a form that changes from one pnpm to
+// the next. The rewritten ones do not: it only helps JavaScript that requires
+// a package it does not depend on, and the JavaScript the binary hands back to
+// never had it under bun or npm either.
 
 const PNPM_MARK = "rustify-launcher=";
 // Anything larger is not one of pnpm's scripts (pnpm itself reads 4 KiB).
-const PNPM_SCRIPT_MAX = 16 * 1024;
+const PNPM_SCRIPT_MAX = 32 * 1024;
 const ROOT_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const PNPM_FORMATS = { sh: "", cmd: ".cmd", ps1: ".ps1" };
 
 const forward = (p) => String(p).split("\\").join("/");
 
-// The file a pnpm sh script starts, or null when `text` is not such a script
-// (or is one rewritten already). `shimDir` is the script's directory.
-function pnpmShimTarget(text, shimDir) {
-  if (typeof text !== "string" || !text.startsWith("#!/bin/sh\n") || text.includes(PNPM_MARK)) return null;
-  const marked = /^# cmd-shim-target=(.+)$/m.exec(text);
-  if (marked) return path.resolve(marked[1].trim());
-  // pnpm 9 and 10: every exec line starts the same file, relative to $basedir.
+// The file a pnpm script of `format` ("sh", "cmd" or "ps1") starts, resolved
+// from `dir`, the script's directory; or null when `text` is not such a
+// script, or is one rewritten already. Every line that starts a file must
+// start the same one.
+function pnpmScriptTarget(text, dir, format) {
+  if (typeof text !== "string" || text.includes(PNPM_MARK)) return null;
   const targets = new Set();
-  for (const m of text.matchAll(/^\s*exec\s.*"\$basedir\/([^"]+)"\s+"\$@"\s*$/gm)) targets.add(m[1]);
-  return targets.size === 1 ? path.resolve(shimDir, [...targets][0]) : null;
-}
-
-// The value a pnpm script of `format` gives NODE_PATH (its own part, without
-// the user's), or null when it sets none. In a .ps1 the first one is
-// Windows', the one a .ps1 of a Windows install uses.
-function pnpmNodePath(text, format) {
-  const pattern = { sh: /export NODE_PATH="([^"]*)"/, cmd: /@?SET "NODE_PATH=([^"]*)"/i, ps1: /\$new_node_path="([^"]*)"/ }[format];
-  const found = pattern && pattern.exec(text);
-  return found ? found[1] : null;
+  const add = (p) => targets.add(path.resolve(dir, p));
+  if (format === "sh") {
+    if (!/^#![^\n]*\bsh\r?\n/.test(text)) return null;
+    const marked = /^# cmd-shim-target=(.+?)\r?$/m.exec(text);
+    if (marked) return path.resolve(dir, marked[1].trim());
+    // Before pnpm 11: "$basedir/<path>"; pnpm 12: "$basedir_abs"/'<path>'.
+    for (const m of text.matchAll(/^\s*exec\s.*(?:"\$basedir(?:_abs|_win)?\/([^"]+)"|"\$basedir(?:_abs|_win)?"\/'([^']+)')\s+"\$@"\s*$/gm)) add(m[1] || m[2]);
+  } else if (format === "cmd") {
+    // "%~dp0\<path>" %*, or the path in full where it is on another drive.
+    for (const m of text.matchAll(/"([^"]+)"\s+(?:[^"\r\n]*\s)?%\*\s*$/gm)) {
+      const p = m[1].replace(/^%~?dp0%?\\?/i, "");
+      // (Forward slashes: Windows takes them, and so do the tests elsewhere.)
+      if (p !== m[1] || /^[A-Za-z]:\\/.test(p) || path.isAbsolute(p)) add(forward(p));
+    }
+  } else if (format === "ps1") {
+    for (const m of text.matchAll(/(?:"\$basedir\/([^"]+)"|"\$basedir"\/'([^']+)'|"([A-Za-z]:[\\/][^"]+)")\s+(?:[^"\r\n]*\s)?\$args\b/g)) add(m[1] || m[2] || m[3]);
+  }
+  return targets.size === 1 ? [...targets][0] : null;
 }
 
 const shQuote = (s) => `'${String(s).split("'").join(`'\\''`)}'`;
@@ -442,41 +455,38 @@ const PNPM_NOTE = [
   "package. pnpm writes its own script again on the next install.",
 ];
 
-// The rewritten scripts. `launcher` is the file pnpm's script started;
-// `nodePath` what pnpm's script gave NODE_PATH, or null.
-function pnpmScript(format, { binary, rootName, root, launcher, nodePath }) {
+// The rewritten scripts. `launcher` is the file pnpm's script started.
+function pnpmScript(format, { binary, rootName, root, launcher }) {
   if (format === "sh") {
-    const lines = ["#!/bin/sh", ...PNPM_NOTE.map((l) => `# ${l}`), `# ${PNPM_MARK}${forward(launcher)}`];
-    if (nodePath !== null) {
-      lines.push('if [ -z "$NODE_PATH" ]; then', `  export NODE_PATH="${nodePath}"`, "else", `  export NODE_PATH="${nodePath}:$NODE_PATH"`, "fi");
-    }
     // Git Bash starts a Windows path written with forward slashes.
-    lines.push(`${rootName}=${shQuote(root)}`, `export ${rootName}`, `exec ${shQuote(forward(binary))} "$@"`, "");
-    return lines.join("\n");
+    return [
+      "#!/bin/sh",
+      ...PNPM_NOTE.map((l) => `# ${l}`),
+      `# ${PNPM_MARK}${forward(launcher)}`,
+      `${rootName}=${shQuote(root)}`,
+      `export ${rootName}`,
+      `exec ${shQuote(forward(binary))} "$@"`,
+      "",
+    ].join("\n");
   }
   if (format === "cmd") {
-    const lines = ["@ECHO off", "SETLOCAL", ...PNPM_NOTE.map((l) => `REM ${l}`), `REM ${PNPM_MARK}${cmdText(forward(launcher))}`];
-    if (nodePath !== null) {
-      lines.push("IF NOT DEFINED NODE_PATH (", `  SET "NODE_PATH=${nodePath}"`, ") ELSE (", `  SET "NODE_PATH=${nodePath};%NODE_PATH%"`, ")");
-    }
-    lines.push(`SET "${rootName}=${cmdText(root)}"`, `"${cmdText(binary)}" %*`, "");
-    return lines.join("\r\n");
+    return [
+      "@ECHO off",
+      "SETLOCAL",
+      ...PNPM_NOTE.map((l) => `REM ${l}`),
+      `REM ${PNPM_MARK}${cmdText(forward(launcher))}`,
+      `SET "${rootName}=${cmdText(root)}"`,
+      `"${cmdText(binary)}" %*`,
+      "",
+    ].join("\r\n");
   }
-  // PowerShell runs the script in the user's session: what it sets in the
-  // environment is put back as it was afterwards, as pnpm's script does.
-  const names = [rootName, ...(nodePath !== null ? ["NODE_PATH"] : [])];
-  const lines = [
+  // PowerShell runs the script in the user's session: the variable is put
+  // back as it was afterwards.
+  return [
     "#!/usr/bin/env pwsh",
     ...PNPM_NOTE.map((l) => `# ${l}`),
     `# ${PNPM_MARK}${forward(launcher)}`,
-    `$rustify_names = @(${names.map(psQuote).join(", ")})`,
-    "$rustify_before = @{}",
-    "foreach ($name in $rustify_names) { $rustify_before[$name] = [Environment]::GetEnvironmentVariable($name) }",
-  ];
-  if (nodePath !== null) {
-    lines.push(`$new_node_path="${nodePath}"`, "if ([string]::IsNullOrEmpty($env:NODE_PATH)) {", "  $env:NODE_PATH=$new_node_path", "} else {", '  $env:NODE_PATH="$new_node_path;$env:NODE_PATH"', "}");
-  }
-  lines.push(
+    `$rustify_before = [Environment]::GetEnvironmentVariable(${psQuote(rootName)})`,
     `[Environment]::SetEnvironmentVariable(${psQuote(rootName)}, ${psQuote(root)})`,
     "$ret=0",
     "try {",
@@ -487,18 +497,18 @@ function pnpmScript(format, { binary, rootName, root, launcher, nodePath }) {
     "  }",
     "  $ret=$LASTEXITCODE",
     "} finally {",
-    "  foreach ($name in $rustify_names) { [Environment]::SetEnvironmentVariable($name, $rustify_before[$name]) }",
+    `  [Environment]::SetEnvironmentVariable(${psQuote(rootName)}, $rustify_before)`,
     "}",
     "exit $ret",
     "",
-  );
-  return lines.join("\n");
+  ].join("\n");
 }
 
 // Where pnpm's scripts for a command may be: PNPM_HOME (pnpm 10 and before)
-// and PNPM_HOME/bin (pnpm 11), every directory in PATH (the command was found
-// there; pnpm puts node_modules/.bin in PATH for `pnpm exec` and scripts), and
-// the working directory's node_modules/.bin. Absolute paths only, each once.
+// and PNPM_HOME/bin (pnpm 11 on), every directory in PATH (the command was
+// found there; pnpm puts node_modules/.bin in PATH for `pnpm exec` and
+// scripts), and the working directory's node_modules/.bin. Absolute paths
+// only, each once.
 function pnpmCommandDirs(env, windows) {
   const get = (wanted) => {
     for (const [key, value] of Object.entries(env || {})) {
@@ -524,7 +534,8 @@ function pnpmCommandDirs(env, windows) {
 }
 
 // Whether `dir` lies in pnpm's store, whose files other installs share: the
-// node_modules/.pnpm of an install, or pnpm 11's global virtual store.
+// node_modules/.pnpm of an install, or the global virtual store of pnpm 11
+// and later.
 function inPnpmStore(dir) {
   const p = forward(dir);
   return /\/\.pnpm\//.test(p) || /\/v\d+\/links\//.test(p);
@@ -532,10 +543,10 @@ function inPnpmStore(dir) {
 
 // Rewrites, in the directories `dirs`, pnpm's scripts that start a launcher of
 // this package (`binDir`, the commands in `bins`) to start the binary
-// `binaryFor(command)` with `rootName` set to `root`. Only for a command named
-// as its binary is. Returns true when pnpm's scripts (or ones rewritten
-// before) start the launcher `self`: the command is then pnpm's, and nothing
-// outside its scripts may be written.
+// `binaryFor(command)` with `rootName` set to `root`: the sh script, and where
+// `windows` the .cmd and .ps1 too. Only for a command named as its binary is.
+// Returns true when pnpm's scripts (or ones rewritten before) start the
+// launcher `self`: the command is then pnpm's.
 function retargetPnpm({ dirs, binDir, bins, self, binaryFor, rootName, root, windows }) {
   const same = (a, b) => (windows ? a.toLowerCase() === b.toLowerCase() : a === b);
   const real = (p) => {
@@ -545,57 +556,47 @@ function retargetPnpm({ dirs, binDir, bins, self, binaryFor, rootName, root, win
       return null;
     }
   };
+  const read = (file) => {
+    try {
+      const stat = fs.lstatSync(file);
+      return stat.isFile() && stat.size <= PNPM_SCRIPT_MAX ? fs.readFileSync(file, "utf8") : null;
+    } catch {
+      return null;
+    }
+  };
+  const formats = windows ? ["cmd", "ps1", "sh"] : ["sh"];
   let found = false;
   for (const command of Object.keys(bins)) {
     const launcher = real(path.join(binDir, command));
     if (!launcher) continue;
+    const ours = `${PNPM_MARK}${forward(launcher)}`;
     for (const dir of dirs) {
       const shim = path.join(dir, command);
-      let text;
-      try {
-        const stat = fs.lstatSync(shim);
-        if (!stat.isFile() || stat.size > PNPM_SCRIPT_MAX) continue;
-        text = fs.readFileSync(shim, "utf8");
-      } catch {
-        continue;
+      // The scripts here that start this launcher, by format.
+      const owned = [];
+      for (const format of formats) {
+        const text = read(shim + PNPM_FORMATS[format]);
+        if (text === null) continue;
+        // Rewritten before; on Windows another of the three may still start this.
+        if (text.includes(ours.split("%").join(format === "cmd" ? "%%" : "%"))) {
+          if (same(launcher, self)) found = true;
+          continue;
+        }
+        const target = pnpmScriptTarget(text, dir, format);
+        const resolved = target && real(target);
+        if (resolved && same(resolved, launcher)) owned.push(format);
       }
-      if (text.startsWith("#!/bin/sh\n") && text.includes(`# ${PNPM_MARK}${forward(launcher)}\n`)) {
-        // Rewritten before; on Windows its .cmd or .ps1 may still start this.
-        if (same(launcher, self)) found = true;
-        continue;
-      }
-      const target = pnpmShimTarget(text, dir);
-      const resolved = target && real(target);
-      if (!resolved || !same(resolved, launcher)) continue;
+      if (!owned.length) continue;
       if (same(launcher, self)) found = true;
       if (bins[command] !== command || !ROOT_NAME.test(rootName)) continue;
       const binary = binaryFor(command);
       if (!binary || !fs.existsSync(binary)) continue;
-      const parts = { binary, rootName, root, launcher };
-      try {
-        if (windows) {
-          // pnpm names the target relative to the script's directory, or in
-          // full where that is on another drive.
-          const rel = path.relative(dir, target);
-          const names = {
-            cmd: [`"%~dp0\\${rel.split("/").join("\\")}"`, `"${target}"`],
-            ps1: [`"$basedir/${forward(rel)}"`, `"${forward(target)}"`, `"${target}"`],
-          };
-          for (const [format, ext] of [["cmd", ".cmd"], ["ps1", ".ps1"]]) {
-            const file = shim + ext;
-            let own;
-            try {
-              own = fs.readFileSync(file, "utf8");
-            } catch {
-              continue;
-            }
-            if (own.length > PNPM_SCRIPT_MAX || !names[format].some((n) => own.toLowerCase().includes(n.toLowerCase()))) continue;
-            replaceFile(file, pnpmScript(format, { ...parts, nodePath: pnpmNodePath(own, format) }));
-          }
-        }
-        // Last: until the sh script is rewritten, the next run tries again.
-        replaceFile(shim, pnpmScript("sh", { ...parts, nodePath: pnpmNodePath(text, "sh") }), 0o755);
-      } catch {}
+      // The sh script last: until it is rewritten, the next run tries again.
+      for (const format of owned) {
+        try {
+          replaceFile(shim + PNPM_FORMATS[format], pnpmScript(format, { binary, rootName, root, launcher }), format === "sh" ? 0o755 : undefined);
+        } catch {}
+      }
     }
   }
   return found;
@@ -793,4 +794,4 @@ function main() {
 }
 
 if (require.main === module) main();
-else module.exports = { BUNX_VERSION, directBunx, bunxTarget, retargetBun, retargetNpm, startEntries, environmentOf, binaryEnvironment, windowsKey, PNPM_MARK, pnpmShimTarget, pnpmNodePath, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm };
+else module.exports = { BUNX_VERSION, directBunx, bunxTarget, retargetBun, retargetNpm, startEntries, environmentOf, binaryEnvironment, windowsKey, PNPM_MARK, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm };

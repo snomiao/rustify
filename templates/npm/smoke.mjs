@@ -444,7 +444,11 @@ function check(installer, registry) {
     });
     if (stale.length) {
       const names = stale.map((f) => path.basename(f)).join(", ");
-      bad(`${installer}: pnpm's ${names} still ${stale.length === 1 ? "starts" : "start"} the launcher, so every start pays for a JS runtime`);
+      // What pnpm wrote, to see what the launcher did not recognise.
+      const shown = stale
+        .map((f) => `--- ${f}${fs.existsSync(f) ? `\n${fs.readFileSync(f, "utf8").slice(0, 4000)}` : " (missing)"}`)
+        .join("\n");
+      bad(`${installer}: pnpm's ${names} still ${stale.length === 1 ? "starts" : "start"} the launcher, so every start pays for a JS runtime\n${shown}\n--- in ${path.dirname(bin)}: ${fs.readdirSync(path.dirname(bin)).join(", ")}`);
     }
     else ok(`${installer}: pnpm's command starts the binary directly`);
     if (!isScript(launcherFile) || fs.existsSync(`${launcherFile}.exe`)) {

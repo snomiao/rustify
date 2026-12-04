@@ -528,7 +528,7 @@ test("on Linux and macOS, a command that is a script starting the launcher, outs
 
 // ─────────────────────────────────── pnpm ───────────────────────────────────
 
-const { PNPM_MARK, pnpmShimTarget, pnpmNodePath, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm } = launcher;
+const { PNPM_MARK, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm } = launcher;
 const forward = (p) => p.split("\\").join("/");
 
 // Scripts shaped as pnpm writes them with @zkochan/cmd-shim: the sh script,
@@ -667,41 +667,63 @@ function snapshot(dir) {
   return files;
 }
 
-test("pnpm's sh script is recognised by its marker (pnpm 11) or by the file its exec lines start (pnpm 9, 10)", () => {
+// pnpm 12's sh script: the path in single quotes after "$basedir_abs" (or
+// "$basedir_win"), and in a project a marker relative to the script.
+function pnpm12Sh(rel, marker) {
+  return [
+    "#!/bin/sh",
+    'basedir_abs=$(CDPATH= cd -P -- "$basedir" && pwd -P) || exit $?',
+    "if [ -z \"$NODE_PATH\" ]; then",
+    `  export NODE_PATH="$basedir_abs"/'../.pnpm/node_modules'`,
+    "fi",
+    'if [ -n "$exe" ] && [ -x "$basedir/bun.exe" ]; then',
+    `  exec "$basedir/bun.exe"  "$basedir_win"/'${rel}' "$@"`,
+    "else",
+    `  exec bun  "$basedir_abs"/'${rel}' "$@"`,
+    "fi",
+    `# cmd-shim-target=${marker}`,
+    "",
+  ].join("\n");
+}
+
+test("pnpm's scripts are recognised by the file they start: the marker (pnpm 11 on, absolute or relative), the exec lines (pnpm 9, 10, 12), the .cmd and the .ps1", () => {
   const bin = path.resolve("/pnpm-home/bin");
   const marked = path.resolve("/pnpm-home/global/v11/id/node_modules/pkg/rustify/tool");
-  assert.equal(pnpmShimTarget(pnpmSh("../global/v11/id/node_modules/pkg/rustify/tool", { marker: forward(marked) }), bin), marked);
-  assert.equal(pnpmShimTarget(pnpmSh("global/5/node_modules/pkg/rustify/tool", { nodePath: "/a" }), path.resolve("/pnpm-home")), path.resolve("/pnpm-home/global/5/node_modules/pkg/rustify/tool"));
-  assert.equal(pnpmShimTarget("#!/bin/bash\nexec bun \"$basedir/x\" \"$@\"\n", bin), null, "not an sh script");
-  assert.equal(pnpmShimTarget(pnpmSh("a").replace('"$basedir/a" "$@"\nelse', '"$basedir/b" "$@"\nelse'), bin), null, "exec lines that start two files");
-  assert.equal(pnpmShimTarget(`#!/bin/sh\n# ${PNPM_MARK}/x\nexec '/x' "$@"\n`, bin), null, "rewritten already");
-  assert.equal(pnpmShimTarget("#!/bin/sh\necho hello\n", bin), null, "starts nothing");
-  assert.equal(pnpmShimTarget(Buffer.from([0x7f, 0x45, 0x4c, 0x46]).toString(), bin), null, "a binary");
-});
-
-test("the NODE_PATH pnpm's scripts give is kept, by format", () => {
-  assert.equal(pnpmNodePath(pnpmSh("x", { nodePath: "/a:/b" }), "sh"), "/a:/b");
-  assert.equal(pnpmNodePath(pnpmCmd("x", "C:\\a;C:\\b"), "cmd"), "C:\\a;C:\\b");
-  assert.equal(pnpmNodePath(pnpmPs1("x", "C:\\a;C:\\b"), "ps1"), "C:\\a;C:\\b");
-  assert.equal(pnpmNodePath(pnpmSh("x"), "sh"), null);
-  assert.equal(pnpmNodePath(pnpmCmd("x"), "cmd"), null);
+  assert.equal(pnpmScriptTarget(pnpmSh("../global/v11/id/node_modules/pkg/rustify/tool", { marker: forward(marked) }), bin, "sh"), marked);
+  assert.equal(pnpmScriptTarget(pnpmSh("global/5/node_modules/pkg/rustify/tool", { nodePath: "/a" }), path.resolve("/pnpm-home"), "sh"), path.resolve("/pnpm-home/global/5/node_modules/pkg/rustify/tool"));
+  const project = path.resolve("/proj/node_modules/.bin");
+  const inProject = path.resolve("/proj/node_modules/.pnpm/pkg@1.0.0/node_modules/pkg/rustify/tool");
+  const rel = "../.pnpm/pkg@1.0.0/node_modules/pkg/rustify/tool";
+  assert.equal(pnpmScriptTarget(pnpm12Sh(rel, rel), project, "sh"), inProject, "pnpm 12: a marker relative to the script");
+  assert.equal(pnpmScriptTarget(pnpm12Sh(rel, rel).replace(/# cmd-shim-target=.*\n/, ""), project, "sh"), inProject, "pnpm 12 without its marker");
+  assert.equal(pnpmScriptTarget(pnpmSh(rel).split("\n").join("\r\n"), project, "sh"), inProject, "with Windows line ends");
+  assert.equal(pnpmScriptTarget(pnpmCmd(rel), project, "cmd"), inProject);
+  assert.equal(pnpmScriptTarget(pnpmPs1(rel), project, "ps1"), inProject);
+  // Not pnpm's, or not any more:
+  assert.equal(pnpmScriptTarget("#!/bin/bash\nexec bun \"$basedir/x\" \"$@\"\n", bin, "sh"), null, "not an sh script");
+  assert.equal(pnpmScriptTarget(pnpmSh("a").replace('"$basedir/a" "$@"\nelse', '"$basedir/b" "$@"\nelse'), bin, "sh"), null, "exec lines that start two files");
+  assert.equal(pnpmScriptTarget(`#!/bin/sh\n# ${PNPM_MARK}/x\nexec '/x' "$@"\n`, bin, "sh"), null, "rewritten already");
+  assert.equal(pnpmScriptTarget(pnpmScript("cmd", { binary: "C:\\t.exe", rootName: "R", root: "C:\\r", launcher: "C:\\l" }), bin, "cmd"), null, "a .cmd rewritten already");
+  assert.equal(pnpmScriptTarget("#!/bin/sh\necho hello\n", bin, "sh"), null, "starts nothing");
+  assert.equal(pnpmScriptTarget("@ECHO off\r\nnode cli.js %*\r\n", bin, "cmd"), null, "a .cmd that names no file");
+  assert.equal(pnpmScriptTarget(Buffer.from([0x7f, 0x45, 0x4c, 0x46]).toString(), bin, "sh"), null, "a binary");
 });
 
 test("the rewritten scripts start the binary with the root variable set, quoted for each shell, without pnpm's marker", () => {
-  const parts = { binary: "/s/it's/tool", rootName: "PKG_ROOT", root: "/s/it's", launcher: "/s/l", nodePath: null };
+  const parts = { binary: "/s/it's/tool", rootName: "PKG_ROOT", root: "/s/it's", launcher: "/s/l" };
   const sh = pnpmScript("sh", parts);
   assert.match(sh, /^#!\/bin\/sh\n/);
   assert.ok(sh.includes(`PKG_ROOT='/s/it'\\''s'\nexport PKG_ROOT\nexec '/s/it'\\''s/tool' "$@"\n`), sh);
   assert.ok(sh.includes(`# ${PNPM_MARK}/s/l\n`));
   assert.ok(!sh.includes("cmd-shim-target"), "pnpm's own marker goes, so that pnpm writes its script again on the next install");
-  assert.ok(pnpmScript("sh", { ...parts, nodePath: "/a:/b" }).includes('  export NODE_PATH="/a:/b:$NODE_PATH"\n'));
+  assert.ok(!sh.includes("NODE_PATH"), "pnpm's NODE_PATH is not kept");
   const cmd = pnpmScript("cmd", { ...parts, binary: "C:\\100%\\tool.exe", root: "C:\\100%" });
   assert.ok(cmd.includes('SET "PKG_ROOT=C:\\100%%"\r\n"C:\\100%%\\tool.exe" %*\r\n'), cmd);
   assert.ok(cmd.startsWith("@ECHO off\r\nSETLOCAL\r\n"));
   const ps1 = pnpmScript("ps1", parts);
   assert.ok(ps1.includes("    & '/s/it''s/tool' $args\n"), ps1);
   assert.ok(ps1.includes("[Environment]::SetEnvironmentVariable('PKG_ROOT', '/s/it''s')"));
-  assert.ok(ps1.includes("foreach ($name in $rustify_names) { [Environment]::SetEnvironmentVariable($name, $rustify_before[$name]) }"), "and put back afterwards");
+  assert.ok(ps1.includes("[Environment]::SetEnvironmentVariable('PKG_ROOT', $rustify_before)"), "and put back afterwards");
 });
 
 test("pnpm's store is recognised by its layout, and nothing else is taken for it", () => {
@@ -748,13 +770,13 @@ for (const layout of ["11", "10"]) {
         assert.ok(sh.includes(`# ${PNPM_MARK}${forward(fs.realpathSync(p.launcher))}\n`));
         assert.ok(!sh.includes("cmd-shim-target") && !sh.includes("exec bun") && !sh.includes('"$basedir/bun"'));
         assert.equal((fs.statSync(p.shims.tool).mode & 0o111) !== 0 || isWindows, true, "the script stays executable");
-        if (p.nodePath) assert.ok(sh.includes(`export NODE_PATH="${forward(p.nodePath)}"`), "pnpm's NODE_PATH is kept");
+        assert.ok(!sh.includes("NODE_PATH"), "pnpm's NODE_PATH is not kept");
         const cmd = fs.readFileSync(`${p.shims.tool}.cmd`, "utf8");
         const ps1 = fs.readFileSync(`${p.shims.tool}.ps1`, "utf8");
         if (windows) {
           assert.ok(cmd.includes(`"${p.standIn}" %*`), cmd);
           assert.ok(ps1.includes(`& '${p.standIn}' $args`), ps1);
-          if (p.nodePath) assert.ok(cmd.includes(`SET "NODE_PATH=${p.nodePath}"`) && ps1.includes(`$new_node_path="${p.nodePath}"`));
+          assert.ok(!cmd.includes("NODE_PATH") && !ps1.includes("NODE_PATH"));
         } else {
           assert.equal(cmd, before["tool.cmd"], "a .cmd is only rewritten on Windows");
           assert.equal(ps1, before["tool.ps1"]);
@@ -775,6 +797,20 @@ for (const layout of ["11", "10"]) {
     }
   });
 }
+
+test("on Windows a .cmd of pnpm's that starts this launcher is rewritten on its own, without an sh script beside it", () => {
+  const p = pnpmInstall();
+  try {
+    for (const command of ["tool", "tool-alias", "other"]) fs.rmSync(path.join(p.bin, command), { force: true });
+    const found = retargetPnpm({ dirs: [p.bin], binDir: path.join(p.root, "rustify"), bins: { tool: "tool" }, self: fs.realpathSync(p.launcher), binaryFor: () => p.standIn, rootName: "PKG_ROOT", root: p.root, windows: true });
+    assert.equal(found, true);
+    assert.ok(fs.readFileSync(`${p.shims.tool}.cmd`, "utf8").includes(`"${p.standIn}" %*`));
+    assert.ok(fs.readFileSync(`${p.shims.tool}.ps1`, "utf8").includes(`& '${p.standIn}' $args`));
+    assert.ok(!fs.existsSync(p.shims.tool), "and no sh script is made up");
+  } finally {
+    fs.rmSync(p.dir, { recursive: true, force: true });
+  }
+});
 
 test("a launcher pnpm's scripts do not start is not pnpm's command; an alias's script makes it pnpm's but is not rewritten", () => {
   const p = pnpmInstall();
@@ -807,7 +843,6 @@ test("under pnpm on Linux and macOS, the first run points pnpm's script at the b
         assert.equal(result.status, 0, `pnpm ${layout}, ${run} run: ${result.error || ""}${result.stderr}`);
         assert.match(result.stdout, /^OWN=mine$/m, `the ${run} run reached the binary`);
         assert.equal(fullPath(/^PKG_ROOT=(.*)$/m.exec(result.stdout)?.[1]), fs.realpathSync(p.root), "and told it where the package is");
-        if (p.nodePath) assert.match(result.stdout, new RegExp(`^NODE_PATH=${p.nodePath}$`, "m"), "with pnpm's NODE_PATH");
         const script = fs.readFileSync(p.shims.tool, "utf8");
         assert.ok(script.includes(`exec '${p.standIn}' "$@"`) && !script.includes("exec bun"), `after the ${run} run, pnpm's script starts the binary itself`);
       }
