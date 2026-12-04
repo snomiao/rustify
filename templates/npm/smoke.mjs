@@ -199,7 +199,12 @@ function pnpmBinDir(home) {
 function pnpmEnv(home) {
   return withPath({ ...process.env, PNPM_HOME: home }, [path.join(home, "bin"), home]);
 }
-const pnpmArgs = () => ["--store-dir", path.join(work, "pnpm-store"), "--cache-dir", path.join(work, "pnpm-cache")];
+// pnpm's directories, below the test's own directory by its real path:
+// macOS hands out temp directories behind a link (/var → /private/var), and
+// pnpm 9 and 10 then refuse a reinstall or removal into the store they made
+// (ERR_PNPM_UNEXPECTED_VIRTUAL_STORE).
+const pnpmWork = () => fs.realpathSync.native(work);
+const pnpmArgs = () => ["--store-dir", path.join(pnpmWork(), "pnpm-store"), "--cache-dir", path.join(pnpmWork(), "pnpm-cache")];
 
 // Where pnpm installed the package globally: `pnpm root -g`/<name> up to
 // pnpm 10; pnpm 11 gives every global install a directory of its own below
@@ -314,7 +319,8 @@ function binaryOf(packageDir, name) {
     const cargoBin = JSON.parse(fs.readFileSync(manifest, "utf8")).rustify.bins[name];
     const dir = platformPackageOf(packageDir);
     const file = path.join(dir, "bin", cargoBin + (isWindows ? ".exe" : ""));
-    return fs.existsSync(file) ? file : null;
+    // In full: through pnpm's links a Windows path can keep its 8.3 short names.
+    return fs.existsSync(file) ? fs.realpathSync.native(file) : null;
   } catch {
     return null;
   }
@@ -346,7 +352,7 @@ function cannotTell(packageDir, name) {
 
 function check(installer, registry) {
   const spec = `${plan.name}@${plan.version}`;
-  const home = path.join(work, installer);
+  const home = path.join(installer === "pnpm" ? pnpmWork() : work, installer);
   const userHome = makeHome(installer);
   const pnpmHome = installer === "pnpm" ? home : null;
   const env = environment(userHome, { realHome: runRealHome, pnpmHome });
