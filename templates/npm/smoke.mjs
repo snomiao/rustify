@@ -301,7 +301,9 @@ function runOnce(bin, runArgs, env) {
 // the package's real directory: pnpm keeps a package's dependencies beside
 // it in its store, not under the path the package was installed by.
 function platformPackageOf(packageDir) {
-  const manifest = fs.realpathSync(path.join(packageDir, "package.json"));
+  // (.native: on Windows a TEMP in 8.3 short names comes back in full, as the
+  // launcher names the binary.)
+  const manifest = fs.realpathSync.native(path.join(packageDir, "package.json"));
   return path.dirname(createRequire(manifest).resolve(`${plan.name}-${hostKey}/package.json`));
 }
 
@@ -437,9 +439,10 @@ function check(installer, registry) {
   if (installer === "pnpm") {
     if (!native) return bad(`${installer}: the binary behind \`${command}\` was not found in the platform package`);
     const scripts = isWindows ? [bin, pnpmScriptOf(bin), `${pnpmScriptOf(bin)}.ps1`] : [bin];
+    const fold = (s) => (isWindows ? s.toLowerCase() : s);
     const stale = scripts.filter((file) => {
-      const text = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
-      const named = [native, native.split("\\").join("/")].some((form) => text.includes(form));
+      const text = fs.existsSync(file) ? fold(fs.readFileSync(file, "utf8")) : "";
+      const named = [native, native.split("\\").join("/")].some((form) => text.includes(fold(form)));
       return !named || text.includes("cmd-shim-target=");
     });
     if (stale.length) {
