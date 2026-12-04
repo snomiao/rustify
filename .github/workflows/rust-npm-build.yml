@@ -356,7 +356,7 @@ jobs:
           retention-days: 7
 
   # Installs the packed release from a throwaway local registry on every OS and
-  # CPU family, with bun and with npm, and runs it. Nothing is public yet. The
+  # CPU family, with bun, npm and pnpm, and runs it. Nothing is public yet. The
   # commands it runs get an empty home directory of their own, not the runner's.
   smoke:
     name: smoke ${{ matrix.os }}
@@ -388,6 +388,11 @@ jobs:
       # default (the latest bun) and not the version the project pins for its
       # parity tests. Nothing of the project is checked out here.
       - uses: oven-sh/setup-bun@v2
+      # And whatever pnpm: the latest. smoke.mjs gives it a PNPM_HOME, store
+      # and cache of the test's own.
+      - name: Install pnpm
+        shell: bash
+        run: npm install -g pnpm@latest && pnpm --version
       - uses: actions/download-artifact@v4
         with:
           name: npm-dist

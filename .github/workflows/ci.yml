@@ -1,7 +1,7 @@
 # rustify's own checks. The `pipeline` job runs the reusable workflow that
 # projects use, on a toy binary: six platforms built, packed, then installed
-# with bun and npm and run on real Linux, macOS and Windows machines. Nothing
-# is published anywhere.
+# with bun, npm and pnpm and run on real Linux, macOS and Windows machines.
+# Nothing is published anywhere.
 
 name: ci
 
@@ -33,6 +33,9 @@ jobs:
       # The hand-back helper is a template; the toy compiles it, so its tests run there.
       - run: cargo test --manifest-path tests/e2e/toy/Cargo.toml
       - run: node --test tests/unit/*.test.mjs
+      # run.sh installs with pnpm too, when there is one.
+      - name: Install pnpm
+        run: npm install -g pnpm@latest && pnpm --version
       - name: End-to-end rehearsal (bun launcher)
         run: tests/e2e/run.sh
       - name: End-to-end rehearsal (node launcher)
@@ -150,6 +153,45 @@ jobs:
       - name: The pinned bun is the one in PATH
         if: matrix.bun != ''
         run: test "$(bun --version)" = "${{ matrix.bun }}"
+
+  # The pipeline's smoke test installs with the latest pnpm. Users still run
+  # older ones, laid out differently (up to pnpm 10: commands in PNPM_HOME,
+  # packages in global/5/.pnpm; from pnpm 11: PNPM_HOME/bin and the global
+  # virtual store), so the packed release is installed with those too.
+  pnpm-versions:
+    name: smoke with pnpm ${{ matrix.pnpm }} on ${{ matrix.os }}
+    needs: pipeline
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        pnpm: [9, 10, 11]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - name: Install pnpm ${{ matrix.pnpm }}
+        shell: bash
+        run: npm install -g pnpm@${{ matrix.pnpm }} && pnpm --version
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist
+      - name: Restore executable bits
+        if: runner.os != 'Windows'
+        run: chmod +x npm-dist/*/bin/*
+      - name: Install with pnpm and run
+        shell: bash
+        run: |
+          node templates/npm/smoke.mjs --dist npm-dist --run "toy --version" --installer pnpm \
+            --also "toy-alias check => toy-alias" \
+            --also "legacy hello => js cli: hello" \
+            --also "[handback] toy js handed back => js cli: js handed back" \
+            --also "[native] toy answer => toy answers natively"
 
   # The publish action, run for real against a throwaway registry on this
   # runner: publish what the pipeline packed, publish it again, then install
