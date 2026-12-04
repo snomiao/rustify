@@ -549,13 +549,18 @@ function inPnpmStore(dir) {
 // launcher `self`: the command is then pnpm's.
 function retargetPnpm({ dirs, binDir, bins, self, binaryFor, rootName, root, windows }) {
   const same = (a, b) => (windows ? a.toLowerCase() === b.toLowerCase() : a === b);
+  // The system's own answer: on Windows a path in 8.3 short names
+  // (C:\Users\RUNNER~1, from a TEMP that has them) comes back in full, as the
+  // same file reached another way does; fs.realpathSync keeps them.
+  const realpath = fs.realpathSync.native || fs.realpathSync;
   const real = (p) => {
     try {
-      return fs.realpathSync(p);
+      return realpath(p);
     } catch {
       return null;
     }
   };
+  self = real(self) || self;
   const read = (file) => {
     try {
       const stat = fs.lstatSync(file);

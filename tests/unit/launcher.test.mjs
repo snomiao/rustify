@@ -593,8 +593,12 @@ function pnpmPs1(rel, nodePath = null) {
 //            <PNPM_HOME>/global/5/.pnpm/pkg@1.0.0/node_modules/pkg
 // The platform package is the package's neighbour in the store, as pnpm puts
 // a package's dependencies. Commands: tool, and tool-alias for the same binary.
-function pnpmInstall({ layout = "11", runtime = "bun" } = {}) {
-  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-")));
+// `asGiven`: keep the temp directory as os.tmpdir() names it, which on
+// GitHub's Windows runners is in 8.3 short names (C:\Users\RUNNER~1\…), as
+// a pnpm install under such a TEMP is.
+function pnpmInstall({ layout = "11", runtime = "bun", asGiven = false } = {}) {
+  const made = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-"));
+  const dir = asGiven ? made : fs.realpathSync.native(made);
   const key = `${process.platform === "android" ? "linux" : process.platform}-${process.arch}`;
   const home = path.join(dir, "pnpm-home");
   const store =
@@ -856,8 +860,13 @@ test("under pnpm on Linux and macOS, the first run points pnpm's script at the b
   }
 });
 
-test("under pnpm on Windows, the first run points pnpm's .cmd at the binary; the next starts it without bun; pnpm's store gets no copy", { skip: BUN || (!isWindows && "Windows only") }, () => {
-  const p = pnpmInstall({ layout: "11" });
+test("under pnpm on Windows, the first run points pnpm's .cmd at the binary, also from a TEMP in short names; the next starts it without bun; pnpm's store gets no copy", { skip: BUN || (!isWindows && "Windows only") }, () => {
+  const p = pnpmInstall({ layout: "11", asGiven: true });
+  // The binary a rewritten script starts, by its real path.
+  const started = (text, pattern) => {
+    const named = pattern.exec(text)?.[1];
+    return named && fs.realpathSync.native(named) === fs.realpathSync.native(p.standIn);
+  };
   try {
     const store = snapshot(p.storeTop);
     const base = userEnvironment({ home: path.join(p.dir, "home") });
@@ -869,9 +878,10 @@ test("under pnpm on Windows, the first run points pnpm's .cmd at the binary; the
       assert.match(result.stdout, /^OWN=mine\r?$/m, `the ${run} run reached the binary`);
       assert.equal(fullPath(/^PKG_ROOT=(.*?)\r?$/m.exec(result.stdout)?.[1]), fs.realpathSync.native(p.root));
       const cmd = fs.readFileSync(`${p.shims.tool}.cmd`, "utf8");
-      assert.ok(cmd.includes(`"${p.standIn}" %*`) && !/bun\.exe"|^\s*bun\s/im.test(cmd), `after the ${run} run, pnpm's .cmd starts the binary itself:\n${cmd}`);
+      assert.ok(started(cmd, /^"(.+)" %\*\r?$/m) && !/bun\.exe"|^\s*bun\s/im.test(cmd), `after the ${run} run, pnpm's .cmd starts the binary itself:\n${cmd}`);
     }
-    assert.ok(fs.readFileSync(`${p.shims.tool}.ps1`, "utf8").includes(`& '${p.standIn}' $args`), "and so does its .ps1");
+    assert.ok(started(fs.readFileSync(`${p.shims.tool}.ps1`, "utf8"), /^ {4}& '(.+)' \$args$/m), "and so does its .ps1");
+    assert.ok(started(fs.readFileSync(p.shims.tool, "utf8"), /^exec '(.+)' "\$@"$/m), "and its sh script");
     assert.deepEqual(snapshot(p.storeTop), store, "no copy of the binary in pnpm's store, nothing changed there");
   } finally {
     fs.rmSync(p.dir, { recursive: true, force: true });
