@@ -343,6 +343,16 @@ in whatever the file holds by then. Two things follow.
   command has ended. So the `.cmd` sets it only for a binary that needs it,
   one whose helper cannot read the record of its commands directory
   (helper v5 or v6: every ported project today).
+- Where the binary is gone (a cleared cache), cmd.exe goes past the short cut
+  into pnpm's own script, which starts the launcher from inside an
+  `IF ( )` block. That line gets the same way out in front, so this cmd.exe
+  does not come back either: it would otherwise wait at the end of the
+  rewritten file, about twice the old script's length, far past the padding
+  that the next version's script holds. The rest of pnpm's script is as pnpm
+  wrote it, and npm's own lines, which leave the batch file already, are
+  not touched. A test on Windows runs such a script with cmd.exe itself, and
+  the upgrade rehearsal's `pnpm-cleared` clears the cache before the long
+  command starts.
 
 A `.cmd` and a `.ps1` are not read as UTF-8 (the console's code page, and the
 system's), and Windows takes `..` off a path by the letters before it follows

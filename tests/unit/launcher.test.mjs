@@ -604,7 +604,7 @@ test("on Linux and macOS, a command that is a script starting the launcher, outs
 
 // ─────────────────────────────────── pnpm ───────────────────────────────────
 
-const { PNPM_MARK, FILE_MARK, END_MARK, CMD_SLACK, CMD_LEAVE, scriptMark, fileMark, scriptFile, scriptOwn, psText, hereAt, climbOf, pnpmScriptNames, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm } = launcher;
+const { PNPM_MARK, FILE_MARK, END_MARK, CMD_SLACK, CMD_LEAVE, cmdLeaving, scriptMark, fileMark, scriptFile, scriptOwn, psText, hereAt, climbOf, pnpmScriptNames, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm } = launcher;
 // How a rewritten .cmd and a rewritten .ps1 name `file`, from the directory
 // `dir` of the script: by a path from there (both are on one drive here).
 const cmdAt = (dir, file) => `%~dp0${path.relative(dir, file)}`;
@@ -859,7 +859,7 @@ test("a rewritten script is a short cut to the binary, with the root variable se
   assert.ok(
     cmd.endsWith(
       `@REM ${PNPM_MARK}/s/l\r\n@REM ${doubled(fileMark("C:\\100%\\tool.exe"))}\r\n@IF NOT EXIST "C:\\100%%\\tool.exe" GOTO own_rustify\r\n@IF NOT EXIST "C:\\100%%\\package.json" GOTO own_rustify\r\n` +
-        `@SET "PKG_ROOT=C:\\100%%" & GOTO #_undefined_# 2>NUL || TITLE %COMSPEC% & "C:\\100%%\\tool.exe" %*\r\n:own_rustify\r\n${ownCmd}`,
+        `@SET "PKG_ROOT=C:\\100%%" & GOTO #_undefined_# 2>NUL || TITLE %COMSPEC% & "C:\\100%%\\tool.exe" %*\r\n:own_rustify\r\n${cmdLeaving(ownCmd)}`,
     ),
     cmd,
   );
@@ -877,6 +877,26 @@ test("a rewritten script is a short cut to the binary, with the root variable se
   // prompt afterwards.
   const quiet = pnpmScript("cmd", { ...parts, binary: "C:\\100%\\tool.exe", root: "C:\\100%", original: ownCmd, needsRoot: false });
   assert.ok(quiet.includes(`GOTO own_rustify\r\n@GOTO #_undefined_# 2>NUL || TITLE %COMSPEC% & "C:\\100%%\\tool.exe" %*\r\n:own_rustify\r\n`) && !/@SET /.test(quiet.slice(0, quiet.indexOf(":own_rustify"))), quiet);
+  // Below the short cut, pnpm's own lines that start the launcher leave the
+  // batch file too: cmd.exe goes there where the binary is gone (a cache
+  // that was cleared), and would otherwise come back to this file when the
+  // command has ended, far past where the next version's padding ends.
+  // Nothing else of pnpm's script changes; npm's line, which leaves the
+  // batch file already, stays as it is; and doing it twice changes nothing.
+  const leaving = cmdLeaving(ownCmd);
+  assert.equal(
+    leaving,
+    ownCmd
+      .replace(`  "%~dp0\\bun.exe"  "%~dp0\\..\\x\\rustify\\tool" %*`, `  ${CMD_LEAVE}"%~dp0\\bun.exe"  "%~dp0\\..\\x\\rustify\\tool" %*`)
+      .replace(`  bun  "%~dp0\\..\\x\\rustify\\tool" %*`, `  ${CMD_LEAVE}bun  "%~dp0\\..\\x\\rustify\\tool" %*`),
+  );
+  assert.equal(leaving.split(CMD_LEAVE).length, 3, leaving);
+  assert.equal(cmdLeaving(leaving), leaving);
+  const npmCmdShim = '@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\pkg\\rustify\\tool" %*\r\n';
+  assert.equal(cmdLeaving(npmCmdShim), npmCmdShim);
+  assert.equal(cmdLeaving('@"%~dp0\\node.exe"  "%~dp0\\x" %*\r\n@IF EXIST "a" CALL "b" %*\r\n'), `@${CMD_LEAVE}"%~dp0\\node.exe"  "%~dp0\\x" %*\r\n@IF EXIST "a" CALL "b" %*\r\n`, "an older shim's top line; the batch language's own lines as they are");
+  assert.ok(pnpmScript("cmd", { ...parts, original: npmCmdShim, manager: "npm" }).endsWith(`:own_rustify\r\n${npmCmdShim}`));
+
   // The end is where the old script's was and CMD_SLACK bytes on, to the
   // byte, whatever its length (a path outside ASCII counts by its bytes),
   // and not before the first line's.
@@ -915,7 +935,7 @@ test("a rewritten script is a short cut to the binary, with the root variable se
   assert.ok(
     placedCmd.includes(
       `@IF NOT DEFINED USERPROFILE GOTO own_rustify\r\n@IF NOT EXIST "%USERPROFILE%\\${below}" GOTO own_rustify\r\n@IF NOT EXIST "%~dp0${toRoot}\\package.json" GOTO own_rustify\r\n` +
-        `@SET "PKG_ROOT=%~dp0${toRoot}" & ${CMD_LEAVE}"%USERPROFILE%\\${below}" %*\r\n:own_rustify\r\n${ownCmd}`,
+        `@SET "PKG_ROOT=%~dp0${toRoot}" & ${CMD_LEAVE}"%USERPROFILE%\\${below}" %*\r\n:own_rustify\r\n${cmdLeaving(ownCmd)}`,
     ),
     placedCmd,
   );
@@ -961,7 +981,7 @@ test("a rewritten script is a short cut to the binary, with the root variable se
   if (!isWindows) assert.equal(scriptFile(pnpmScript("sh", { ...parts, binary: "/a\\u{41}b/\\tool", original: own }), "sh"), "/a\\u{41}b/\\tool", "a backslash in a name comes back as it was");
   assert.equal(scriptFile(own, "sh"), null);
   assert.equal(scriptOwn(sh, "sh"), rest);
-  assert.equal(scriptOwn(cmd, "cmd"), ownCmd);
+  assert.equal(scriptOwn(cmd, "cmd"), cmdLeaving(ownCmd));
   assert.equal(scriptOwn(ps1, "ps1"), ownPs1.replace("#!/usr/bin/env pwsh\n", ""));
   assert.equal(scriptOwn(own, "sh"), null);
   // Written again from what is below the short cut, a script is the same.
@@ -975,6 +995,56 @@ test("a rewritten script is a short cut to the binary, with the root variable se
   assert.ok(pnpmScript("sh", parts).endsWith(`fi\n# ${END_MARK}\necho '/s/it'\\''s/tool is missing. Install the package again.' >&2\nexit 127\n`));
   assert.ok(pnpmScript("cmd", parts).endsWith(":own_rustify\r\n@ECHO /s/it's/tool is missing. Install the package again. 1>&2\r\n@EXIT /B 127\r\n"));
   assert.ok(pnpmScript("ps1", parts).endsWith(`}\n# ${END_MARK}\nWrite-Error -Message '/s/it''s/tool is missing. Install the package again.'\nexit 127\n`));
+});
+
+// The way a cleared cache takes: the binary is gone, so cmd.exe goes on in
+// pnpm's own lines below the short cut, which start the launcher from inside
+// an IF ( ) block. While that command runs, the next version's first run
+// rewrites the script, padded for that version only. Once the command has
+// ended, cmd.exe must not come back to the file: it would read on at a byte
+// in the middle of the new one. Seen with cmd.exe itself, and without the
+// way out, the same script does read on (so that this test sees it).
+test("on Windows a rewritten .cmd whose binary is gone starts the launcher through pnpm's own lines and does not come back to the file when the command has ended", { skip: !isWindows && "Windows only" }, () => {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-")));
+  try {
+    const shim = path.join(dir, "tool.cmd");
+    const ran = path.join(dir, "ran.txt");
+    // The "launcher": it notes its arguments, puts another script where this
+    // one is (each line of which, read from anywhere, says so and ends with
+    // 9), and ends with 7.
+    fs.writeFileSync(
+      path.join(dir, "launch.js"),
+      `const fs = require("fs");\nfs.appendFileSync(${JSON.stringify(ran)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n` +
+        `fs.writeFileSync(${JSON.stringify(shim)}, "@ECHO REREAD 1>&2 & @EXIT /B 9\\r\\n".repeat(400));\nprocess.exit(7);\n`,
+    );
+    const original = [
+      "@SETLOCAL",
+      `@IF EXIST "${process.execPath}" (`,
+      `  "${process.execPath}"  "%~dp0\\launch.js" %*`,
+      ") ELSE (",
+      "  @SET PATHEXT=%PATHEXT:;.JS;=;%",
+      `  node  "%~dp0\\launch.js" %*`,
+      ")",
+      "",
+    ].join("\r\n");
+    const rewritten = pnpmScript("cmd", { binary: path.join(dir, "gone", "tool.exe"), rootName: "PKG_ROOT", root: dir, launcher: path.join(dir, "launch.js"), original });
+    const own = rewritten.indexOf(":own_rustify\r\n");
+    assert.equal(rewritten.slice(own).split(CMD_LEAVE).length, 3, rewritten.slice(own));
+    const start = (text) => {
+      fs.writeFileSync(shim, text);
+      fs.rmSync(ran, { force: true });
+      const r = spawnSync(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `""${shim}" one "two words""`], { encoding: "utf8", windowsVerbatimArguments: true });
+      return { status: r.status, out: `${r.stdout}${r.stderr}`.trim(), ran: fs.existsSync(ran) ? fs.readFileSync(ran, "utf8").trim().split("\n") : [] };
+    };
+    assert.deepEqual(start(rewritten), { status: 7, out: "", ran: ['["one","two words"]'] }, "the launcher once, its exit code, and nothing read afterwards");
+    // Without the way out below the short cut: cmd.exe comes back.
+    const staying = rewritten.slice(0, own) + rewritten.slice(own).split(CMD_LEAVE).join("");
+    const stays = start(staying);
+    assert.deepEqual(stays.ran, ['["one","two words"]']);
+    assert.ok(stays.status !== 7 || stays.out !== "", JSON.stringify(stays));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // How far a script may go up from its own directory to name a file: no
@@ -1106,7 +1176,7 @@ for (const layout of ["11", "10"]) {
               cmd,
             );
             assert.ok(!cmd.includes("..") || named.startsWith(".."), "nothing goes up further than pnpm's own script");
-            assert.ok(cmd.endsWith(`:own_rustify\r\n${before[`${command}.cmd`]}`), "pnpm's own .cmd goes on below");
+            assert.ok(cmd.endsWith(`:own_rustify\r\n${cmdLeaving(before[`${command}.cmd`])}`), "pnpm's own .cmd goes on below, leaving the batch file where it starts the launcher");
             assert.equal(
               Buffer.from(cmd).subarray(Buffer.byteLength(before[`${command}.cmd`]) + CMD_SLACK).toString().slice(0, 23),
               "@EXIT /B %ERRORLEVEL%\r\n",

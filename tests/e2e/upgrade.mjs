@@ -4,7 +4,8 @@
 //
 // Builds the toy binary twice (two versions) for this machine and publishes
 // both to a throwaway local registry. Then, with bun, with bun after its
-// cache was cleared, with npm and with pnpm (those that are installed): it
+// cache was cleared, with npm, with pnpm, and with pnpm where the user's
+// cache was cleared before the long command (those that are installed): it
 // installs the first version, starts a long-running command, upgrades to the
 // second while that command runs, and reports
 //
@@ -105,7 +106,8 @@
 //                         does that where it has no place for a commands
 //                         directory): to see whether the faults above show
 //                         on this machine, and that this test fails for them
-//   --only bun,npm        only these of bun, bun-cleared, npm, pnpm
+//   --only bun,npm        only these of bun, bun-cleared, npm, pnpm,
+//                         pnpm-cleared
 //   --bound <seconds>     how long an upgrade may take while a command runs
 //                         (default 60; five times what it took with no
 //                         command running, where that is more)
@@ -148,7 +150,13 @@ const KINDS = [
 ];
 // What each run installs with. `bun-cleared`: bun, and its cache removed
 // before the upgrade, so that no file of the package has a second name there.
-const INSTALLERS = { bun: "bun", "bun-cleared": "bun", npm: "npm", pnpm: "pnpm" };
+// `pnpm-cleared`: pnpm, and the user's cache (the commands directory) removed
+// after the first runs, so that the long command starts the way a cleared
+// cache takes: past the short cut of the rewritten script, through pnpm's own
+// lines and the launcher. On Windows the cmd.exe that started it must not
+// come back to the script either, which the upgrade and the next version's
+// first run rewrite meanwhile.
+const INSTALLERS = { bun: "bun", "bun-cleared": "bun", npm: "npm", pnpm: "pnpm", "pnpm-cleared": "pnpm" };
 // Of different lengths: on Windows the scripts that name a command hold its
 // version, and cmd.exe goes on in a batch file at the byte it had reached
 // when a command it started has ended, in whatever the file holds by then.
@@ -489,6 +497,10 @@ async function scenario(installer, registry, { kind, name, command, checked }) {
   // say either once it has ended, after the upgrade rewrote the script it
   // started from.
   let longOutput = "";
+  if (installer === "pnpm-cleared") {
+    fs.rmSync(cache, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+    line("the user's cache cleared before the long command", fs.existsSync(cache) ? "NO" : "yes");
+  }
   const long = spawn(isWindows ? `"${bin}"` : bin, ["sleep", "900", beat], { stdio: ["ignore", "pipe", "pipe"], shell: isWindows, detached: !isWindows, env: at.env });
   long.stdout.on("data", (d) => (longOutput += d));
   long.stderr.on("data", (d) => (longOutput += d));
@@ -650,7 +662,8 @@ try {
   // The layout is the launcher's business: the package without one is the
   // same either way, and is looked at once.
   const kinds = KINDS.filter((kind) => layout === "v5" || kind.checked);
-  for (const installer of only.filter((name) => has(INSTALLERS[name]))) {
+  // (In v4's layout there is no commands directory to clear.)
+  for (const installer of only.filter((name) => has(INSTALLERS[name]) && (layout === "v5" || name !== "pnpm-cleared"))) {
     for (const kind of kinds) {
       try {
         await scenario(installer, registry, kind);

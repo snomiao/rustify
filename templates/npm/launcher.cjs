@@ -563,6 +563,30 @@ function retargetBun(shimDir, name, launcher, native, undo) {
 // with it.
 const CMD_LEAVE = "GOTO #_undefined_# 2>NUL || TITLE %COMSPEC% & ";
 
+// The package manager's own .cmd `text` with CMD_LEAVE in front of each line
+// that starts a file with the script's arguments (`"<file>" %*`, as
+// pnpmScriptNames finds them), where that line does not leave the batch file
+// already (npm's own does). pnpm's script starts the launcher from inside an
+// IF ( ) block and stays in the batch file; below a short cut that cmd.exe
+// reaches where the binary is gone (a cache that was cleared), it would come
+// back to the rewritten file when the command has ended, at a byte far past
+// what the next version's padding covers. A failed jump inside a block ends
+// the batch file and the rest of the line still runs, as at the top. Lines
+// of the batch language itself are left as they are.
+const CMD_WORDS = /^(?:IF|SET|SETLOCAL|ENDLOCAL|CALL|GOTO|EXIT|ECHO|REM|FOR|TITLE|PUSHD|POPD|CD|CHDIR|SHIFT|START|[:(])/i;
+function cmdLeaving(text) {
+  return String(text)
+    .split("\n")
+    .map((line) => {
+      const m = /^(\s*@?)(.*)$/s.exec(line);
+      const body = m[2];
+      if (!/"[^"\r\n]+"\s+(?:[^"\r\n]*\s)?%\*\s*\r?$/.test(body)) return line;
+      if (/#_undefined_#/i.test(body) || CMD_WORDS.test(body)) return line;
+      return `${m[1]}${CMD_LEAVE}${body}`;
+    })
+    .join("\n");
+}
+
 // npm: rewrite `<shimDir>\<name>.cmd`, `.ps1` and the sh shim to start the
 // native copy. Each is rewritten only if it currently starts this launcher.
 function retargetNpm(shimDir, name, launcher, native) {
@@ -881,7 +905,10 @@ const CMD_SLACK = 512;
 //   has to be set before that, with nothing to put it back afterwards: in a
 //   command prompt it stays set once the command has ended. So it is set only
 //   for a binary that needs it (`needsRoot`): one that cannot read the record
-//   of its commands directory.
+//   of its commands directory. The package manager's own lines below the
+//   short cut that start the launcher leave the batch file the same way
+//   (cmdLeaving): cmd.exe runs them where the binary is gone, and would
+//   otherwise come back at this file's end, past the next version's padding.
 // The exit code by name in the end line: after a bare `EXIT /B`, `cmd /c`
 // ends with 0 whatever the command's was (Windows Server 2025, seen in this
 // repository's CI).
@@ -918,6 +945,7 @@ function pnpmScript(format, { binary, at, second, rootName, root, rootAt, launch
     );
   }
   if (format === "cmd") {
+    const own = cmdLeaving(rest);
     const head = "@GOTO cut_rustify\r\n";
     const space = Math.max(0, Buffer.byteLength(typeof original === "string" ? original : "", "utf8") - Buffer.byteLength(head)) + CMD_SLACK;
     const end = "@EXIT /B %ERRORLEVEL%";
@@ -939,7 +967,7 @@ function pnpmScript(format, { binary, at, second, rootName, root, rootAt, launch
         `@${needsRoot ? `SET "${rootName}=${pkg}" & ` : ""}${CMD_LEAVE}"${file}" %*`,
         CMD_OWN,
         "",
-      ].join("\r\n") + (rest.trim() ? rest : `@ECHO ${cmdText(missing)} 1>&2\r\n@EXIT /B 127\r\n`)
+      ].join("\r\n") + (own.trim() ? own : `@ECHO ${cmdText(missing)} 1>&2\r\n@EXIT /B 127\r\n`)
     );
   }
   const found = "$rustify_binary -and (Test-Path -LiteralPath $rustify_binary -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $rustify_root 'package.json') -PathType Leaf)";
@@ -2260,7 +2288,7 @@ function main() {
 if (require.main === module) main();
 else {
   module.exports = {
-    BUNX_VERSION, directBunx, bunxTarget, bunxPath, bunShim, retargetBun, retargetNpm, retargetNpmTo, CMD_LEAVE,
+    BUNX_VERSION, directBunx, bunxTarget, bunxPath, bunShim, retargetBun, retargetNpm, retargetNpmTo, CMD_LEAVE, cmdLeaving,
     startEntries, environmentOf, startedEnvironment, binaryEnvironment, windowsKey,
     TRACE_ENV, TRACE_LINE, DEFAULT_PATHEXT, jsEntry, readHead, shebang, fallbacks, firstLine, interpreter, runtimes,
     findProgram, isBatchFile, batchCommandLine, missingRuntime, notStarted, onPath, splitPaths,
