@@ -504,7 +504,12 @@ jobs:
    main package last. npm checks the *calling* workflow's filename when a
    release goes through a reusable workflow.
 5. **verify** (`rust-npm-verify.yml`) — the smoke test again, against the real
-   registry.
+   registry. It first waits until the registry lists every packed version
+   (`templates/npm/await-registry.mjs`, up to 30 minutes): npm scans a version
+   when it is published and lists it only afterwards, "typically around five
+   minutes" and "up to 15 minutes or more" by its own account (GitHub
+   changelog, 2026-07-28). On these projects that took 2 to 11 minutes; the
+   100 seconds this job used to wait failed the first run of every release.
 
 A pull request runs steps 1–3 only. Beside them, a project's `parity:`
 command runs against the freshly built binaries, on Linux x64 or on each

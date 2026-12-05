@@ -45,7 +45,8 @@ jobs:
   verify:
     name: verify ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    # Up to 30 minutes of waiting for the registry, then the install test.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -87,7 +88,12 @@ jobs:
           while IFS= read -r line; do
             if [ -n "$line" ]; then set -- "$@" --env "$line"; fi
           done <<< "$SMOKE_ENV"
-          # The registry can take a moment to serve a version it just accepted.
+          # npm lists a version only once it has scanned it, minutes after
+          # `npm publish` returned: 2 to 11 minutes on these projects, "up to
+          # 15 minutes or more" by npm's own account. Wait until every packed
+          # version is listed, the platform builds and the package itself.
+          node .rustify/templates/npm/await-registry.mjs --dist npm-dist --registry "$REGISTRY"
+          # What serves installs can still be a moment behind that.
           for attempt in 1 2 3 4 5; do
             node .rustify/templates/npm/smoke.mjs "$@" && exit 0
             sleep 20
