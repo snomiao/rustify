@@ -1,5 +1,11 @@
 #!/usr/bin/env node
 // rustify install smoke test v4 — zero dependencies, runs on node or bun.
+// (Later in v4: on a platform the project has no build for, a hybrid
+// package's command is installed and held to what its own JavaScript
+// answers, where it was skipped; --no-commands-dir holds a command on Windows
+// to its JavaScript where no commands directory can be had; and wherever the
+// JavaScript answers, a preload has to run once: the launcher runs it in its
+// own process.)
 // (v4: it knows the commands directory of launcher v5, and checks that a
 // command turned native by its rules: under pnpm every command of the
 // package, from a file of its own name there; on Windows that the native
@@ -52,6 +58,25 @@
 //                         launcher handed to it, and
 //                         `[1] <command> => is not installed` for one that has
 //                         no JavaScript. Nothing may be rewired.
+//   --no-commands-dir     Windows: install so that no commands directory can
+//                         be had (the cache is a file, and under bun so is
+//                         the place beside bun's shims). A hybrid package's
+//                         command whose binary needs one (helper v7) then
+//                         runs its own JavaScript: --run says what that must
+//                         answer. Nothing may be rewired, and the installed
+//                         package may hold no .exe. --also lines are not run.
+//                         Elsewhere: skipped.
+//
+// On a platform the project has no build for (rustify.platforms), a hybrid
+// package whose --run command has JavaScript of its own is installed all the
+// same, and --run is held to what that JavaScript answers, twice; --also
+// lines are not run there. Any other package is skipped there.
+//
+// Wherever the --run command's JavaScript answers (those two cases and
+// --no-binary), and the launcher and that JavaScript name the same runtime,
+// the test runs the command once more with a preload (BUN_OPTIONS or
+// NODE_OPTIONS), which has to run once: the launcher runs the JavaScript in
+// its own process, so one runtime starts, as before the native release.
 //
 // Installs go to a temp directory. Your real global installs are not touched.
 // pnpm gets a PNPM_HOME, store and cache of its own there, and the commands
@@ -111,7 +136,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { TRACE_ENV, TRACE_LINE, dependencyScriptFailure, homeVariables, parseLine, parseRun, withEnv, withPath } from "./smoke-command.mjs";
+import { TRACE_ENV, TRACE_LINE, dependencyScriptFailure, exesInside, homeVariables, parseLine, parseRun, preloadVariable, smokeKind, withEnv, withPath } from "./smoke-command.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const isWindows = process.platform === "win32";
@@ -137,12 +162,18 @@ const opts = parseArgs(process.argv.slice(2));
 if (!opts.run) {
   console.error(
     'usage: smoke.mjs --dist <dir> --run "<command> [args]" [--expect <text>] [--also "<command> [args] => <text>"]... ' +
-      "[--registry <url>] [--installer bun|npm|pnpm] [--env NAME=value]... [--real-home] [--no-binary]",
+      "[--registry <url>] [--installer bun|npm|pnpm] [--env NAME=value]... [--real-home] [--no-binary] [--no-commands-dir]",
   );
   process.exit(2);
 }
 // --no-binary: the release is installed without its platform package.
 const noBinary = opts["no-binary"] !== undefined && opts["no-binary"] !== "false";
+// --no-commands-dir: on Windows, no commands directory can be had.
+const noCommandsDir = opts["no-commands-dir"] !== undefined && opts["no-commands-dir"] !== "false";
+if (noBinary && noCommandsDir) {
+  console.error("smoke.mjs: --no-binary and --no-commands-dir are two tests; run them one at a time");
+  process.exit(2);
+}
 // --env NAME=value, for the commands under test only (not for the install).
 const commandEnv = Object.fromEntries(
   opts.env.map((pair) => {
@@ -156,11 +187,6 @@ const dist = path.resolve(opts.dist || "npm-dist");
 const plan = JSON.parse(fs.readFileSync(path.join(dist, "publish.json"), "utf8"));
 const hostKey = `${process.platform === "android" ? "linux" : process.platform}-${process.arch}`;
 const platformKeys = Object.keys(JSON.parse(fs.readFileSync(path.join(HERE, "platforms.json"), "utf8")));
-if ((plan.unsupported || []).includes(hostKey)) {
-  // The project said so itself (rustify.platforms); nothing to install here.
-  console.log(`== ${plan.name}@${plan.version} on ${hostKey}\n  skip  the project does not ship a build for ${hostKey}`);
-  process.exit(0);
-}
 // --run: a leading [N] says the command is meant to exit N (default 0).
 let runLine;
 try {
@@ -170,6 +196,32 @@ try {
   process.exit(2);
 }
 const { name: command, args, code: runCode } = runLine;
+// What kind of run this is (see smokeKind): on a platform the project has no
+// build for (rustify.platforms), only a hybrid package's own JavaScript can
+// answer.
+const packed = (() => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(dist, "main", "package.json"), "utf8"));
+  } catch {
+    return {};
+  }
+})();
+const kind = smokeKind({
+  manifest: packed,
+  command,
+  hostKey,
+  unsupported: plan.unsupported || [],
+  noBinary,
+  noCommandsDir,
+  readsRecord: launcher.readsRecord,
+});
+if (kind.skip) {
+  console.log(`== ${plan.name}@${plan.version} on ${hostKey}\n  skip  ${kind.skip}`);
+  process.exit(0);
+}
+const noBuild = kind.kind === "no-build";
+// The JavaScript answers --run: no binary may, and none is to be rewired.
+const jsOnly = noBinary || noBuild || noCommandsDir;
 const runRealHome = runLine.realHome;
 const expect = opts.expect || plan.version;
 // Install scripts of the release itself, read from what was packed.
@@ -184,6 +236,10 @@ const ownInstallScripts = (() => {
 // Installs and the commands' home directories go here. rustify's own CI
 // recognises a path of this test by the name `rustify-smoke-`.
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-smoke-"));
+// --no-commands-dir: the cache the commands get is a file, in which no
+// directory can be made.
+const blockedCache = path.join(work, "no-cache");
+if (noCommandsDir) fs.writeFileSync(blockedCache, "not a directory: no commands directory can be made here\n");
 let failures = 0;
 const timings = [];
 
@@ -289,6 +345,7 @@ function environment(userHome, { realHome = false, trace = false, pnpmHome = nul
   // in PATH, the directory the launcher finds pnpm's scripts in.
   if (pnpmHome) env = withPath(withEnv(env, { PNPM_HOME: pnpmHome }), [pnpmBinDir(pnpmHome)]);
   env = withEnv(env, commandEnv);
+  if (noCommandsDir) env = withEnv(env, { [launcher.CACHE_ENV]: blockedCache });
   if (trace) env = withEnv(env, { [TRACE_ENV]: "1" });
   return env;
 }
@@ -489,7 +546,14 @@ function check(installer, registry) {
       fs.rmSync(platformPackageOf(packageDir), { recursive: true, force: true, maxRetries: 3 });
     } catch {}
   }
-  ok(`${installer}: installed ${spec}${noBinary ? ", and its platform package taken away" : ""}`);
+  if (noCommandsDir && installer === "bun") {
+    // bun's commands directory is beside its shims: a file in its place.
+    try {
+      fs.writeFileSync(path.join(home, "bin", launcher.BUN_COMMANDS), "not a directory: no commands directory can be made here\n");
+    } catch {}
+  }
+  const how = noBinary ? ", and its platform package taken away" : noBuild ? `, which has no build for ${hostKey}` : noCommandsDir ? ", with no place for a commands directory" : "";
+  ok(`${installer}: installed ${spec}${how}`);
 
   // Launcher v5 starts a hybrid package's own JavaScript where the platform
   // package is missing. Without this check such an install would pass its
@@ -499,7 +563,7 @@ function check(installer, registry) {
   if (noBinary && installedBinary) {
     return bad(`${installer}: the platform package ${plan.name}-${hostKey} is installed (${installedBinary}), though it was to be left out`);
   }
-  if (!noBinary && isNative && !installedBinary) {
+  if (!noBinary && !noBuild && isNative && !installedBinary) {
     return bad(
       `${installer}: the platform package ${plan.name}-${hostKey} was not installed with ${spec}, or lacks the binary of \`${command}\`: ` +
         "no native binary can answer the command",
@@ -538,9 +602,11 @@ function check(installer, registry) {
     bad(`${installer}: after the first run cmd.exe went on in the script the launcher had rewritten, and could not read it:\n${first.stderr}`);
   }
   const launcherFile = path.join(packageDir, plan.launcherDir || "bin", command);
-  if (noBinary) {
-    // The launcher found no binary and started the package's JavaScript, or
-    // said what is missing: either way it has to leave every file as it was.
+  if (jsOnly) {
+    // The launcher found no binary it may start and started the package's
+    // JavaScript, or said what is missing: either way it has to leave every
+    // file as it was.
+    const without = noCommandsDir ? "with no commands directory to be had" : "with no binary to start";
     const rewired = [];
     const kept = commandFile(packageDir, command, env);
     if (isNative && !isScript(launcherFile)) rewired.push("the launcher in the package is no longer the script");
@@ -553,9 +619,20 @@ function check(installer, registry) {
     } else if (!isScript(bin)) {
       rewired.push("the command is no longer a script");
     }
-    if (rewired.length) bad(`${installer}: with no binary to start, ${rewired.join("; ")}`);
-    else ok(`${installer}: with no binary to start, the command stays as ${installer} installed it, and no file was rewired`);
-    extras(installer, home, packageDir, userHome);
+    if (rewired.length) bad(`${installer}: ${without}, ${rewired.join("; ")}`);
+    else ok(`${installer}: ${without}, the command stays as ${installer} installed it, and no file was rewired`);
+    if (isWindows) {
+      // Nothing that runs may lie inside the package (rule 7 of the launcher).
+      const exes = exesInside(packageDir);
+      if (exes.length) bad(`${installer}: the installed package holds ${exes.join(", ")}, where a running one is in the way of an upgrade`);
+      else ok(`${installer}: the installed package holds no .exe`);
+    }
+    if (isNative && jsNamed.some(([name]) => name === command)) answeredByJs(installer, home, packageDir, userHome, launcherFile);
+    if (noBuild || noCommandsDir) {
+      if (opts.also.length) console.log(`  note  ${installer}: the --also lines are not run ${noBuild ? `on ${hostKey}, which has no build` : "with --no-commands-dir"}`);
+    } else {
+      extras(installer, home, packageDir, userHome);
+    }
     return removal(installer, home, bin);
   }
   // Binaries the package ships without a command must have arrived as well.
@@ -701,6 +778,49 @@ function check(installer, registry) {
   timings.push({ installer, first: first.ms, installed, direct });
   extras(installer, home, packageDir, userHome);
   removal(installer, home, bin);
+}
+
+// The --run command once more, where its own JavaScript answers: the
+// launcher has to say that it started the JavaScript (RUSTIFY_HANDBACK_TRACE),
+// and where the launcher and the JavaScript name the same runtime it runs the
+// JavaScript in its own process, so a preload runs once.
+function answeredByJs(installer, home, packageDir, userHome, launcherFile) {
+  const firstWords = (file) => {
+    try {
+      return launcher.interpreter(launcher.firstLine(launcher.readHead(file)));
+    } catch {
+      return null;
+    }
+  };
+  const entry = path.join(packageDir, manifestOf(packageDir).rustify.js[command]);
+  const own = firstWords(launcherFile);
+  // A file without a #! line goes to bun first.
+  const its = firstWords(entry) || launcher.fallbacks(entry).slice(0, 1);
+  const runtime = own && own.length === 1 ? own[0] : null;
+  const log = path.join(work, `preload-${installer}.log`);
+  const preloadFile = path.join(work, "preload.cjs");
+  fs.writeFileSync(preloadFile, `require("fs").appendFileSync(${JSON.stringify(log)}, "ran\\n");\n`);
+  const variable = runtime && its.length === 1 && its[0] === runtime ? preloadVariable(runtime, preloadFile) : null;
+  let env = environment(userHome, { realHome: runRealHome, trace: true, pnpmHome: installer === "pnpm" ? home : null });
+  const taken = variable && Object.keys(env).some((name) => (isWindows ? name.toUpperCase() : name) === variable.name);
+  if (variable && !taken) env = withEnv(env, { [variable.name]: variable.value });
+  const result = runOnce(binFor(installer, home, command), args, env);
+  const text = result.stdout + result.stderr.split(`${TRACE_LINE}\n`).join("").split(TRACE_LINE).join("");
+  if (result.code !== runCode || !text.includes(expect)) {
+    return bad(`${installer}: with ${TRACE_ENV} set, "${opts.run}" exited ${result.code} and should print "${expect}". Output:\n${result.text}`);
+  }
+  if (!/^rustify: .*; the launcher starts .*$/m.test(result.stderr) || !result.stderr.includes(TRACE_LINE)) {
+    return bad(`${installer}: "${opts.run}" was not answered by the package's own JavaScript through the launcher. Output:\n${result.text}`);
+  }
+  ok(`${installer}: the package's own JavaScript answers \`${command}\`, started by the launcher`);
+  if (!variable || taken) {
+    const why = !variable ? `the launcher runs on ${(own || ["?"]).join(" ")} and the JavaScript names ${its.join(" ")}` : `${variable.name} is set for the commands already`;
+    return console.log(`  note  ${installer}: whether one runtime runs the JavaScript is not checked: ${why}`);
+  }
+  const ran = fs.existsSync(log) ? fs.readFileSync(log, "utf8").split("\n").filter(Boolean).length : 0;
+  if (ran === 1) ok(`${installer}: one ${runtime} runs the launcher and the JavaScript: a preload in ${variable.name} ran once`);
+  else if (ran === 0) console.log(`  note  ${installer}: ${runtime} ran no preload from ${variable.name}, so whether one runtime runs the JavaScript cannot be told`);
+  else bad(`${installer}: a preload in ${variable.name} ran ${ran} times: the launcher started the JavaScript in a ${runtime} of its own`);
 }
 
 // pnpm removes a package's commands by their names, whatever the launcher

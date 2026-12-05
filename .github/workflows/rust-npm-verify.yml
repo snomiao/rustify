@@ -31,6 +31,11 @@ on:
         required: false
         default: ""
         type: string
+      smoke-no-binary:
+        description: "As for rust-npm-build: commands for an install whose platform package is taken away (hybrid packages), the first held to what the package's own JavaScript answers, and on Windows once more where no commands directory can be had. Pass the same here. Default: not run."
+        required: false
+        default: ""
+        type: string
       registry:
         required: false
         default: https://registry.npmjs.org
@@ -79,6 +84,7 @@ jobs:
           REGISTRY: ${{ inputs.registry }}
           EXTRA: ${{ inputs.smoke-extra }}
           SMOKE_ENV: ${{ inputs.smoke-env }}
+          LINES: ${{ inputs.smoke-no-binary }}
         run: |
           set -- --dist npm-dist --run "$SMOKE" --registry "$REGISTRY"
           if [ -n "$EXPECT" ]; then set -- "$@" "--expect=$EXPECT"; fi
@@ -94,8 +100,33 @@ jobs:
           # version is listed, the platform builds and the package itself.
           node .rustify/templates/npm/await-registry.mjs --dist npm-dist --registry "$REGISTRY"
           # What serves installs can still be a moment behind that.
+          passed=""
           for attempt in 1 2 3 4 5; do
-            node .rustify/templates/npm/smoke.mjs "$@" && exit 0
+            if node .rustify/templates/npm/smoke.mjs "$@"; then passed=1; break; fi
             sleep 20
           done
-          exit 1
+          [ -n "$passed" ] || exit 1
+          # A hybrid package without its platform package, and on Windows
+          # without a commands directory: its own JavaScript answers.
+          [ -n "$LINES" ] || exit 0
+          run="" expect="" also=() envs=()
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            if [ -z "$run" ]; then
+              case "$line" in
+                *" => "*) run="${line%% => *}" expect="${line#* => }" ;;
+                *) run="$line" ;;
+              esac
+            else
+              also+=(--also "$line")
+            fi
+          done <<< "$LINES"
+          while IFS= read -r line; do
+            if [ -n "$line" ]; then envs+=(--env "$line"); fi
+          done <<< "$SMOKE_ENV"
+          first=(--run "$run")
+          if [ -n "$expect" ]; then first+=("--expect=$expect"); fi
+          node .rustify/templates/npm/smoke.mjs --dist npm-dist --registry "$REGISTRY" --no-binary "${first[@]}" "${also[@]}" "${envs[@]}"
+          if [ "$RUNNER_OS" = Windows ]; then
+            node .rustify/templates/npm/smoke.mjs --dist npm-dist --registry "$REGISTRY" --no-commands-dir "${first[@]}" "${envs[@]}"
+          fi

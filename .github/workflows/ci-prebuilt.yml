@@ -1,6 +1,9 @@
 # The pipeline for a project that builds its binaries itself and ships fewer
 # platforms: `prebuilt: true` with a `rustify.platforms` list. Kept apart from
 # ci.yml because both would upload artifacts of the same names within one run.
+# The package is hybrid: on the five platforms without a build the smoke test
+# installs it all the same and holds `toy --version` to what its own
+# JavaScript (cli.mjs) answers, which the launcher runs in its own bun.
 
 name: ci-prebuilt
 

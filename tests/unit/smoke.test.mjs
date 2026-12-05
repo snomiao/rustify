@@ -5,9 +5,14 @@
 // real Windows machine agrees is what the smoke runs on Windows runners show.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import { createRequire } from "node:module";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 
-import { TRACE_ENV, TRACE_LINE, dependencyScriptFailure, homeVariables, parseLine, parseRun, withEnv, withPath } from "../../templates/npm/smoke-command.mjs";
+import { TRACE_ENV, TRACE_LINE, dependencyScriptFailure, exesInside, homeVariables, parseLine, parseRun, preloadVariable, smokeKind, withEnv, withPath } from "../../templates/npm/smoke-command.mjs";
+
+const { readsRecord } = createRequire(import.meta.url)("../../templates/npm/launcher.cjs");
 
 const KEYS = ["linux-x64", "linux-arm64", "darwin-x64", "darwin-arm64", "win32-x64", "win32-arm64"];
 const parse = (text, host = "linux-x64") => parseLine(text, host, KEYS);
@@ -166,4 +171,47 @@ test("a dependency's failing install script is told apart from the package's own
   assert.equal(dependencyScriptFailure("npm error path /p/lib/node_modules/codehost/node_modules/codehost-win32-arm64\nnpm error command failed", "codehost"), null);
   assert.equal(dependencyScriptFailure("npm error code E404\nnpm error 404 Not Found - GET http://x/codehost", "codehost"), null);
   assert.equal(dependencyScriptFailure("npm error path /p/lib/node_modules/other/node_modules/oxmgr\nnpm error command failed", "codehost"), null);
+});
+
+test("which run there is: native, without the platform package, on a platform without a build (a hybrid package's command with JavaScript only), and on Windows without a commands directory (a binary with helper v7 only)", () => {
+  const hybrid = { rustify: { mode: "hybrid", bins: { toy: "toy", alias: "toy", old: "old" }, helper: { toy: 7, old: 5 }, js: { toy: "dist/cli.js", old: "dist/old.js" } } };
+  const native = { rustify: { mode: "native", bins: { toy: "toy" }, helper: { toy: 0 } } };
+  const kind = (manifest, command, more = {}) => smokeKind({ manifest, command, hostKey: "linux-x64", readsRecord, ...more });
+  assert.deepEqual(kind(hybrid, "toy"), { kind: "native" });
+  assert.deepEqual(kind(hybrid, "toy", { noBinary: true }), { kind: "no-binary" });
+  // No build here: the JavaScript of a hybrid package's command answers; anything else is skipped, as before.
+  const off = { unsupported: ["linux-x64"] };
+  assert.deepEqual(kind(hybrid, "toy", off), { kind: "no-build" });
+  assert.match(kind(hybrid, "alias", off).skip, /does not ship a build for linux-x64/);
+  assert.match(kind(native, "toy", off).skip, /does not ship a build for linux-x64/);
+  assert.match(kind(hybrid, "toy", { ...off, noBinary: true }).skip, /does not ship a build/);
+  assert.match(kind(hybrid, "toy", { ...off, noCommandsDir: true }).skip, /does not ship a build/);
+  // --no-commands-dir: Windows, a command with JavaScript, a binary that reads the record.
+  assert.match(kind(hybrid, "toy", { noCommandsDir: true }).skip, /a test for Windows/);
+  const win = { hostKey: "win32-arm64", noCommandsDir: true };
+  assert.deepEqual(kind(hybrid, "toy", win), { kind: "no-commands-dir" });
+  assert.match(kind(hybrid, "alias", win).skip, /has no JavaScript of its own/);
+  assert.match(kind(hybrid, "old", win).skip, /hand-back helper v7/);
+  assert.match(kind(native, "toy", win).skip, /has no JavaScript of its own/);
+});
+
+test("the .exe files inside a package are found, those of its own node_modules are not", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-"));
+  try {
+    for (const file of ["rustify/toy.EXE", "rustify/toy", "bin/deep/x.exe", "node_modules/other/bin/y.exe", "a.exe.txt"]) {
+      fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+      fs.writeFileSync(path.join(dir, file), "");
+    }
+    assert.deepEqual(exesInside(dir), [path.join("bin", "deep", "x.exe"), path.join("rustify", "toy.EXE")]);
+    assert.deepEqual(exesInside(path.join(dir, "gone")), []);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a preload is given to bun in BUN_OPTIONS and to node in NODE_OPTIONS, by a path with forward slashes and no blank", () => {
+  assert.deepEqual(preloadVariable("bun", "C:\\t\\p.cjs"), { name: "BUN_OPTIONS", value: "--preload C:/t/p.cjs" });
+  assert.deepEqual(preloadVariable("node", "/t/p.cjs"), { name: "NODE_OPTIONS", value: "--require /t/p.cjs" });
+  assert.equal(preloadVariable("bun", "/t m/p.cjs"), null);
+  assert.equal(preloadVariable("deno", "/t/p.cjs"), null);
 });

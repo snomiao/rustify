@@ -2,6 +2,7 @@
 // how it reads an `--also` line, and which home directory the command gets.
 // A file of its own so that tests/unit can load it without starting a run.
 
+import fs from "node:fs";
 import path from "node:path";
 
 // The hand-back helper (templates/rust/js_fallback.rs, v5 and later) writes
@@ -170,4 +171,74 @@ export function withEnv(base, changes, platform = process.platform) {
     if (value !== undefined) env[name] = value;
   }
   return env;
+}
+
+// Which run of the install test there is to be for the command `command` of
+// the packed package whose package.json is `manifest`, on the platform
+// `hostKey`, with the options `noBinary` (--no-binary) and `noCommandsDir`
+// (--no-commands-dir) and `unsupported` (the platforms the package has no
+// build for):
+//
+//   { kind: "native" }       the usual run: the binary answers
+//   { kind: "no-binary" }    --no-binary: the platform package is taken away
+//   { kind: "no-build" }     a platform without a build, where launcher v5
+//                            starts the command's own JavaScript (a hybrid
+//                            package that names a file for the command)
+//   { kind: "no-commands-dir" }  --no-commands-dir on Windows, for a command
+//                            whose binary may run from a commands directory
+//                            only (rule 7 of the launcher)
+//   { skip: why }            nothing to install here, or nothing this option
+//                            can show for this package
+//
+// `readsRecord` is the launcher's own rule (launcher.cjs).
+export function smokeKind({ manifest, command, hostKey, unsupported = [], noBinary = false, noCommandsDir = false, readsRecord }) {
+  const cfg = (manifest && manifest.rustify) || {};
+  const hasJs = cfg.mode === "hybrid" && Boolean(cfg.js) && Object.prototype.hasOwnProperty.call(cfg.js, command);
+  if (unsupported.includes(hostKey)) {
+    if (noBinary || noCommandsDir || !hasJs) return { skip: `the project does not ship a build for ${hostKey}` };
+    return { kind: "no-build" };
+  }
+  if (noCommandsDir) {
+    if (!hostKey.startsWith("win32-")) return { skip: "--no-commands-dir is a test for Windows, where a binary of a hybrid package may run from a commands directory only" };
+    if (!hasJs) return { skip: `--no-commands-dir: \`${command}\` has no JavaScript of its own in this package, so the launcher keeps v4's copy for it where there is no commands directory` };
+    if (!readsRecord(cfg, command)) return { skip: `--no-commands-dir: the binary behind \`${command}\` cannot find its package from a commands directory (it needs the hand-back helper v7), so the launcher keeps v4's copy for it where there is none` };
+    return { kind: "no-commands-dir" };
+  }
+  return { kind: noBinary ? "no-binary" : "native" };
+}
+
+// The files named *.exe inside the directory `dir`, its own node_modules
+// left out (another package's), as paths from `dir`.
+export function exesInside(dir) {
+  const found = [];
+  const walk = (at, rel) => {
+    let entries;
+    try {
+      entries = fs.readdirSync(at, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const relative = rel ? path.join(rel, entry.name) : entry.name;
+      if (entry.isDirectory()) {
+        if (entry.name !== "node_modules") walk(path.join(at, entry.name), relative);
+      } else if (/\.exe$/i.test(entry.name)) {
+        found.push(relative);
+      }
+    }
+  };
+  walk(dir, "");
+  return found.sort();
+}
+
+// The variable that makes `runtime` ("bun" or "node") run the file `file`
+// before anything else in every process of it: { name, value }; null where
+// that cannot be said safely (a path with a blank, which the variable splits
+// at, or another runtime).
+export function preloadVariable(runtime, file) {
+  const forward = String(file).split("\\").join("/");
+  if (/\s/.test(forward)) return null;
+  if (runtime === "bun") return { name: "BUN_OPTIONS", value: `--preload ${forward}` };
+  if (runtime === "node") return { name: "NODE_OPTIONS", value: `--require ${forward}` };
+  return null;
 }
