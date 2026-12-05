@@ -69,7 +69,9 @@ jobs:
     needs: build
     if: inputs.publish == true
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # The action waits up to 10 minutes for the registry to serve the platform
+    # builds before it publishes the package users install.
+    timeout-minutes: 20
     permissions:
       contents: read
       id-token: write
