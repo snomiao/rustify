@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // rustify await-registry v1 — zero dependencies, runs on node or bun.
 //
-// Waits until a registry lists every package of a packed release (the
+// Waits until a registry serves every package of a packed release (the
 // directory pack.mjs wrote): the platform builds and the package users
-// install.
+// install. Served means listed, and its tarball answered.
 //
 // npm scans a version when it is published and lists it only afterwards:
 // "typically around five minutes", "up to 15 minutes or more" (GitHub
@@ -12,9 +12,17 @@
 // starts right after it fails on a version that is merely not listed yet.
 // Measured on these projects' releases: 2 to 11 minutes.
 //
-//   await-registry.mjs --dist npm-dist [--registry <url>] [--timeout <seconds>] [--interval <seconds>]
+// Listed is not yet served. onenote-cli 0.2.1, 2026-12-05: the registry
+// listed the linux-x64 build at 12:09:36Z and the package itself at
+// 12:10:16Z, and at 12:13:08Z the build's tarball still answered 404. In
+// those minutes `bun add` failed and `npm install` left the build out without
+// a word, so the installed command had no binary. That is why pack.mjs waits
+// here between the platform builds and the package users install.
 //
-// Exit code 0: every version is listed. 1: the time is up; what is missing is
+//   await-registry.mjs --dist npm-dist [--registry <url>] [--timeout <seconds>]
+//                      [--interval <seconds>] [--only platforms|main]
+//
+// Exit code 0: every version is served. 1: the time is up; what is missing is
 // named. 2: the arguments or the packed release cannot be read.
 
 import fs from "node:fs";
@@ -48,6 +56,28 @@ export function missingFrom(wanted, packuments) {
   return wanted.filter(({ name, version }) => !Object.hasOwn(packuments[name]?.versions ?? {}, version));
 }
 
+// Where a version's tarball is: where the registry's own answer says, else
+// where npm keeps it by convention.
+export function tarballUrl(registry, name, version, manifest) {
+  if (typeof manifest?.dist?.tarball === "string" && manifest.dist.tarball) return manifest.dist.tarball;
+  const base = name.slice(name.indexOf("/") + 1);
+  return `${packumentUrl(registry, name)}/-/${base}-${version}.tgz`;
+}
+
+// Whether the registry answers for a tarball. One byte is asked for; a
+// registry that knows no ranges sends the file, which is as good an answer.
+export async function tarballServed(url, fetchImpl = fetch) {
+  try {
+    const answer = await fetchImpl(url, { headers: { range: "bytes=0-0" }, signal: AbortSignal.timeout(60_000) });
+    try {
+      await answer.body?.cancel?.();
+    } catch {}
+    return answer.status === 200 || answer.status === 206;
+  } catch {
+    return false;
+  }
+}
+
 // What installs ask for: the abbreviated packument. Anything but a readable
 // answer counts as "not listed yet"; the caller asks again.
 async function fetchPackument(url, fetchImpl) {
@@ -64,35 +94,60 @@ async function fetchPackument(url, fetchImpl) {
 }
 
 // Resolves to { ok, waitedMs, missing } once every version in `wanted` is
-// listed or `timeoutMs` has passed. `log` gets one line whenever the set of
-// missing versions changes.
+// served (listed, and its tarball answered; with `tarballs: false`, listed)
+// or `timeoutMs` has passed. `missing` is in the order of `wanted`. `log`
+// gets one line whenever what is missing changes. A tarball that answered
+// once is not asked for again.
 export async function awaitRegistry({
   wanted,
   registry = DEFAULT_REGISTRY,
   timeoutMs = DEFAULT_TIMEOUT_S * 1000,
   intervalMs = DEFAULT_INTERVAL_S * 1000,
+  tarballs = true,
   log = () => {},
   fetchImpl = fetch,
   now = Date.now,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
 }) {
   const names = [...new Set(wanted.map((w) => w.name))];
+  const label = (w) => `${w.name}@${w.version}`;
+  const served = new Set();
   const started = now();
   let said = null;
   for (;;) {
     const packuments = {};
     for (const name of names) packuments[name] = await fetchPackument(packumentUrl(registry, name), fetchImpl);
-    const missing = missingFrom(wanted, packuments);
+    const unlisted = new Set(missingFrom(wanted, packuments));
+    const unserved = new Set();
+    if (tarballs) {
+      for (const w of wanted) {
+        if (unlisted.has(w) || served.has(label(w))) continue;
+        const url = tarballUrl(registry, w.name, w.version, packuments[w.name].versions[w.version]);
+        if (await tarballServed(url, fetchImpl)) served.add(label(w));
+        else unserved.add(w);
+      }
+    }
+    const missing = wanted.filter((w) => unlisted.has(w) || unserved.has(w));
     const waitedMs = now() - started;
     if (!missing.length) return { ok: true, waitedMs, missing };
-    const text = missing.map((m) => `${m.name}@${m.version}`).join(", ");
+    const parts = [];
+    if (unlisted.size) parts.push(`not listed: ${wanted.filter((w) => unlisted.has(w)).map(label).join(", ")}`);
+    if (unserved.size) parts.push(`listed, but the tarball is not served: ${wanted.filter((w) => unserved.has(w)).map(label).join(", ")}`);
+    const text = parts.join("; ");
     if (text !== said) {
-      log(`not on the registry yet after ${Math.round(waitedMs / 1000)}s: ${text}`);
+      log(`not on the registry yet after ${Math.round(waitedMs / 1000)}s. ${text}`);
       said = text;
     }
     if (waitedMs >= timeoutMs) return { ok: false, waitedMs, missing };
     await sleep(Math.min(intervalMs, Math.max(0, timeoutMs - waitedMs)));
   }
+}
+
+// "toy@1.2.3 and its 6 platform builds", or only the builds, in words.
+export function describe(main, builds, onlyBuilds = false) {
+  const count = `${builds} platform build${builds === 1 ? "" : "s"}`;
+  if (onlyBuilds) return `the ${count} of ${main.name}@${main.version}`;
+  return `${main.name}@${main.version}${builds ? ` and its ${count}` : ""}`;
 }
 
 function parseArgs(argv) {
@@ -101,12 +156,13 @@ function parseArgs(argv) {
     const arg = argv[i];
     const eq = arg.indexOf("=");
     const key = arg.startsWith("--") ? (eq === -1 ? arg.slice(2) : arg.slice(2, eq)) : null;
-    if (!key || !["dist", "registry", "timeout", "interval"].includes(key)) throw new Error(`unknown argument ${arg}`);
+    if (!key || !["dist", "registry", "timeout", "interval", "only"].includes(key)) throw new Error(`unknown argument ${arg}`);
     const value = eq === -1 ? argv[++i] : arg.slice(eq + 1);
     if (value === undefined || value === "") throw new Error(`--${key} needs a value`);
     opts[key] = value;
   }
   if (!opts.dist) throw new Error("--dist <directory of the packed release> is required");
+  if (opts.only !== undefined && !["platforms", "main"].includes(opts.only)) throw new Error("--only takes platforms or main");
   for (const key of ["timeout", "interval"]) {
     const seconds = Number(opts[key]);
     if (!Number.isFinite(seconds) || seconds < 0) throw new Error(`--${key} takes a number of seconds`);
@@ -117,17 +173,23 @@ function parseArgs(argv) {
 
 async function main() {
   let opts;
-  let wanted;
+  let all;
   try {
     opts = parseArgs(process.argv.slice(2));
-    wanted = packedVersions(path.resolve(opts.dist));
+    all = packedVersions(path.resolve(opts.dist));
   } catch (err) {
     console.error(`await-registry: ${err.message}`);
     process.exit(2);
   }
-  const main = wanted[wanted.length - 1];
-  const others = wanted.length - 1;
-  const what = `${main.name}@${main.version}${others ? ` and its ${others} platform build${others === 1 ? "" : "s"}` : ""}`;
+  // pack.mjs writes the package users install last.
+  const main = all[all.length - 1];
+  const builds = all.slice(0, -1);
+  const wanted = opts.only === "platforms" ? builds : opts.only === "main" ? [main] : all;
+  const what = describe(main, opts.only === "main" ? 0 : builds.length, opts.only === "platforms");
+  if (!wanted.length) {
+    console.log(`${what}: nothing to wait for`);
+    return;
+  }
   const result = await awaitRegistry({
     wanted,
     registry: opts.registry,

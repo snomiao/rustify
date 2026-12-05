@@ -503,8 +503,18 @@ jobs:
    the npm credential is requested by the project. Platform builds first, the
    main package last. npm checks the *calling* workflow's filename when a
    release goes through a reusable workflow.
+   Between the two it waits until the registry serves every platform build,
+   for up to 10 minutes unless the action's `await-platforms` says otherwise
+   (`pack.mjs publish --await-platforms`). The order
+   alone no longer protects users: npm lists a version minutes after
+   `npm publish` returned, and serves its tarball later still. For
+   onenote-cli 0.2.1 the package was listed at 12:10:16Z while the linux-x64
+   build's tarball, listed since 12:09:36Z, still answered 404 at 12:13:08Z.
+   In those minutes `bun add` failed, and `npm install` left the build out
+   without a word, so the installed command had no binary.
 5. **verify** (`rust-npm-verify.yml`) — the smoke test again, against the real
-   registry. It first waits until the registry lists every packed version
+   registry. It first waits until the registry serves every packed version,
+   listed and its tarball answered
    (`templates/npm/await-registry.mjs`, up to 30 minutes): npm scans a version
    when it is published and lists it only afterwards, "typically around five
    minutes" and "up to 15 minutes or more" by its own account (GitHub
