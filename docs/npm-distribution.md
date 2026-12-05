@@ -1086,7 +1086,9 @@ Not verified:
   place.
 - On a platform without a native binary, a hybrid package's command starts
   the launcher's runtime and then the JavaScript's on every run: one runtime
-  start more than before the native release. Nothing is rewired there.
+  start more than before the native release, and a `preload` of the working
+  directory's `bunfig.toml` or of `BUN_OPTIONS` runs in both, so twice.
+  Nothing is rewired there.
 - Under node 22.15 and later the launcher replaces itself with the binary
   through `process.execve`, and node ends the whole process when that fails
   (seen with node 24.20). The launcher therefore asks only for a file that

@@ -5,8 +5,9 @@
 #   → install it globally with bun and with npm → check that the installed
 #   command is the native binary, that it survives an upgrade, and how fast
 #   it starts. Then the same for a package that still ships JavaScript: what
-#   the binary hands back, what it answers itself, and what smoke.mjs makes
-#   of both.
+#   the binary hands back, what it answers itself, what smoke.mjs makes of
+#   both, and what runs where there is no binary to start (the package's
+#   own JavaScript, or for a native package the error that says so).
 #
 # Nothing touches the real registry or your real global installs: every
 # install goes to a temp directory that is removed at the end. So does the

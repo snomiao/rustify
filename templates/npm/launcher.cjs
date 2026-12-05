@@ -148,7 +148,9 @@
 //      or its binary is gone. The launcher then starts the command's file,
 //      and the command works as it did before the native release. Nothing is
 //      rewired and no file is written: the launcher stays in front, so every
-//      start pays for it.
+//      start pays for it, and a preload of the working directory's
+//      bunfig.toml or of BUN_OPTIONS runs in the launcher's bun as well as
+//      in the JavaScript's.
 //   2. When it does not. A "native" package has no JavaScript, and a command
 //      that only the binary ever was has no file: both end with the error
 //      that says what is missing, as before v5. So does a command whose file

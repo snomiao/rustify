@@ -2296,6 +2296,23 @@ for (const runtime of ["bun", "node"]) {
   });
 }
 
+// What it costs: the launcher stays in front of the JavaScript on every run.
+test("under bun, where the launcher starts the JavaScript, a preload of the working directory's bunfig.toml runs in the launcher's bun and again in the JavaScript's", { skip: BUN }, () => {
+  const h = hybridPackage({ runtime: "bun" });
+  try {
+    const log = path.join(h.dir, "preload.log");
+    const file = path.join(h.dir, "preload.cjs");
+    fs.writeFileSync(file, `require("fs").appendFileSync(${JSON.stringify(log)}, require("path").basename(process.argv[1] || "") + "\\n");\n`);
+    fs.writeFileSync(path.join(h.cwd, "bunfig.toml"), `preload = [${JSON.stringify(file.replaceAll("\\", "/"))}]\n`);
+    const run = runHybrid(h, { runtime: "bun", env: jsUser(h) });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.js?.args, ["one", "two words"]);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), ["tool", "cli.js"], "once for the launcher, once for the JavaScript");
+  } finally {
+    removeAll(h.dir);
+  }
+});
+
 test("a native package, a command that never was a file, and a file that is not in the package keep the error that says what is missing", () => {
   const notInstalled = (h) =>
     `pkg: the binary package for ${h.key} is not installed.\nIt is an optional dependency, so this happens when optional dependencies are skipped ` +
