@@ -14,10 +14,15 @@ fn main() {
     //   toy panic-thread  has a bug in a worker thread it started, and declines
     //                   when the thread fails: the same
     //   toy panic-late  has a bug after it began to print: nothing can answer in its place
-    if let Some(command @ ("answer" | "decline" | "panic" | "panic-thread" | "panic-late")) = std::env::args().nth(1).as_deref() {
+    //   toy node-path   answers only where NODE_PATH is not set, and hands back
+    //                   where it is: ports hand back whatever a runtime would
+    //                   read, and pnpm's own command scripts set that variable
+    if let Some(command @ ("answer" | "decline" | "panic" | "panic-thread" | "panic-late" | "node-path")) = std::env::args().nth(1).as_deref() {
         let answer = js_fallback::attempt(|| match command {
             "answer" => Ok("toy answers natively"),
             "decline" => Err(js_fallback::HandBack),
+            "node-path" if std::env::var_os("NODE_PATH").is_some() => Err(js_fallback::HandBack),
+            "node-path" => Ok("toy answers without NODE_PATH"),
             "panic" => panic!("a bug in a ported command"),
             "panic-thread" => std::thread::spawn(|| -> &'static str { panic!("a bug in a worker thread") })
                 .join()
