@@ -120,6 +120,22 @@ jobs:
         legacy dotfile => js cli: dotfile:present
         [real-home] toy where rustify-smoke- HOME USERPROFILE => HOME: !> :inside
       package: tests/e2e/toy/package.json
+      # The same release installed without its platform package, on every
+      # platform: `toy` was dist/cli.js before it got its launcher, so the
+      # JavaScript answers it, run by the launcher in its own bun; `toy-alias`
+      # and `toy-v6` never were files, and keep the error that says what is
+      # missing. On Windows the first line runs once more where no commands
+      # directory can be had: `toy`'s binary (helper v7) may run from one
+      # only, so its JavaScript answers there too, and the package holds no
+      # .exe.
+      smoke-no-binary: |
+        toy hello => js cli: hello
+        [handback] toy js handed back => js cli: js handed back
+        toy trace root => js cli: unset unset
+        toy homedir => rustify-smoke-
+        legacy hello => js cli: hello
+        [1] toy-alias check => is not installed
+        [1] toy-v6 check => is not installed
       # Stands for a project's parity tests: the freshly built binary is there
       # and runs, and so is the parity runner, on every system a project may
       # ask for (Git Bash on Windows).
@@ -247,6 +263,10 @@ jobs:
         run: |
           node -p 'JSON.stringify(require("./npm-dist/main/package.json").rustify)'
           test "$(node -p 'const r = require("./npm-dist/main/package.json").rustify; [r.launcher, r.mode, r.helper.toy, r.helper["toy-v6"]].join(" ")')" = "5 hybrid 7 5"
+          # And the JavaScript of each command that has one, which the
+          # launcher starts where there is no binary (the pipeline's
+          # smoke-no-binary lines).
+          test "$(node -p 'JSON.stringify(require("./npm-dist/main/package.json").rustify.js)')" = '{"toy":"dist/cli.js"}'
       - name: Install and run, toy-v6 first
         shell: bash
         run: |
@@ -263,55 +283,6 @@ jobs:
           grep -F "bun: native copy is in place beside the launcher" smoke.log
           grep -F "npm: native copy is in the commands directory, and the installed package holds none" smoke.log
           grep -F "pnpm: pnpm's commands (toy, toy-alias, toy-v6) start the binary directly" smoke.log
-
-  # Launcher v5 starts a hybrid package's own JavaScript where there is no
-  # native binary: a platform the project has no build for, or an install
-  # that left the platform package out. Here the packed release is installed
-  # with bun, npm and pnpm, its platform package is taken away, and the
-  # commands are held to what the JavaScript answers, through each package
-  # manager's real shim. `toy` was dist/cli.js before it got its launcher, so
-  # the JavaScript answers it; `toy-alias` and `toy-v6` never were files, and
-  # keep the error that says what is missing.
-  no-binary:
-    name: smoke without the platform package on ${{ matrix.os }}
-    needs: pipeline
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-      - uses: oven-sh/setup-bun@v2
-      - name: Install pnpm
-        shell: bash
-        run: npm install -g pnpm@latest && pnpm --version
-      - uses: actions/download-artifact@v4
-        with:
-          name: npm-dist
-          path: npm-dist
-      - name: Restore executable bits
-        if: runner.os != 'Windows'
-        run: chmod +x npm-dist/*/bin/*
-      - name: The packer wrote down the JavaScript of each command that has one
-        shell: bash
-        run: |
-          node -p 'JSON.stringify(require("./npm-dist/main/package.json").rustify)'
-          test "$(node -p 'JSON.stringify(require("./npm-dist/main/package.json").rustify.js)')" = '{"toy":"dist/cli.js"}'
-      - name: Install, take the platform package away, and run
-        shell: bash
-        run: |
-          node templates/npm/smoke.mjs --dist npm-dist --no-binary --run "toy hello" --expect "js cli: hello" \
-            --also "[handback] toy js handed back => js cli: js handed back" \
-            --also "toy trace root => js cli: unset unset" \
-            --also "toy homedir => rustify-smoke-" \
-            --also "legacy hello => js cli: hello" \
-            --also "[1] toy-alias check => is not installed" \
-            --also "[1] toy-v6 check => is not installed"
 
   # An upgrade made while a command of the package is running. Windows cannot
   # delete a running file, and launcher v4 kept the native copy inside the

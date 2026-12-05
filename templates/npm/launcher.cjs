@@ -7,7 +7,14 @@
 // its binary becomes native too. See "The commands directory" below. Also
 // v5: where there is no native binary to start, a package that still ships
 // its JavaScript runs that instead of ending with an error. See "The
-// package's own JavaScript" below.
+// package's own JavaScript" below. Later in v5: that JavaScript runs in this
+// launcher's own process where it would get the same runtime, so that one
+// runtime starts, as before the native release; on Windows a command of a
+// hybrid package whose binary reads the record never runs from inside the
+// package or the package manager's tree, and gets its JavaScript where it
+// cannot run from a commands directory (rule 7 below); and on Linux and
+// macOS a bun without process.execve becomes the binary through libc's
+// execve all the same.
 // v4: under pnpm the command becomes native too. pnpm's command scripts that
 // start this file are rewritten to start the binary, and
 // nothing in pnpm's store is written: no hard link and, on Windows, no copy.
@@ -138,10 +145,10 @@
 //      launcher does what v4 did: under pnpm the scripts start the platform
 //      package's binary, for a command named as its binary is, and a command
 //      named otherwise keeps this launcher; on Windows the copy goes beside
-//      this file.
+//      this file (but see rule 7).
 //   5. When the binary does not start from there. The shims and scripts this
 //      run rewrote are put back as they were, and the binary of the platform
-//      package is started instead.
+//      package is started instead (but see rule 7).
 //   6. What is removed. When the launcher makes its commands directory, it
 //      looks at the others of the same package, of every version, and
 //      removes each one that no install uses any more: its record names a
@@ -151,6 +158,21 @@
 //      record and its directory, without a word, until the next time. A
 //      version's directory is removed once it is empty. Nothing else in the
 //      cache is touched.
+//   7. Windows, a command that has JavaScript of its own (see below) in a
+//      hybrid package and a binary that reads the record (rule 2): no file
+//      of it that runs may lie inside the installed package or the package
+//      manager's tree, where a running one is in the way of an upgrade. So
+//      where rules 1, 2, 4 and 5 would start a copy beside this file or the
+//      platform package's binary (no commands directory to be had, the file
+//      could not be put there, a .bunx that cannot name it, the file does
+//      not start from there, RUSTIFY_NO_LINK), the launcher starts the
+//      command's JavaScript instead, as where there is no binary, and
+//      rewires nothing (what this run rewired is put back). Where none of
+//      the runtimes the JavaScript can run under is found, the platform
+//      package's binary runs after all, as before. Under pnpm such
+//      a command keeps pnpm's script, which starts the launcher. Any other
+//      command keeps v4's way, as before: a binary with hand-back helper v5
+//      or v6 under bun, a command that never was a file, a native package.
 //
 // The package's own JavaScript
 //
@@ -162,12 +184,11 @@
 //   1. When it runs. Where there is no native binary to start: the package
 //      has no build for this platform, or the platform package is not
 //      installed (optional dependencies left out, a download that failed),
-//      or its binary is gone. The launcher then starts the command's file,
-//      and the command works as it did before the native release. Nothing is
-//      rewired and no file is written: the launcher stays in front, so every
-//      start pays for it, and a preload of the working directory's
-//      bunfig.toml or of BUN_OPTIONS runs in the launcher's bun as well as
-//      in the JavaScript's.
+//      or its binary is gone; and on Windows where rule 7 above says so. The
+//      launcher then starts the command's file, and the command works as it
+//      did before the native release. Nothing is rewired and no file is
+//      written: the launcher stays in front, so every start pays for
+//      reading this file.
 //   2. When it does not. A "native" package has no JavaScript, and a command
 //      that only the binary ever was has no file: both end with the error
 //      that says what is missing, as before v5. So does a command whose file
@@ -183,10 +204,24 @@
 //      other from PATH with the extensions of PATHEXT that a program can be
 //      started from, a batch file through cmd.exe with every argument quoted
 //      for it.
+//      Where that is the runtime that runs this launcher, the very file, with
+//      no argument of the line's own (`#!/usr/bin/env bun`, as a file
+//      without a #! line gets bun first): in this process. process.argv[1]
+//      becomes the file's real path, under bun Bun.main too (so that
+//      import.meta.main holds), and the file is imported; under node
+//      Module.runMain starts it (so that require.main is its module). No
+//      child, no second runtime, and a preload of the working directory's
+//      bunfig.toml or of BUN_OPTIONS runs once, as before the native
+//      release. Otherwise as a new process: on Linux and macOS in place of
+//      this one (see launch below), on Windows as a child this process waits
+//      for.
 //   4. With what. The arguments, and the environment the command was started
 //      with (see "the binary's environment" below; the runtime loads the
 //      working directory's .env files itself, as it did). The root variable
-//      is not set: no binary asks.
+//      is not set: no binary asks. In this process: process.env as this
+//      runtime made it, which is what it was when the file was the command
+//      (the .env files loaded by the same rules), without the variable of
+//      rule 5.
 //   5. What shows. Nothing, unless RUSTIFY_HANDBACK_TRACE is set: then the
 //      launcher writes why there is no binary and the helper's line,
 //      `rustify: handed back to the JavaScript`, to stderr, and the
@@ -1851,6 +1886,83 @@ function onPath(name, value) {
   return null;
 }
 
+// ──────────────────────────── becoming the binary ────────────────────────────
+
+// Linux and macOS, under a bun without process.execve (every one before
+// 1.4.0): this process becomes `file`, with `argv` (argv[0] first) and the
+// environment `env` (name → value), through libc's execve by bun:ffi, as
+// agent-yes's own JavaScript becomes its runner (ts/execReplace.ts). Same
+// pid, same descriptors, same terminal; the signals this process ignores
+// stay ignored, as with process.execve (bun ignores SIGPIPE and SIGXFSZ).
+// Returns only where that could not be done: no bun:ffi (node), no libc of
+// that name (musl), a pointer of another width, or execve refused the file.
+// The caller then starts it as a child, as before.
+function execveLibc(file, argv, env) {
+  if (process.platform !== "linux" && process.platform !== "darwin") return false;
+  if (process.arch !== "x64" && process.arch !== "arm64") return false;
+  let lib = null;
+  try {
+    const { dlopen, FFIType, ptr } = require("bun:ffi");
+    lib = dlopen(process.platform === "darwin" ? "/usr/lib/libSystem.B.dylib" : "libc.so.6", {
+      execve: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    });
+    // Everything a pointer is taken of stays here until execve returns.
+    const keep = [];
+    const text = (s) => {
+      const bytes = Buffer.from(`${s}\0`, "utf8");
+      keep.push(bytes);
+      return bytes;
+    };
+    const list = (items) => {
+      const pointers = new BigUint64Array(items.length + 1);
+      items.forEach((item, at) => (pointers[at] = BigInt(ptr(text(item)))));
+      keep.push(pointers);
+      return pointers;
+    };
+    const entries = Object.keys(env)
+      .filter((name) => typeof env[name] === "string")
+      .map((name) => `${name}=${env[name]}`);
+    // Only comes back where it failed (-1).
+    lib.symbols.execve(ptr(text(file)), ptr(list(argv)), ptr(list(entries)));
+  } catch {
+  } finally {
+    try {
+      if (lib) lib.close();
+    } catch {}
+  }
+  return false;
+}
+
+// Whether `file` is the program this process runs (process.execPath), the
+// same file by any name of it (a link, a second hard link).
+function isOwnRuntime(file) {
+  try {
+    const own = fs.statSync(process.execPath);
+    const other = fs.statSync(file);
+    return own.dev === other.dev && own.ino === other.ino && other.isFile();
+  } catch {
+    return false;
+  }
+}
+
+// On Linux and macOS: the program that the #! line's words `words` start
+// (see shebang), when that is the runtime this process runs and it gets
+// nothing but the script and its arguments: `<runtime>` by its path in full,
+// or `/usr/bin/env <runtime>` with a name env finds in `pathValue` (PATH).
+function runsOwnRuntime(words, pathValue) {
+  if (!words || !words.length) return false;
+  const [program, ...rest] = words;
+  // (An interpreter found in the working directory, `#!name`, is left to
+  // the system.)
+  if (!rest.length) return path.isAbsolute(program) && isOwnRuntime(program);
+  if (rest.length !== 1 || !path.isAbsolute(program) || path.basename(program) !== "env") return false;
+  const named = rest[0];
+  // env's own flags (-S, -i) and NAME=value settings change what starts.
+  if (!named || named.startsWith("-") || named.includes("=") || /\s/.test(named)) return false;
+  const file = named.includes("/") ? named : onPath(named, pathValue);
+  return Boolean(file) && isOwnRuntime(file);
+}
+
 // ─────────────────────────────── launcher ────────────────────────────────
 
 function main() {
@@ -1938,17 +2050,27 @@ function main() {
     }
   }
 
+  // Whether the command `command` is one of rule 7 at the top: on Windows,
+  // in a hybrid package, with JavaScript of its own and a binary that reads
+  // the record. Such a command never runs from inside the package or the
+  // package manager's tree.
+  const outsideOnly = (command) => isWindows && readsRecord(cfg, command) && Boolean(jsEntry(root, cfg, command));
+  const outside = outsideOnly(name);
+
   // Returns the path to run: the command's file in the commands directory,
   // or a native file inside this package's bin directory, when the rewiring
-  // works; otherwise the binary in the platform package. `undo` collects what
-  // puts the shims and scripts back that were pointed at the commands
-  // directory. `cacheEnv` is the environment that may say where the user's
-  // cache is: null when none may.
+  // works; otherwise the binary in the platform package. null for a command
+  // of rule 7 where none of those may run: its JavaScript runs instead.
+  // `undo` collects what puts the shims and scripts back that were pointed
+  // at the commands directory. `cacheEnv` is the environment that may say
+  // where the user's cache is: null when none may.
   function prepare(dir, env, cacheEnv, undo) {
     const fallback = nativePath(dir, name);
+    // What runs where the command cannot be moved out (see rule 7).
+    const instead = outside ? null : fallback;
     const linkable =
       !process.env.RUSTIFY_NO_LINK && !process.versions.pnp && !self.includes(".zip");
-    if (!linkable) return fallback;
+    if (!linkable) return instead;
     // The commands directory in the user's cache, where one is to be had.
     const cached = () => {
       try {
@@ -1973,6 +2095,9 @@ function main() {
         // Windows: nothing in pnpm's store is to run where there is a
         // commands directory.
         if (file && isWindows) return { binary: file, at: cachedAt(where, file), needsRoot };
+        // Rule 7: pnpm's script stays, and starts the launcher, which starts
+        // the JavaScript.
+        if (outsideOnly(command)) return null;
         // Linux and macOS: the platform package's binary where the first
         // file is out of reach, for a command named as it. A running file in
         // pnpm's store is in nobody's way there.
@@ -1989,7 +2114,7 @@ function main() {
       try {
         retargetPnpm({ dirs: pnpmCommandDirs(env, isWindows), binDir, bins, self, shortCutFor, rootName, root, windows: isWindows, undo });
       } catch {}
-      return (files && files[name]) || fallback;
+      return (files && files[name]) || instead;
     }
     try {
       if (isWindows) {
@@ -2012,6 +2137,9 @@ function main() {
         let where = null;
         try {
           where = bun ? (readsRecord(cfg, name) ? commandsAt(path.join(bunDir, BUN_COMMANDS), root, pkg, true) : null) : cached();
+          // A .bunx that cannot name the file there (see bunxPath) gets
+          // nothing made there.
+          if (where && bun && bunxPath(bun.base, path.join(where.dir, name + exe), bun.absolute) === null) where = null;
         } catch {}
         const files = commandFiles(where, dir, [name]);
         if (files) {
@@ -2020,7 +2148,7 @@ function main() {
           // (a scanner held it, or another build of this version is running
           // there): the platform package's binary for this run, and the
           // shims as they are, so that the next run tries again.
-          if (!native) return fallback;
+          if (!native) return instead;
           let pointed = !bun;
           try {
             if (bun) {
@@ -2033,6 +2161,15 @@ function main() {
             }
           } catch {}
           if (pointed) return native;
+        }
+        // Rule 7: nothing beside this file, and the shims as they were.
+        if (outside) {
+          for (const back of undo.splice(0).reverse()) {
+            try {
+              back();
+            } catch {}
+          }
+          return null;
         }
         // As v4: keep a native copy beside this script and repoint the shim.
         const side = path.join(binDir, name + exe);
@@ -2056,7 +2193,7 @@ function main() {
       }
       return self;
     } catch {
-      return fallback;
+      return instead;
     }
   }
 
@@ -2121,8 +2258,9 @@ function main() {
   }
 
   // Starts `file` with the arguments `words` and the environment `given`, as
-  // `argv0`: in place of this process where the runtime can do that, else as
-  // a child. `otherwise` is called with the error when the file could not be
+  // `argv0`: in place of this process on Linux and macOS (process.execve, or
+  // under a bun that lacks it libc's execve), else as a child, which is all
+  // Windows has and all node before 22.15 can do. `otherwise` is called with the error when the file could not be
   // started at all. `options` are more of spawn's, for Windows.
   function launch(file, argv0, words, given, otherwise, options) {
     if (!isWindows) {
@@ -2135,10 +2273,14 @@ function main() {
       } catch (err) {
         return otherwise(err);
       }
+      const argv = [argv0 === undefined ? file : argv0, ...words];
       if (typeof process.execve === "function") {
         try {
-          process.execve(file, [argv0, ...words], given);
+          process.execve(file, argv, given);
         } catch {}
+      } else {
+        // A bun before 1.4.0: the same through libc (see execveLibc).
+        execveLibc(file, argv, given);
       }
     }
     relaySignals();
@@ -2165,10 +2307,43 @@ function main() {
     });
   }
 
+  // Runs `script`, the command's own JavaScript, in this process, as this
+  // runtime runs a file it was given (rule 3 of "The package's own
+  // JavaScript"). Whatever happens to the file happens as it does there: its
+  // exit code, its signals, an error it throws, which ends the process with
+  // the runtime's own report.
+  function runHere(script) {
+    for (const key of Object.keys(process.env)) {
+      if ((isWindows ? key.toUpperCase() : key) === TRACE_ENV) delete process.env[key];
+    }
+    let file = script;
+    try {
+      file = fs.realpathSync(script);
+    } catch {}
+    process.argv[1] = file;
+    if (typeof Bun !== "undefined") {
+      // import.meta.main is whether the module is Bun.main.
+      try {
+        Bun.main = file;
+      } catch {}
+    } else {
+      const Module = require("module");
+      if (typeof Module.runMain === "function") return Module.runMain(file);
+    }
+    import(require("url").pathToFileURL(file).href).catch((err) =>
+      process.nextTick(() => {
+        throw err;
+      }),
+    );
+  }
+
   // Starts `script`, the command's own JavaScript, as the package manager's
   // shim started it when it was the command (see "The package's own
   // JavaScript" at the top); `why` says why no binary is started instead.
-  function startJs(script, why) {
+  // `otherwise`, where given, runs in place of the error where Windows finds
+  // none of the runtimes the file can run under (rule 7: the platform
+  // package's binary, as before).
+  function startJs(script, why, otherwise) {
     // The environment the command was started with, and nothing of the
     // launcher's in it.
     const given = startedEnvironment(entries, isWindows);
@@ -2195,6 +2370,7 @@ function main() {
         // directory, not on PATH.
         const written = words[0];
         const program = written.includes("/") ? written : `./${written}`;
+        if (runsOwnRuntime([program, ...words.slice(1)], given.PATH)) return runHere(script);
         return launch(program, written, [...words.slice(1), script, ...args], given, (err) =>
           end(`cannot run ${script}: its #! line names ${written}, which could not be started (${reason(err)})`, err && err.code === "ENOENT" ? 127 : 126),
         );
@@ -2204,6 +2380,7 @@ function main() {
         if (at === tried.length) return end(notStarted(script, tried, last), 127);
         const file = onPath(tried[at], given.PATH);
         if (!file) return next(at + 1, last || "not found in PATH");
+        if (isOwnRuntime(file)) return runHere(script);
         launch(file, tried[at], [script, ...args], given, (err) => next(at + 1, reason(err)));
       };
       return next(0, "");
@@ -2224,8 +2401,19 @@ function main() {
     };
     const outcomes = [];
     const next = (at) => {
-      if (at === candidates.length) return end(missingRuntime(script, Boolean(line), outcomes), 1);
+      if (at === candidates.length) {
+        if (!otherwise) return end(missingRuntime(script, Boolean(line), outcomes), 1);
+        if (traced) {
+          try {
+            fs.writeSync(2, `rustify: no runtime for ${script} could be started; the launcher starts the binary instead\n`);
+          } catch {}
+        }
+        return otherwise();
+      }
       const [runtime, ...words] = candidates[at];
+      // The shim would start the runtime that runs this launcher, with
+      // nothing but the file: it runs here.
+      if (runtime.toLowerCase() === own && !words.length) return runHere(script);
       const failed = (err) => {
         outcomes.push([runtime, err || null]);
         next(at + 1);
@@ -2261,12 +2449,20 @@ function main() {
   const dir = platform.dir;
   const undo = [];
   const binary = prepare(dir, env, cacheEnv, undo);
+  const fallback = nativePath(dir, name);
+  const cannot = (file) => (err) => die(`cannot start ${file}: ${(err && err.message) || "it could not be started"}`);
+  // Rule 7 where none of the runtimes the JavaScript names can be found:
+  // the platform package's binary, as before, rather than no command at all.
+  const asBefore = () => launch(fallback, name, args, env, cannot(fallback));
+  // Rule 7: the binary may run only from a commands directory, and there is
+  // none to run it from this time.
+  const notOutside = "on Windows the binary runs from a commands directory only, and none could be used";
+  if (binary === null) return startJs(jsEntry(root, cfg, name), notOutside, asBefore);
 
   // Where the file this run pointed the shims and scripts at does not start
   // (rule 5 at the top), they are put back, and the platform package's
-  // binary runs, as it did before the first run of any launcher.
-  const fallback = nativePath(dir, name);
-  const cannot = (file) => (err) => die(`cannot start ${file}: ${(err && err.message) || "it could not be started"}`);
+  // binary runs, as it did before the first run of any launcher; for a
+  // command of rule 7 its JavaScript.
   launch(
     binary,
     name,
@@ -2274,13 +2470,14 @@ function main() {
     env,
     binary === fallback
       ? cannot(binary)
-      : () => {
+      : (err) => {
           for (const back of undo.reverse()) {
             try {
               back();
             } catch {}
           }
-          launch(fallback, name, args, env, cannot(fallback));
+          if (outside) return startJs(jsEntry(root, cfg, name), `${binary} did not start (${(err && err.message) || "no reason given"}), and on Windows the binary runs from a commands directory only`, asBefore);
+          asBefore();
         },
   );
 }
@@ -2292,6 +2489,7 @@ else {
     startEntries, environmentOf, startedEnvironment, binaryEnvironment, windowsKey,
     TRACE_ENV, TRACE_LINE, DEFAULT_PATHEXT, jsEntry, readHead, shebang, fallbacks, firstLine, interpreter, runtimes,
     findProgram, isBatchFile, batchCommandLine, missingRuntime, notStarted, onPath, splitPaths,
+    execveLibc, isOwnRuntime, runsOwnRuntime,
     PNPM_MARK, FILE_MARK, END_MARK, CMD_SLACK, scriptMark, fileMark, scriptFile, scriptOwn, psText, hereAt, climbOf,
     pnpmScriptNames, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm,
     CACHE_ENV, RECORD, BUN_COMMANDS, cachePlace, cacheRoot, commandsAt, commandsDir, cachedAt, readsRecord, sameBytes, ensureCommands, commandsInUse, sweepCommands,

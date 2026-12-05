@@ -634,6 +634,18 @@ check_no_binary() {
     && pass "$label: the command is still the launcher, and nothing was written beside it" \
     || die "$label: the launcher's directory holds: $(ls -la "$root/rustify")"
   [ "$("$bin/legacy" still here)" = "js cli: still here" ] || die "$label: the JavaScript command broke"
+  # One runtime, as before the native release: the launcher runs the
+  # JavaScript in its own process, so a preload runs once.
+  printf 'require("fs").appendFileSync(%s, "ran\\n");\n' "\"$WORK/once.log\"" > "$WORK/once.cjs"
+  rm -f "$WORK/once.log"
+  if [ "$RUNTIME" = bun ]; then
+    BUN_OPTIONS="--preload $WORK/once.cjs" "$bin/toy" hello >/dev/null 2>&1 || die "$label: toy failed with a preload"
+  else
+    NODE_OPTIONS="--require $WORK/once.cjs" "$bin/toy" hello >/dev/null 2>&1 || die "$label: toy failed with a preload"
+  fi
+  [ "$(grep -c '^ran$' "$WORK/once.log" 2>/dev/null)" = 1 ] \
+    && pass "$label: one $RUNTIME runs the launcher and the JavaScript: a preload ran once" \
+    || die "$label: the preload ran $(grep -c '^ran$' "$WORK/once.log" 2>/dev/null || echo 0) times"
 }
 # bun, and the platform package taken away after the install, as when its
 # download failed.
@@ -721,6 +733,23 @@ node "$SMOKE" --dist "$WORK/npm-dist-hybrid" --no-binary --run "toy hello" --exp
   --also "[1] toy-alias check => is not installed" \
   --also "[1] plain => is not installed" \
   | sed 's/^/  /' || die "smoke.mjs --no-binary failed on the hybrid package"
+# On a platform without a build smoke.mjs installs a hybrid package all the
+# same, holds --run to what the JavaScript answers and runs no --also line;
+# a native package it skips there.
+out="$(node "$SMOKE" --dist "$WORK/npm-dist-nobuild" --run "toy hello" --expect "js cli: hello" \
+  --also "[native] toy hello => not run" 2>&1)" || die "smoke.mjs failed on the platform without a build: $out"
+echo "$out" | sed 's/^/  /'
+[[ "$out" == *"bun: installed $NOBUILD@4.0.0, which has no build for $KEY"* && "$out" == *"the --also lines are not run on $KEY"* \
+  && "$out" == *"bun: the package's own JavaScript answers \`toy\`"* && "$out" == *"a preload in "*" ran once"* ]] \
+  && pass "smoke.mjs holds a hybrid package on a platform without a build to its JavaScript" \
+  || die "smoke.mjs on the platform without a build printed: $out"
+out="$(node "$SMOKE" --dist "$WORK/npm-dist-nobuild-native" --run "toy hello" 2>&1)" || die "smoke.mjs failed on the native package without a build: $out"
+[[ "$out" == *"skip  the project does not ship a build for $KEY"* ]] \
+  && pass "and skips a native package there" || die "smoke.mjs on the native package without a build printed: $out"
+out="$(node "$SMOKE" --dist "$WORK/npm-dist-hybrid" --no-commands-dir --run "toy hello" --expect "js cli: hello" 2>&1)" \
+  || die "smoke.mjs --no-commands-dir failed: $out"
+[[ "$out" == *"skip  --no-commands-dir is a test for Windows"* ]] \
+  && pass "smoke.mjs --no-commands-dir is skipped off Windows" || die "smoke.mjs --no-commands-dir printed: $out"
 set +e
 out="$(node "$SMOKE" --dist "$WORK/npm-dist-hybrid" --no-binary --installer bun --run "toy hello" --expect "js cli: hello" \
   --also "[native] toy hello => js cli: hello" 2>&1)"; code=$?

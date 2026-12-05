@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
 
 const require = createRequire(import.meta.url);
 const launcher = require("../../templates/npm/launcher.cjs");
@@ -582,6 +583,42 @@ fs.lstatSync = function (file, ...rest) {
     }
   });
 }
+
+// A bun before 1.4.0 has no process.execve: the launcher becomes the binary
+// through libc's execve all the same. A preload takes process.execve away.
+test("under bun on Linux and macOS without process.execve, the launcher becomes the binary through libc's execve: same pid, the user's environment and the root variable, and its exit code", { skip: BUN || (isWindows && "execve: Linux and macOS") }, async () => {
+  const pkg = installed("bun");
+  try {
+    fs.writeFileSync(pkg.standIn, '#!/bin/bash\necho "PID=$$ ARGV0=$0 ARGS=$* OWN=$OWN DOTENV=${FROM_DOTENV-unset} ROOT=${PKG_ROOT-unset}"\nexit 7\n', { mode: 0o755 });
+    const noExecve = path.join(pkg.dir, "no-execve.cjs");
+    fs.writeFileSync(noExecve, "delete process.execve;\n");
+    const env = userEnvironment(pkg, { RUSTIFY_NO_LINK: "1" });
+    const run = async (flags) => {
+      const child = spawn("bun", [...flags, pkg.launcher, "one", "two words"], { cwd: pkg.cwd, env, stdio: ["ignore", "pipe", "pipe"] });
+      let stdout = "";
+      let stderr = "";
+      child.stdout.on("data", (d) => (stdout += d));
+      child.stderr.on("data", (d) => (stderr += d));
+      const code = await new Promise((resolve) => child.on("exit", resolve));
+      return { pid: child.pid, code, stdout, stderr };
+    };
+    for (const flags of [["--preload", noExecve], []]) {
+      const label = flags.length ? "without process.execve" : "with it";
+      const result = await run(flags);
+      assert.equal(result.code, 7, `${label}: ${result.stderr}`);
+      const said = /^PID=(\d+) ARGV0=(.*) ARGS=(.*) OWN=(.*) DOTENV=(.*) ROOT=(.*)$/m.exec(result.stdout);
+      assert.ok(said, `${label}: ${result.stdout}`);
+      assert.equal(Number(said[1]), result.pid, `${label}: the binary is the process the launcher was`);
+      assert.deepEqual(said.slice(3, 6), ["one two words", "mine", "unset"], label);
+      assert.equal(fullPath(said[6]), pkg.root, label);
+    }
+    // execveLibc itself: a file that cannot be started comes back, and nothing else changed.
+    const back = spawnSync("bun", ["-e", `const l = require(${JSON.stringify(require.resolve("../../templates/npm/launcher.cjs"))}); console.log(l.execveLibc(${JSON.stringify(path.join(pkg.dir, "gone"))}, ["gone"], {}), "still here")`], { encoding: "utf8" });
+    assert.equal(back.stdout.trim(), "false still here", back.stderr);
+  } finally {
+    fs.rmSync(pkg.top, { recursive: true, force: true });
+  }
+});
 
 test("on Linux and macOS, a command that is a script starting the launcher, outside pnpm's store, keeps the launcher, and the next run works too", { skip: BUN || (isWindows && "the launcher stays on Windows") }, () => {
   const pkg = installed("bun", { link: false });
@@ -2103,7 +2140,9 @@ test("retargetNpmTo gives npm's three shims of this launcher the short cut to a 
 // named tool.exe for the binary. It shows which way the launcher decides and
 // what it writes, not what Windows makes of it: that is for the tests on
 // Windows below and for the smoke test on Windows runners.
-function dryWindows({ helper = 7, mode = "hybrid" } = {}) {
+// `js`: the command `tool` was dist/cli.js before it got its launcher (rustify.js);
+// `jsRuntime`: the runtime its #! line names.
+function dryWindows({ helper = 7, mode = "hybrid", js = false, jsRuntime = "node" } = {}) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-")));
   const fake = path.join(dir, "say-win32.cjs");
   fs.writeFileSync(fake, 'Object.defineProperty(process, "platform", { value: "win32" });\n');
@@ -2117,10 +2156,14 @@ function dryWindows({ helper = 7, mode = "hybrid" } = {}) {
     fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({
       ...PKG,
       optionalDependencies: { [`pkg-win32-${process.arch}`]: `npm:pkg@1.0.0-win32-${process.arch}` },
-      rustify: { bins: BINS, rootEnv: "PKG_ROOT", launcher: 5, mode, helper: { tool: helper } },
+      rustify: { bins: BINS, rootEnv: "PKG_ROOT", launcher: 5, mode, helper: { tool: helper }, ...(js ? { js: { tool: "dist/cli.js" } } : {}) },
     }));
     fs.writeFileSync(path.join(root, "rustify", "package.json"), JSON.stringify({ type: "commonjs" }));
     for (const command of Object.keys(BINS)) fs.writeFileSync(path.join(root, "rustify", command), template, { mode: 0o755 });
+    if (js) {
+      fs.mkdirSync(path.join(root, "dist"));
+      fs.writeFileSync(path.join(root, "dist", "cli.js"), `#!/usr/bin/env ${jsRuntime}\nconsole.log("JAVASCRIPT ARGS=" + process.argv.slice(2).join(" ") + " PID=" + process.pid);\n`);
+    }
     fs.writeFileSync(path.join(platform, "package.json"), JSON.stringify({ name: "pkg", version: `1.0.0-win32-${process.arch}` }));
     const standIn = path.join(platform, "bin", "tool.exe");
     fs.writeFileSync(standIn, '#!/bin/bash\necho "STARTED=$0 ROOT=${PKG_ROOT-unset} ARGS=$*"\n', { mode: 0o755 });
@@ -2130,7 +2173,7 @@ function dryWindows({ helper = 7, mode = "hybrid" } = {}) {
   // The launcher of a command, started as a shim starts it; `env`: in place of a home directory.
   const run = (launcher, env = { HOME: home }) => {
     const result = spawnSync(process.execPath, ["--require", fake, launcher, "one", "two"], { encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
-    return { status: result.status, stdout: result.stdout, stderr: result.stderr, started: /^STARTED=(.*?) ROOT=/m.exec(result.stdout)?.[1], root: / ROOT=(.*?) ARGS=one two$/m.exec(result.stdout)?.[1] };
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr, started: /^STARTED=(.*?) ROOT=/m.exec(result.stdout)?.[1], root: / ROOT=(.*?) ARGS=one two$/m.exec(result.stdout)?.[1], js: /^JAVASCRIPT ARGS=one two PID=\d+$/m.test(result.stdout) };
   };
   const commands = (root) => commandsDir(root, PKG, { HOME: home }, true).dir;
   return { dir, home, install, run, commands };
@@ -2282,6 +2325,105 @@ test("the Windows branch, dry: where the copy cannot be put into a commands dire
       const next = w.run(pkg.launcher("tool"));
       assert.deepEqual([next.status, next.started], [0, dest], `${manager}, the next run: ${next.stderr}`);
       assert.notDeepEqual(fs.readFileSync(shim), Buffer.from(before), `${manager}: the shim starts the copy now`);
+    } finally {
+      fs.rmSync(w.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+// Rule 7 of the launcher: on Windows a command of a hybrid package that has
+// JavaScript of its own and a binary that reads the record never runs from
+// inside the package or the package manager's tree.
+test("the Windows branch, dry: a command with JavaScript of its own and a binary that reads the record gets its JavaScript, in the launcher's process, wherever it cannot run from a commands directory, and nothing is rewired; the binary where no runtime for the JavaScript is found; with helper v5 it keeps v4's copy", { skip: DRY }, () => {
+  // Each case: how the install is made unable to use a commands directory.
+  const npmCase = (w) => {
+    const prefix = path.join(w.dir, "npm");
+    const pkg = w.install(path.join(prefix, "node_modules"));
+    const own = npmShims("node_modules/pkg/rustify/tool");
+    own.cmd = own.cmd.split("\\node_modules\\pkg\\rustify\\tool").join("/node_modules/pkg/rustify/tool");
+    const shims = { cmd: path.join(prefix, "tool.cmd"), ps1: path.join(prefix, "tool.ps1"), sh: path.join(prefix, "tool") };
+    for (const [format, file] of Object.entries(shims)) fs.writeFileSync(file, own[format]);
+    return { pkg, shims: Object.values(shims), dest: path.join(w.commands(pkg.root), "tool.exe") };
+  };
+  const bunCase = (w) => {
+    const bun = path.join(w.dir, "bun");
+    const pkg = w.install(path.join(bun, "install", "global", "node_modules"));
+    const shim = path.join(bun, "bin", "tool.bunx");
+    fs.mkdirSync(path.dirname(shim));
+    fs.writeFileSync(shim, encode(path.join("install", "global", "node_modules", "pkg", "rustify", "tool"), "bun"));
+    return { pkg, shims: [shim], bun, dest: path.join(commandsAt(path.join(bun, "bin", BUN_COMMANDS), pkg.root, PKG, true).dir, "tool.exe") };
+  };
+  const cases = {
+    "npm, no cache to be had": [npmCase, () => ({ HOME: undefined })],
+    "npm, a cache no directory can be made in": [npmCase, (w) => { fs.writeFileSync(path.join(w.dir, "file"), ""); return { RUSTIFY_CACHE_DIR: path.join(w.dir, "file") }; }],
+    "npm, a copy that cannot be put there": [npmCase, (w, c) => { fs.mkdirSync(path.join(c.dest, "held"), { recursive: true }); }],
+    "npm, a copy that does not start": [npmCase, (w, c) => { fs.mkdirSync(path.dirname(c.dest), { recursive: true }); fs.writeFileSync(c.dest, fs.readFileSync(c.pkg.standIn), { mode: 0o644 }); }],
+    "npm, RUSTIFY_NO_LINK": [npmCase, () => ({ HOME: undefined, RUSTIFY_NO_LINK: "1" })],
+    "bun, no directory beside bun's shims": [bunCase, (w, c) => { fs.writeFileSync(path.join(c.bun, "bin", BUN_COMMANDS), ""); }],
+    "bun, a copy that does not start": [bunCase, (w, c) => { fs.mkdirSync(path.dirname(c.dest), { recursive: true }); fs.writeFileSync(c.dest, fs.readFileSync(c.pkg.standIn), { mode: 0o644 }); }],
+  };
+  for (const [label, [make, spoil]] of Object.entries(cases)) {
+    const w = dryWindows({ js: true });
+    try {
+      const c = make(w);
+      const extra = spoil(w, c) || null;
+      const env = extra ? Object.fromEntries(Object.entries({ HOME: w.home, ...extra }).filter(([, v]) => v !== undefined)) : { HOME: w.home };
+      const before = c.shims.map((file) => fs.readFileSync(file));
+      for (const run of ["first", "second"]) {
+        const result = w.run(c.pkg.launcher("tool"), env);
+        assert.deepEqual([result.status, result.js, result.started], [0, true, undefined], `${label}, the ${run} run: ${result.stdout}${result.stderr}`);
+        assert.equal(result.stderr, "", `${label}: nothing said`);
+      }
+      assert.deepEqual(c.shims.map((file) => fs.readFileSync(file)), before, `${label}: the shims are as the package manager wrote them`);
+      assert.ok(!fs.existsSync(path.join(c.pkg.root, "rustify", "tool.exe")), `${label}: no copy in the package`);
+      // The trace says why.
+      const traced = w.run(c.pkg.launcher("tool"), { ...env, [TRACE_ENV]: "1" });
+      assert.match(traced.stderr, /^rustify: .*(on Windows the binary runs from a commands directory only|did not start).*; the launcher starts .*cli\.js\n/, label);
+    } finally {
+      fs.rmSync(w.dir, { recursive: true, force: true });
+    }
+  }
+  // Where it can, it runs from the commands directory as before.
+  for (const make of [npmCase, bunCase]) {
+    const w = dryWindows({ js: true });
+    try {
+      const c = make(w);
+      const result = w.run(c.pkg.launcher("tool"));
+      assert.deepEqual([result.status, result.started, result.js], [0, c.dest, false], result.stderr);
+    } finally {
+      fs.rmSync(w.dir, { recursive: true, force: true });
+    }
+  }
+  // A binary with helper v5 under bun, and a package with no cache under npm: v4's copy, as before.
+  for (const [make, env] of [[bunCase, undefined], [npmCase, {}]]) {
+    const w = dryWindows({ js: true, helper: 5 });
+    try {
+      const c = make(w);
+      const result = w.run(c.pkg.launcher("tool"), env);
+      assert.deepEqual([result.status, result.started, result.js], [0, path.join(c.pkg.root, "rustify", "tool.exe"), false], result.stderr);
+    } finally {
+      fs.rmSync(w.dir, { recursive: true, force: true });
+    }
+  }
+  // A node launcher and a JavaScript whose #! line names bun, with no bun on
+  // PATH: the platform package's binary runs after all, as before, and
+  // nothing is rewired.
+  for (const label of ["npm, RUSTIFY_NO_LINK", "npm, no cache to be had", "npm, a copy that does not start"]) {
+    const w = dryWindows({ js: true, jsRuntime: "bun" });
+    try {
+      const [make, spoil] = cases[label];
+      const c = make(w);
+      const extra = spoil(w, c) || null;
+      const empty = path.join(w.dir, "empty");
+      fs.mkdirSync(empty);
+      const env = Object.fromEntries(Object.entries({ HOME: w.home, ...extra, PATH: empty }).filter(([, v]) => v !== undefined));
+      const before = c.shims.map((file) => fs.readFileSync(file));
+      const result = w.run(c.pkg.launcher("tool"), env);
+      assert.deepEqual([result.status, result.started, result.js], [0, c.pkg.standIn, false], `${label}: ${result.stdout}${result.stderr}`);
+      assert.deepEqual(c.shims.map((file) => fs.readFileSync(file)), before, `${label}: the shims are as the package manager wrote them`);
+      assert.ok(!fs.existsSync(path.join(c.pkg.root, "rustify", "tool.exe")), `${label}: no copy in the package`);
+      const traced = w.run(c.pkg.launcher("tool"), { ...env, [TRACE_ENV]: "1" });
+      assert.match(traced.stderr, /no runtime for .*cli\.js could be started; the launcher starts the binary instead\n/, label);
     } finally {
       fs.rmSync(w.dir, { recursive: true, force: true });
     }
@@ -2604,6 +2746,8 @@ const JS_ENTRY = [
   "  argv0: process.argv0,",
   "  execArgv: process.execArgv,",
   "  script: process.argv[1],",
+  "  pid: process.pid,",
+  '  main: typeof require === "function" && require.main === module,',
   "  env: Object.entries(process.env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),",
   "};",
   'console.log("JS " + JSON.stringify(seen));',
@@ -2750,20 +2894,88 @@ for (const runtime of ["bun", "node"]) {
   });
 }
 
-// What it costs: the launcher stays in front of the JavaScript on every run.
-test("under bun, where the launcher starts the JavaScript, a preload of the working directory's bunfig.toml runs in the launcher's bun and again in the JavaScript's", { skip: BUN }, () => {
-  const h = hybridPackage({ runtime: "bun" });
+// One runtime, as before the native release: where the JavaScript would get
+// the runtime that runs the launcher, it runs in the launcher's process, and a
+// preload (of the working directory's bunfig.toml, of BUN_OPTIONS, of
+// NODE_OPTIONS) runs once.
+for (const runtime of ["bun", "node"]) {
+  test(`under ${runtime}, where the launcher starts the JavaScript on the runtime that runs the launcher, it runs in the launcher's process: a preload runs once, process.argv[1] is the file's real path, and the file is the main module`, { skip: runtime === "bun" && BUN }, () => {
+    const preloadFile = (h) => {
+      const log = path.join(h.dir, "preload.log");
+      const file = path.join(h.dir, "preload.cjs");
+      fs.writeFileSync(file, `require("fs").appendFileSync(${JSON.stringify(log)}, require("path").basename(process.argv[1] || "") + " " + process.pid + "\\n");\n`);
+      return { file: file.replaceAll("\\", "/"), ran: () => fs.readFileSync(log, "utf8").trim().split("\n").map((line) => line.split(" ")) };
+    };
+    const ways = runtime === "bun" ? ["bunfig.toml", "BUN_OPTIONS"] : ["NODE_OPTIONS"];
+    for (const how of ways) {
+      const h = hybridPackage({ runtime });
+      try {
+        const pre = preloadFile(h);
+        const extra = how === "BUN_OPTIONS" ? { BUN_OPTIONS: `--preload ${pre.file}` } : how === "NODE_OPTIONS" ? { NODE_OPTIONS: `--require ${pre.file}` } : {};
+        if (how === "bunfig.toml") fs.writeFileSync(path.join(h.cwd, "bunfig.toml"), `preload = [${JSON.stringify(pre.file)}]\n`);
+        const run = runHybrid(h, { runtime, env: jsUser(h, extra) });
+        assert.equal(run.status, 0, `${how}: ${run.stderr}`);
+        assert.deepEqual(run.js?.args, ["one", "two words"], how);
+        const ran = pre.ran();
+        assert.deepEqual(ran.map(([name]) => name), ["tool"], `${how}: once, in the launcher`);
+        assert.equal(String(run.js.pid), ran[0][1], `${how}: and the JavaScript ran in that process`);
+        assert.equal(run.js.script, fs.realpathSync(h.script), `${how}: process.argv[1] is the file's real path`);
+        assert.equal(run.js.main, true, `${how}: the file is the main module`);
+      } finally {
+        removeAll(h.dir);
+      }
+    }
+    // An ES module: import.meta.main under bun, and the module's own URL.
+    const h = hybridPackage({ runtime, entry: "dist/cli.mjs" });
+    try {
+      fs.writeFileSync(h.script, `#!/usr/bin/env ${runtime}\nconsole.log("ESM " + JSON.stringify({ main: import.meta.main ?? null, url: import.meta.url, argv1: process.argv[1], args: process.argv.slice(2) }));\n`);
+      const result = spawnSync(runtimeFile(runtime), [h.launcher(), "a b"], { cwd: h.cwd, env: jsUser(h), encoding: "utf8" });
+      assert.equal(result.status, 0, result.stderr);
+      const said = JSON.parse(/^ESM (.*)$/m.exec(result.stdout)[1]);
+      assert.deepEqual(said.args, ["a b"]);
+      assert.equal(said.argv1, fs.realpathSync(h.script));
+      assert.equal(said.url, pathToFileURL(fs.realpathSync(h.script)).href);
+      if (runtime === "bun") assert.equal(said.main, true, "import.meta.main");
+    } finally {
+      removeAll(h.dir);
+    }
+    // What the file throws ends the command as the runtime ends it, with its report.
+    const t = hybridPackage({ runtime });
+    try {
+      fs.writeFileSync(t.script, `#!/usr/bin/env ${runtime}\nthrow new Error("thrown by the JavaScript");\n`);
+      const result = spawnSync(runtimeFile(runtime), [t.launcher()], { cwd: t.cwd, env: jsUser(t), encoding: "utf8" });
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, /thrown by the JavaScript/);
+    } finally {
+      removeAll(t.dir);
+    }
+  });
+}
+
+test("on Linux and macOS a #! line starts the launcher's own runtime where it names that file, or env finds it by name, with nothing else on the line", { skip: isWindows && "the #! line: Linux and macOS" }, () => {
+  const { runsOwnRuntime, isOwnRuntime } = launcher;
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-")));
   try {
-    const log = path.join(h.dir, "preload.log");
-    const file = path.join(h.dir, "preload.cjs");
-    fs.writeFileSync(file, `require("fs").appendFileSync(${JSON.stringify(log)}, require("path").basename(process.argv[1] || "") + "\\n");\n`);
-    fs.writeFileSync(path.join(h.cwd, "bunfig.toml"), `preload = [${JSON.stringify(file.replaceAll("\\", "/"))}]\n`);
-    const run = runHybrid(h, { runtime: "bun", env: jsUser(h) });
-    assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(run.js?.args, ["one", "two words"]);
-    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), ["tool", "cli.js"], "once for the launcher, once for the JavaScript");
+    const bin = path.join(dir, "bin");
+    fs.mkdirSync(bin);
+    fs.symlinkSync(process.execPath, path.join(bin, "node"));
+    fs.writeFileSync(path.join(bin, "other"), "#!/bin/sh\n", { mode: 0o755 });
+    assert.ok(isOwnRuntime(process.execPath));
+    assert.ok(isOwnRuntime(path.join(bin, "node")), "by a link");
+    assert.ok(!isOwnRuntime(path.join(bin, "other")));
+    assert.ok(runsOwnRuntime([process.execPath], ""));
+    assert.ok(runsOwnRuntime(["/usr/bin/env", "node"], bin));
+    assert.ok(runsOwnRuntime(["/usr/bin/env", path.join(bin, "node")], ""));
+    assert.ok(!runsOwnRuntime(["/usr/bin/env", "node"], dir), "env finds no node there");
+    assert.ok(!runsOwnRuntime(["/usr/bin/env", "other"], bin));
+    assert.ok(!runsOwnRuntime([process.execPath, "--no-warnings"], bin), "an argument of the line's own");
+    assert.ok(!runsOwnRuntime(["/usr/bin/env", "-S node"], bin));
+    assert.ok(!runsOwnRuntime(["/usr/bin/env", "A=b"], bin));
+    assert.ok(!runsOwnRuntime(["./node"], bin), "an interpreter in the working directory is the system's to find");
+    assert.ok(!runsOwnRuntime(["/usr/bin/env"], bin));
+    assert.ok(!runsOwnRuntime([], bin));
   } finally {
-    removeAll(h.dir);
+    removeAll(dir);
   }
 });
 

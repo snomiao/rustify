@@ -460,14 +460,19 @@ from `process.env`:
   `process.env` will do.)
 - **What the package's own JavaScript starts with**, where the launcher
   starts that because there is no native binary (see
-  [While a project still has TypeScript](#while-a-project-still-has-typescript)):
-  the environment the command was started with, without `rootEnv`, which
-  only a binary asks for. The JavaScript's runtime then loads the `.env`
-  files itself, as it did when the JavaScript was the command; with the
-  launcher's `process.env` it would find `NODE_ENV` from `.env` already set
-  and read `.env.production` where it read `.env.development` before. The
-  unit tests compare what the JavaScript sees through the launcher with what
-  it sees started by itself, variable for variable.
+  [While a project still has TypeScript](#while-a-project-still-has-typescript)).
+  Where it runs in the launcher's own process (its runtime is the
+  launcher's): `process.env` as that runtime made it, which is what the
+  JavaScript had when it was the command, the `.env` files loaded by the
+  same rules, without `RUSTIFY_HANDBACK_TRACE`. Where it gets a process of
+  its own: the environment the command was started with, without
+  `rootEnv`, which only a binary asks for. The JavaScript's runtime then
+  loads the `.env` files itself, as it did when the JavaScript was the
+  command; with the launcher's `process.env` it would find `NODE_ENV` from
+  `.env` already set and read `.env.production` where it read
+  `.env.development` before. The unit tests compare what the JavaScript
+  sees through the launcher with what it sees started by itself, variable
+  for variable, both ways.
 
 **What a preload did before the launcher.** A `preload` of the working
 directory's `bunfig.toml`, or a `--preload` in `BUN_OPTIONS`, runs in the
@@ -613,8 +618,19 @@ Measured with bun 1.4.0 (Linux x64), 1.4.4 (macOS arm64) and 1.4.2
   31.5 ms on Linux (load average 6), 87 and 90 ms on macOS (load average
   9; another round gave 94 and 88), 37.4 and 38.9 ms on Windows. Only that
   one run pays it.
-- bun's builds without `process.execve` (every one before 1.4.0) start the
-  binary as a child, with the same environment. Linux needs no bun:ffi.
+- bun's builds without `process.execve` (every one before 1.4.0) become the
+  binary all the same, on Linux and macOS: the launcher calls libc's
+  `execve` through bun:ffi (`libc.so.6`, `/usr/lib/libSystem.B.dylib`), as
+  agent-yes's own JavaScript becomes its runner. Same pid, same
+  descriptors, same terminal, the same environment; the signals bun
+  ignores (SIGPIPE, SIGXFSZ) stay ignored, as with `process.execve`. One
+  descriptor bun opened without close-on-exec (`/dev/urandom`, bun 1.4.0
+  on Linux) stays open in the binary, which `process.execve` closes. Where
+  that cannot be done (no libc of that name, as on musl; a 32-bit system;
+  execve refused the file) the binary starts as a child, as before, and
+  under node without `process.execve` (before 22.15) too. The unit tests
+  take `process.execve` away with a preload and check that the binary has
+  the launcher's pid. Reading the environment on Linux needs no bun:ffi.
   bun:ffi's `dlopen` needs TinyCC, which bun 1.3 and 1.4 build for macOS
   (x64, arm64) and Windows x64, as their build files say. bun 1.3 does not
   build it for Windows arm64, where `dlopen` throws and the launcher falls
@@ -726,12 +742,34 @@ cannot build one platform would have broken that platform by going native.
   PATHEXT, and a batch file (`npx.cmd`, `tsx.cmd`, the `bun.cmd` of
   `npm i -g bun`) is started through cmd.exe with every argument quoted as
   Rust's standard library quotes it for the helper.
+- Where the runtime its rules give is the one that runs the launcher, the
+  very file, with nothing else on the `#!` line (`#!/usr/bin/env bun` under
+  a bun launcher, which env finds as the same file; a file without a line,
+  which goes to bun first), the launcher runs it **in its own process**: it
+  sets `process.argv[1]` to the file's real path (under bun `Bun.main` too,
+  so that `import.meta.main` holds) and imports it; under node
+  `Module.runMain` starts it, so that `require.main` is its module. One
+  runtime starts, as before the native release, and a preload of the
+  working directory's `bunfig.toml` or of `BUN_OPTIONS` runs once. Any
+  other runtime gets a process of its own: on Linux and macOS in the
+  launcher's place, on Windows as a child the launcher waits for.
 - It gets the arguments and the environment the command was started with
   (see [The launcher's environment](#the-launchers-environment)). Nothing is
   rewired and no file is written: the launcher stays in front, so on such a
-  platform every start pays for the launcher's runtime and then for the
-  JavaScript's (on Linux and macOS the first is replaced by the second where
-  the runtime has `process.execve`; on Windows it stays as the parent).
+  platform every start pays for reading the launcher.
+- **Windows** (rule 7 in the launcher's header). A command that has such a
+  file, in a hybrid package whose binary reads the record of the commands
+  directory (hand-back helper v7), never runs from inside the installed
+  package or the package manager's tree: a running one there is in the way
+  of an upgrade (see "Upgrading while a command runs"). Where the launcher
+  would otherwise start a copy beside itself or the platform package's
+  binary (no commands directory to be had, the copy could not be put there,
+  a `.bunx` that cannot name it, the copy does not start, `RUSTIFY_NO_LINK`),
+  it starts the JavaScript instead and rewires nothing; under pnpm such a
+  command keeps pnpm's script. Where no runtime the JavaScript can run
+  under is found (a `node` launcher and a `#!/usr/bin/env bun` file, no bun
+  on `PATH`), the platform package's binary runs after all, as before. A binary with helper v5 or v6, a command
+  that never was a file, and a native package keep v4's way, as before.
 - Nothing shows, unless `RUSTIFY_HANDBACK_TRACE` is set: then the launcher
   writes why there is no binary and the helper's own line, `rustify: handed
   back to the JavaScript`, and the JavaScript starts without the variable.
@@ -744,7 +782,26 @@ cannot build one platform would have broken that platform by going native.
 The install smoke test is not fooled by this: an install that lacks the
 platform package fails there before any command runs, and
 `smoke.mjs --no-binary` takes the platform package away on purpose and then
-holds the lines to what the JavaScript answers.
+holds the lines to what the JavaScript answers. The pipeline runs that on
+every platform for the lines of its `smoke-no-binary` input (in
+`rust-npm-build.yml` and in `rust-npm-verify.yml`), and on Windows the first
+of them once more with `--no-commands-dir`, where no commands directory can
+be had: held to the JavaScript, and to no `.exe` inside the package. On a
+platform the project has no build for, the smoke test installs a hybrid
+package all the same and holds `smoke` to what the JavaScript answers,
+twice, where it used to skip that platform; its `smoke-extra` lines are not
+run there. Wherever the JavaScript answers the first command, the test also
+checks that the launcher said it started it, and, where the launcher and the
+JavaScript name the same runtime, that a preload in `BUN_OPTIONS` or
+`NODE_OPTIONS` ran once.
+
+```yaml
+    with:
+      smoke: mycli --version
+      smoke-no-binary: |
+        mycli --version => mycli 1.2.3
+        [1] mycli-native-only => is not installed
+```
 
 ### Release pipeline
 
@@ -924,10 +981,16 @@ macOS arm64 and Windows x64, in the `pnpm-versions` job):
   Windows its copy stays beside the launcher, under npm and pnpm it runs
   from the commands directory behind a script that sets the root variable
 - with the platform package taken away, a hybrid package's command runs the
-  JavaScript it was, through bun's, npm's and pnpm's real shims, with the
-  hand-back line where the trace is on and the test's home directory; a
-  command that never was a file ends with the error; nothing is rewired
-  (the `no-binary` job, on Linux, macOS, Windows x64 and arm64)
+  JavaScript it was, through bun's, npm's and pnpm's real shims, in the
+  launcher's own bun (a preload runs once), with the hand-back line where
+  the trace is on and the test's home directory; a command that never was a
+  file ends with the error; nothing is rewired (the pipeline's
+  `smoke-no-binary` lines, on all six platforms)
+- on Windows, where no commands directory can be had, a command whose binary
+  carries helper v7 runs its JavaScript, and the installed package holds no
+  `.exe` (the same, `--no-commands-dir`, on Windows x64 and arm64)
+- on the five platforms a project has no build for, a hybrid package's
+  command is answered by its JavaScript, twice (`ci-prebuilt`)
 - an upgrade made while a command of the package runs, with bun, bun after
   its cache was cleared, npm and pnpm (the `upgrade` job, on Linux x64,
   macOS arm64, Windows x64 and arm64): it ends as fast as with no command
@@ -1202,11 +1265,15 @@ Not verified:
   `RUSTIFY_CACHE_DIR` or `XDG_CACHE_HOME` puts outside the user's profile;
   only a file with the binary's bytes is taken for a command there. Do not
   point them at a directory that others can write to.
-- On a platform without a native binary, a hybrid package's command starts
-  the launcher's runtime and then the JavaScript's on every run: one runtime
-  start more than before the native release, and a `preload` of the working
-  directory's `bunfig.toml` or of `BUN_OPTIONS` runs in both, so twice.
-  Nothing is rewired there.
+- On a platform without a native binary, a hybrid package's command reads
+  the launcher on every run before its JavaScript, in the same runtime where
+  the JavaScript's `#!` line names the launcher's; one that names another
+  (`#!/usr/bin/env node` under a bun launcher, `npx tsx`) starts that
+  runtime as well, and a preload then runs in both. Nothing is rewired there.
+- On Windows a command of rule 7 (hybrid, JavaScript of its own, helper v7)
+  where no commands directory can be had (no cache, `RUSTIFY_NO_LINK=1`)
+  runs its JavaScript on every run, not the binary (the binary only where
+  none of the JavaScript's runtimes is found).
 - Under node 22.15 and later the launcher replaces itself with the binary
   through `process.execve`, and node ends the whole process when that fails
   (seen with node 24.20). The launcher therefore asks only for a file that

@@ -95,6 +95,11 @@ on:
         required: false
         default: ""
         type: string
+      smoke-no-binary:
+        description: "Hybrid packages: commands for an install whose platform package is taken away, as when optional dependencies were left out or the download failed, one per line as for smoke-extra. The launcher then starts each command's own JavaScript: the lines say what that answers. The first line is run first and twice (`<command> [args] => <text>`; without `=> <text>` the version), and must be a command with JavaScript of its own: it is also checked that the launcher started it, in its own process (a preload runs once). `[1] <command> => is not installed` holds a command that has none. On Windows the first line runs once more on an install where no commands directory can be had (smoke.mjs --no-commands-dir), held to the same text and to no .exe inside the package. Runs on every platform. Default: not run."
+        required: false
+        default: ""
+        type: string
       scripts-ref:
         description: "Use the packer and smoke test from another ref of rustify. Default: the commit this workflow file was loaded from, so the two always match."
         required: false
@@ -418,3 +423,34 @@ jobs:
             if [ -n "$line" ]; then set -- "$@" --env "$line"; fi
           done <<< "$SMOKE_ENV"
           node .rustify/templates/npm/smoke.mjs "$@"
+      # A hybrid package where the binary is not there, or may not run: its
+      # own JavaScript answers. (On a platform the project has no build for,
+      # the step above holds `smoke` to that already.)
+      - name: Install without the platform package, and run
+        if: ${{ inputs.smoke-no-binary != '' }}
+        shell: bash
+        env:
+          LINES: ${{ inputs.smoke-no-binary }}
+          SMOKE_ENV: ${{ inputs.smoke-env }}
+        run: |
+          run="" expect="" also=() envs=()
+          while IFS= read -r line; do
+            [ -n "$line" ] || continue
+            if [ -z "$run" ]; then
+              case "$line" in
+                *" => "*) run="${line%% => *}" expect="${line#* => }" ;;
+                *) run="$line" ;;
+              esac
+            else
+              also+=(--also "$line")
+            fi
+          done <<< "$LINES"
+          while IFS= read -r line; do
+            if [ -n "$line" ]; then envs+=(--env "$line"); fi
+          done <<< "$SMOKE_ENV"
+          first=(--run "$run")
+          if [ -n "$expect" ]; then first+=("--expect=$expect"); fi
+          node .rustify/templates/npm/smoke.mjs --dist npm-dist --no-binary "${first[@]}" "${also[@]}" "${envs[@]}"
+          if [ "$RUNNER_OS" = Windows ]; then
+            node .rustify/templates/npm/smoke.mjs --dist npm-dist --no-commands-dir "${first[@]}" "${envs[@]}"
+          fi
