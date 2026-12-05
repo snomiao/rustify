@@ -1077,8 +1077,9 @@ test("under pnpm, a .env file of the working directory does not say where the co
   }
 });
 
-// A file in the commands directory that the system will not start: the same
-// size as the binary and newer, so the launcher takes it for its own.
+// A file in the commands directory that the system will not start (the
+// program its #! line names is not there): the same size as the binary and
+// newer, so the launcher takes it for its own.
 test("under pnpm, when the command's file does not start, the scripts are put back and the platform package's binary runs", { skip: UNIX_PNPM }, () => {
   const p = pnpmInstall();
   try {
@@ -1087,7 +1088,8 @@ test("under pnpm, when the command's file does not start, the scripts are put ba
     const { dir } = commandsDir(p.root, PKG, { HOME: p.userHome }, false);
     fs.mkdirSync(dir, { recursive: true });
     const size = fs.statSync(p.standIn).size;
-    fs.writeFileSync(path.join(dir, "tool"), Buffer.concat([Buffer.from("\x7fELF"), Buffer.alloc(size - 4, 7)]), { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, "tool"), "#!/nonexistent/rustify-unit\n".padEnd(size, "#"), { mode: 0o755 });
+    assert.equal(fs.statSync(path.join(dir, "tool")).size, size);
     for (const run of ["first", "second"]) {
       const result = pnpmRun(p, p.shims.tool, env);
       assert.equal(result.status, 0, `the ${run} run: ${result.stderr}`);
@@ -1600,6 +1602,143 @@ test("retargetNpmTo gives npm's three shims of this launcher the short cut to a 
   }
 });
 
+// The launcher's Windows branch, run dry on Linux and macOS: the launcher is
+// started under node with process.platform saying "win32", in a layout as bun
+// or npm make it on Windows (in this system's paths), with a shell script
+// named tool.exe for the binary. It shows which way the launcher decides and
+// what it writes, not what Windows makes of it: that is for the tests on
+// Windows below and for the smoke test on Windows runners.
+function dryWindows({ helper = 7, mode = "hybrid" } = {}) {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-")));
+  const fake = path.join(dir, "say-win32.cjs");
+  fs.writeFileSync(fake, 'Object.defineProperty(process, "platform", { value: "win32" });\n');
+  const template = fs.readFileSync(new URL("../../templates/npm/launcher.cjs", import.meta.url), "utf8").replace("__RUNTIME__", "node");
+  // A package in the node_modules directory `modules`, with its platform package.
+  const install = (modules) => {
+    const root = path.join(modules, "pkg");
+    const platform = path.join(modules, `pkg-win32-${process.arch}`);
+    fs.mkdirSync(path.join(root, "rustify"), { recursive: true });
+    fs.mkdirSync(path.join(platform, "bin"), { recursive: true });
+    fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({
+      ...PKG,
+      optionalDependencies: { [`pkg-win32-${process.arch}`]: `npm:pkg@1.0.0-win32-${process.arch}` },
+      rustify: { bins: BINS, rootEnv: "PKG_ROOT", launcher: 5, mode, helper: { tool: helper } },
+    }));
+    fs.writeFileSync(path.join(root, "rustify", "package.json"), JSON.stringify({ type: "commonjs" }));
+    for (const command of Object.keys(BINS)) fs.writeFileSync(path.join(root, "rustify", command), template, { mode: 0o755 });
+    fs.writeFileSync(path.join(platform, "package.json"), JSON.stringify({ name: "pkg", version: `1.0.0-win32-${process.arch}` }));
+    const standIn = path.join(platform, "bin", "tool.exe");
+    fs.writeFileSync(standIn, '#!/bin/bash\necho "STARTED=$0 ROOT=${PKG_ROOT-unset} ARGS=$*"\n', { mode: 0o755 });
+    return { root, standIn, launcher: (command) => path.join(root, "rustify", command) };
+  };
+  const home = path.join(dir, "home");
+  // The launcher of a command, started as a shim starts it; `env`: in place of a home directory.
+  const run = (launcher, env = { HOME: home }) => {
+    const result = spawnSync(process.execPath, ["--require", fake, launcher, "one", "two"], { encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+    return { status: result.status, stdout: result.stdout, stderr: result.stderr, started: /^STARTED=(.*?) ROOT=/m.exec(result.stdout)?.[1], root: / ROOT=(.*?) ARGS=one two$/m.exec(result.stdout)?.[1] };
+  };
+  const commands = (root) => commandsDir(root, PKG, { HOME: home }, true).dir;
+  return { dir, home, install, run, commands };
+}
+const DRY = isWindows && "Windows runs this for real: see the tests below";
+
+test("the Windows branch, dry: under npm the copy goes to the commands directory and npm's three shims get the short cut; a second command joins the copy; with no cache, as v4", { skip: DRY }, () => {
+  const w = dryWindows({ helper: 5 });
+  try {
+    // <prefix>/tool.cmd and its companions, beside <prefix>/node_modules/pkg.
+    const prefix = path.join(w.dir, "npm");
+    const pkg = w.install(path.join(prefix, "node_modules"));
+    const own = npmShims("node_modules/pkg/rustify/tool");
+    own.cmd = own.cmd.split("\\node_modules\\pkg\\rustify\\tool").join("/node_modules/pkg/rustify/tool");
+    const shims = { cmd: path.join(prefix, "tool.cmd"), ps1: path.join(prefix, "tool.ps1"), sh: path.join(prefix, "tool") };
+    for (const [format, file] of Object.entries(shims)) fs.writeFileSync(file, own[format]);
+    const copy = path.join(w.commands(pkg.root), "tool.exe");
+
+    const first = w.run(pkg.launcher("tool"));
+    assert.deepEqual([first.status, first.started, first.root], [0, copy, pkg.root], first.stderr);
+    assert.notEqual(inode(copy), inode(pkg.standIn), "a copy, not another name of the package's file");
+    assert.equal(fs.readFileSync(path.join(path.dirname(copy), RECORD), "utf8"), pkg.root);
+    assert.ok(!fs.existsSync(path.join(pkg.root, "rustify", "tool.exe")), "the installed package holds no copy");
+    const cmd = fs.readFileSync(shims.cmd, "utf8");
+    assert.ok(cmd.includes(`\r\n@SET "PKG_ROOT=${pkg.root}"\r\n@"${copy}" %*\r\n@EXIT /B\r\n:own_rustify\r\n${own.cmd}`), cmd);
+    assert.ok(fs.readFileSync(shims.ps1, "utf8").includes(`      & '${copy}' $args\n`));
+    assert.ok(fs.readFileSync(shims.sh, "utf8").includes(`  exec '${copy}' "$@"\nfi\n`));
+    // A helper that cannot read the record is no hindrance under npm: its scripts set the root variable.
+    // The other command of the binary, at its own first run, is another name of the copy.
+    const alias = w.run(pkg.launcher("tool-alias"));
+    assert.deepEqual([alias.status, alias.started], [0, path.join(path.dirname(copy), "tool-alias.exe")], alias.stderr);
+    assert.equal(inode(alias.started), inode(copy));
+    // No cache to be had: the copy beside the launcher, and npm's .cmd pointed at it, as v4 did.
+    fs.writeFileSync(shims.cmd, own.cmd);
+    const bare = w.run(pkg.launcher("tool"), {});
+    assert.deepEqual([bare.status, bare.started], [0, path.join(pkg.root, "rustify", "tool.exe")], bare.stderr);
+    assert.equal(fs.readFileSync(shims.cmd, "utf8"), '@ECHO off\r\n"%~dp0node_modules/pkg/rustify/tool.exe" %*\r\n');
+  } finally {
+    fs.rmSync(w.dir, { recursive: true, force: true });
+  }
+});
+
+test("the Windows branch, dry: under bun the copy goes to the commands directory only for a binary that finds its package from there; any other keeps it beside the launcher", { skip: DRY }, () => {
+  // [helper, mode, whether the command is started from the commands directory].
+  const cases = [[7, "hybrid", true], [7, "native", true], [5, "hybrid", false], [5, "native", false], [1, "hybrid", false], [0, "native", true], [0, "hybrid", false]];
+  for (const [helper, mode, moved] of cases) {
+    const w = dryWindows({ helper, mode });
+    try {
+      // <BUN_INSTALL>/bin/tool.bunx and <BUN_INSTALL>/install/global/node_modules/pkg.
+      const bun = path.join(w.dir, "bun");
+      const pkg = w.install(path.join(bun, "install", "global", "node_modules"));
+      const rel = path.join("install", "global", "node_modules", "pkg", "rustify", "tool");
+      const shim = path.join(bun, "bin", "tool.bunx");
+      fs.mkdirSync(path.dirname(shim));
+      fs.writeFileSync(shim, encode(rel, "bun"));
+      const where = w.commands(pkg.root);
+      const expected = moved ? path.join(where, "tool.exe") : path.join(pkg.root, "rustify", "tool.exe");
+      const label = `helper ${helper}, ${mode}`;
+
+      const first = w.run(pkg.launcher("tool"));
+      assert.deepEqual([first.status, first.started], [0, expected], `${label}: ${first.stderr}`);
+      const target = bunxTarget(fs.readFileSync(shim));
+      assert.equal(path.resolve(bun, target.path), expected, `${label}: bun's shim starts that file`);
+      assert.deepEqual(fs.readFileSync(shim), encode(target.path, null), `${label}: directly, by a path from bun's directory`);
+      assert.equal(fs.existsSync(path.join(pkg.root, "rustify", "tool.exe")), !moved, `${label}: a copy beside the launcher`);
+      assert.equal(fs.existsSync(where), moved, `${label}: a commands directory`);
+      if (moved) assert.equal(fs.readFileSync(path.join(where, RECORD), "utf8"), pkg.root, "with the record the binary finds its package by");
+    } finally {
+      fs.rmSync(w.dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test("the Windows branch, dry: a copy that does not start has bun's shim put back, and the platform package's binary runs; with no shim in sight the launcher starts the copy itself", { skip: DRY }, () => {
+  const w = dryWindows();
+  try {
+    const bun = path.join(w.dir, "bun");
+    const pkg = w.install(path.join(bun, "install", "global", "node_modules"));
+    const rel = path.join("install", "global", "node_modules", "pkg", "rustify", "tool");
+    const shim = path.join(bun, "bin", "tool.bunx");
+    fs.mkdirSync(path.dirname(shim));
+    fs.writeFileSync(shim, encode(rel, "bun"));
+    // In the copy's place: a file of the binary's size, newer, that the system will not start.
+    const copy = path.join(w.commands(pkg.root), "tool.exe");
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.writeFileSync(copy, "x".repeat(fs.statSync(pkg.standIn).size), { mode: 0o644 });
+    for (const run of ["first", "second"]) {
+      const result = w.run(pkg.launcher("tool"));
+      assert.deepEqual([result.status, result.started, result.root], [0, pkg.standIn, pkg.root], `the ${run} run: ${result.stderr}`);
+      assert.deepEqual(fs.readFileSync(shim), encode(rel, "bun"), `bun's shim is as bun wrote it after the ${run} run`);
+    }
+    // No shim of bun's or npm's that starts this launcher (another package manager): the launcher stays
+    // in the way, and starts the copy in the commands directory, so that the package holds no running file.
+    fs.rmSync(shim);
+    fs.rmSync(copy);
+    const result = w.run(pkg.launcher("tool"));
+    assert.deepEqual([result.status, result.started, result.root], [0, copy, pkg.root], result.stderr);
+    assert.ok(!fs.existsSync(path.join(pkg.root, "rustify", "tool.exe")));
+  } finally {
+    fs.rmSync(w.dir, { recursive: true, force: true });
+  }
+});
+
 // The whole way on Windows, as npm installs a package globally: its .cmd
 // starts the launcher under bun; the launcher copies the binary to the
 // commands directory and gives npm's shims the short cut to the copy.
@@ -1630,6 +1769,27 @@ test("under npm on Windows, the first run moves the native copy out of the packa
       const text = fs.readFileSync(shims[format], "utf8");
       assert.ok(text.includes(PNPM_MARK), `the ${format} shim has the short cut`);
       assert.equal(forward(npmReads[format](text) || ""), "node_modules/pkg/rustify/tool", `and npm still reads it as its shim for the package`);
+    }
+    // The exit code is the binary's (the stand-in is node: it runs the code it is given).
+    const seven = spawnSync(`"${shims.cmd}"`, ["-e", "process.exit(7)"], { cwd: pkg.cwd, env, encoding: "utf8", shell: true });
+    assert.equal(seven.status, 7, `the .cmd: ${seven.error || ""}${seven.stderr}`);
+    // PowerShell takes the .ps1, and runs it in the user's session: the short
+    // cut starts the copy with the root variable set, and puts the variable
+    // back as it was.
+    const powershell = (script) => spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script], { cwd: pkg.cwd, env, encoding: "utf8" });
+    const ps = powershell(`& '${shims.ps1}' '${pkg.printer}'; Write-Output ('AFTER=[' + $env:PKG_ROOT + '] CODE=' + $LASTEXITCODE)`);
+    assert.equal(ps.status, 0, `the .ps1: ${ps.error || ""}${ps.stderr}`);
+    assert.equal(ps.stdout.match(/^OWN=mine\r?$/gm)?.length, 1, ps.stdout);
+    assert.equal(fullPath(/^PKG_ROOT=(.*?)\r?$/m.exec(ps.stdout)?.[1]), pkg.root, "the .ps1 tells the binary where the package is");
+    assert.match(ps.stdout, /^AFTER=\[\] CODE=0\r?$/m, "and leaves the session's variable as it was");
+    assert.equal(powershell(`& '${shims.ps1}' -e 'process.exit(7)'; exit $LASTEXITCODE`).status, 7, "the .ps1 passes the exit code on");
+    // Git for Windows' bash takes the script without an extension.
+    const gitBash = ["C:\\Program Files\\Git\\bin\\bash.exe", "C:\\Program Files\\Git\\usr\\bin\\bash.exe"].find((file) => fs.existsSync(file));
+    if (gitBash) {
+      const sh = spawnSync(gitBash, [forward(shims.sh), forward(pkg.printer)], { cwd: pkg.cwd, env, encoding: "utf8" });
+      assert.equal(sh.status, 0, `the sh script: ${sh.error || ""}${sh.stderr}`);
+      assert.equal(sh.stdout.match(/^OWN=mine\r?$/gm)?.length, 1, sh.stdout);
+      assert.equal(fullPath(/^PKG_ROOT=(.*?)\r?$/m.exec(sh.stdout)?.[1]), pkg.root, "the sh script tells the binary where the package is");
     }
     // The cache is cleared: npm's own script, below the short cut, starts the launcher, which puts the copy back.
     fs.rmSync(path.join(pkg.home, ".cache"), { recursive: true, force: true });

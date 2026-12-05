@@ -278,6 +278,27 @@ if command -v pnpm >/dev/null 2>&1; then
   [[ "$out" == *"version=1.2.4"* ]] && starts_command "$WORK/pnpm-project/node_modules/.bin/toy" toy 1.2.4 "$WORK/pnpm-user/.cache" \
     && pass "pnpm: a project's node_modules/.bin/toy gets its short cut too, to a commands directory in the user's own cache" \
     || die "pnpm: in a project: $out / $(cat "$WORK/pnpm-project/node_modules/.bin/toy")"
+  # The project is deleted. Its commands directory is no install's any more,
+  # and goes when the next one of the package is made in that cache: here by
+  # the first run in a second project.
+  PROJECT_CMDS="$(commands_dir "$WORK/pnpm-project/node_modules/.bin/toy")"
+  project_root="$(cat "$PROJECT_CMDS/package-root")"
+  rm -rf "$WORK/pnpm-project"
+  mkdir -p "$WORK/pnpm-project-2"
+  printf '{ "name": "pnpm-project-2", "version": "1.0.0", "private": true }\n' > "$WORK/pnpm-project-2/package.json"
+  (cd "$WORK/pnpm-project-2" && "${PNPM_ENV[@]}" pnpm add "$NAME@1.2.4" "${PNPM_OPTS[@]}" >"$WORK/pnpm-project-2.log" 2>&1) \
+    || { cat "$WORK/pnpm-project-2.log"; die "pnpm add in a second project failed"; }
+  out="$(cd "$WORK/pnpm-project-2" && env -u RUSTIFY_CACHE_DIR -u XDG_CACHE_HOME "HOME=$WORK/pnpm-user" "${PNPM_ENV[@]:1}" ./node_modules/.bin/toy hello)"
+  SECOND_CMDS="$(commands_dir "$WORK/pnpm-project-2/node_modules/.bin/toy")"
+  [[ "$out" == *"version=1.2.4"* && "$out" == *"exe=$SECOND_CMDS/toy "* ]] || die "pnpm: in a second project: $out"
+  if [ -e "$project_root/package.json" ]; then
+    # (A pnpm that keeps a project's packages in a store all projects share.)
+    echo "  note  pnpm kept the deleted project's package ($project_root), so its commands directory stays in use"
+  else
+    [ ! -e "$PROJECT_CMDS" ] && [ -x "$SECOND_CMDS/toy" ] \
+      && pass "pnpm: the commands directory of an install that is gone was removed when the next one was made" \
+      || die "pnpm: $PROJECT_CMDS is still there although $project_root is gone: $(ls -la "$PROJECT_CMDS")"
+  fi
   # (pnpm remove takes no --registry.)
   "${PNPM_ENV[@]}" pnpm remove -g "$NAME" --store-dir "$WORK/pnpm-store" --cache-dir "$WORK/pnpm-cache" >"$WORK/pnpm-remove.log" 2>&1 \
     || { cat "$WORK/pnpm-remove.log"; die "pnpm remove -g failed"; }

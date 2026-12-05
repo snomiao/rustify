@@ -94,7 +94,11 @@
 //      rewritten while a cmd.exe is in the middle of it, and cmd.exe opens a
 //      batch file anew for every command, at the place it had reached: so
 //      the new file holds only a jump and empty lines up to the length of
-//      the old one, then an end, and the short cut after that. A .bunx has
+//      the old one, then an end, and the short cut after that. A script
+//      keeps the short cut it was given until the package manager writes
+//      the script again: where the cache is in another place by then and the
+//      old one is gone for good, the command runs through this launcher
+//      every time, which starts it from the new place. A .bunx has
 //      no such way back: if the commands directory is deleted, a command
 //      installed with bun on Windows fails until the package is installed
 //      again, which makes bun write its .bunx anew.
