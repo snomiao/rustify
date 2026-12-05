@@ -60,14 +60,25 @@ Packaging follows codex; the speed comes from a step none of them have.
     `node_modules/.bin` of the install.
   - Windows: package managers write a command shim at install time that is
     bound to the launcher, so the launcher file cannot be swapped. The first
-    run instead puts a native copy beside the launcher and repoints the shim
-    at it: bun's `<command>.bunx`, or npm's `.cmd`/`.ps1`/sh trio. From the
-    second run on the chain is shim → binary, the same chain every native tool
-    installed by that package manager has.
-  - pnpm, on every system (launcher v4): see [Under pnpm](#under-pnpm). The
-    package is in pnpm's store, which other installs share, so nothing there
-    is written; the first run points pnpm's own command scripts at the
-    platform package's binary instead.
+    run instead copies the binary to a
+    [commands directory](#the-commands-directory) outside the package
+    manager's tree (launcher v5; v4 kept the copy beside the launcher) and
+    repoints the shim at the copy: bun's `<command>.bunx`, or npm's
+    `.cmd`/`.ps1`/sh trio. From the second run on the chain is shim → binary,
+    the same chain every native tool installed by that package manager has,
+    and the installed package holds no file that runs: Windows cannot delete
+    a running file, and one inside the package is in the way of an upgrade.
+  - pnpm, on every system (launcher v4, and v5 for a command named otherwise
+    than its binary): see [Under pnpm](#under-pnpm). The package is in pnpm's
+    store, which other installs share, so nothing there is written; the first
+    run gives every command a file of its own name in the commands directory
+    and puts a short cut to it into pnpm's own command scripts.
+- **Where there is no native binary, the JavaScript still runs** (launcher
+  v5). A package that still ships its JavaScript has no build for some
+  platform, or the platform package was not installed: the launcher then
+  starts the file the command was before the native release, instead of
+  ending with an error. See
+  [While a project still has TypeScript](#while-a-project-still-has-typescript).
 - **Launchers use bun** (`#!/usr/bin/env bun`), like these projects' current
   entry points; `rustify.runtime` can switch a project to node. The launcher
   code itself runs on either.
@@ -93,6 +104,109 @@ The launcher only rewrites a `.bunx` whose format version it knows and whose
 target is this very launcher; anything else is left alone and the command
 keeps working through the launcher. The `.bunx` layout is bun-internal, so the
 Windows smoke test in CI is what notices if bun changes it.
+
+A `.bunx` names its target by a path from bun's own directory (the parent of
+the shim's), and bun's shim joins the two and starts the file (read in bun's
+shim source, and seen with bun 1.4.5 on Windows Server 2025 x64 and Windows 11
+arm64: a target with `..` in it, leading into the cache, is started). So the
+copy in the commands directory can be named wherever it is on the same drive.
+There is no such path to another drive: the copy then stays beside the
+launcher, as in v4.
+
+npm's three shims are not replaced but given a short cut in front, as pnpm's
+scripts are (see [Under pnpm](#under-pnpm)): where the copy is there, set the
+root variable and start it; otherwise go on with the shim as npm wrote it,
+which starts the launcher. npm still reads the file as its own shim for the
+package.
+
+### The commands directory
+
+Launcher v5 keeps commands outside every package manager's tree where it has
+to:
+
+```
+<cache>/<package name>/bin/<package version>/commands-<hash>/
+    <command>         one file per command, named as the command is
+    <command>.exe     (Windows)
+    package-root      the record: the package's directory, as UTF-8 text
+```
+
+- `<cache>` is the first of `$RUSTIFY_CACHE_DIR`, `$XDG_CACHE_HOME`,
+  `$HOME/.cache` and, on Windows, `%USERPROFILE%\.cache` and `%LOCALAPPDATA%`
+  that is set to an absolute path. That is where agent-yes keeps the Rust
+  binaries it downloads, and the layout is the one its own launcher uses
+  (agent-yes#627), so the project can move to this one without moving files.
+  The variables are read from the environment the command was started with,
+  never from a `.env` file of the working directory.
+- `<hash>` is the first 12 hex digits of the SHA-256 of the package
+  directory's real path (in small letters on Windows). Two installs of one
+  version, bun's and npm's or two projects', each have their own.
+
+Who uses it:
+
+| | bun | npm | pnpm |
+|---|---|---|---|
+| Linux, macOS | no: the hard link inside the package, as before | no: the same | yes: a hard link to the store's binary, under each command's name |
+| Windows | yes, for a binary that finds its package from there (below); else the copy beside the launcher, as in v4 | yes: a copy | yes: a copy |
+
+On Linux and macOS a running binary is in the way of nothing, so bun and npm
+keep the hard link inside the package and no commands directory is made.
+pnpm needs one on every system, because an sh script cannot start a program
+under another name: a command named otherwise than its cargo bin gets a file
+of its own name there, and the binary sees that name as its `argv[0]`.
+
+On Windows the file is a copy, never a hard link to the package's file:
+Windows locks a running file, not a name of it. Commands of one binary share
+the copy (the second is another name of it, inside the commands directory).
+
+**Who finds the package.** A binary that hands commands back has to know
+where its package is. The scripts of npm and pnpm set the root variable
+(`rustify.rootEnv`) before they start the binary, so any binary works behind
+them. bun's `.bunx` cannot set a variable. Hand-back helper v7
+(`templates/rust/js_fallback.rs`) therefore reads the record beside the
+executable when the executable lies in a `commands-*` directory. Helpers v5
+and v6, which every ported project carries today, cannot. So the packer reads
+the helper out of every binary it packs (`templates/npm/helper.mjs`: v7 and
+later keep the text `RECORD_MARK` in the binary) and writes the answer into
+the packed `package.json`:
+
+```json
+"rustify": { "bins": { … }, "launcher": 5, "mode": "hybrid", "helper": { "mycli": 7 }, "js": { "mycli": "dist/cli.js" } }
+```
+
+`helper` is, per cargo bin, 7 (reads the record), 5 (v5 or v6), 1 (an older
+helper, or a binary that names the root variable itself) or 0 (none); the
+oldest among the platform builds counts. Under bun on Windows the launcher
+moves a command to the commands directory only when its binary's helper is 7
+or more, or 0 in a `"native"` package, which has no JavaScript a binary could
+look for. Any other command keeps v4's copy beside the launcher there, and
+the packer prints a note that says so. **A project that has not updated its
+helper keeps working as it is**; under bun on Windows it also keeps what v4
+had, a running file inside the package.
+
+**The scripts keep the package manager's own script.** A rewritten script
+starts with the short cut and goes on with what the package manager wrote. So
+a commands directory that was deleted with the rest of a cache costs one
+start through the launcher, which puts the file back. A `.bunx` has no such
+way back: see [Known limits](#known-limits).
+
+**When it is not used.** No `<cache>` to be had, a directory that cannot be
+made or written, on Linux and macOS a directory on the way that belongs to
+another user or that everyone may write to, a file there that does not start,
+or `RUSTIFY_NO_LINK=1`: the launcher then does what v4 did. Where a file does
+not start, the shims and scripts that this run rewrote are put back first.
+
+**What is removed.** When the launcher makes its commands directory it looks
+at the others of the same package, of every version, and removes each one
+that no install uses any more: the directory its record names is gone, or
+holds another version now. That is what an upgrade leaves: the record of the
+old version's directory names the package's directory, which now holds the
+new version. The commands are deleted first and the record last, so a
+directory with a command that is still running (which Windows will not
+delete) stays, without a word, until the next time. Removing by use and not
+by version number is deliberate: a project and a global install can hold two
+versions of one package at once, and the older one's shims point into the
+cache as well.
 
 ### Under pnpm
 
@@ -127,35 +241,69 @@ Windows. On its first run it does this instead:
    the path before `$args`. Only where the package is in pnpm's store: npm's
    sh script on Windows looks like pnpm's older ones. Anything else is left
    alone.
-3. It rewrites each of them (on Windows the `.cmd`, `.ps1` and sh script; on
-   Linux and macOS the sh script) to start the platform package's binary
-   with the package's root variable set (`rootEnv`, `RUSTIFY_PACKAGE_ROOT` by
-   default). The `.ps1` puts the variable back afterwards, as pnpm's does
-   with what it sets. Each file is written under a temporary name and
-   renamed into place.
-4. It starts the binary.
+3. It gives every command of the package a file of its own name in the
+   [commands directory](#the-commands-directory): on Linux and macOS a hard
+   link to the platform package's binary (a copy where the cache is on
+   another disk), on Windows a copy. The link is another name of a file in
+   pnpm's store; nothing in the store is written.
+4. It puts a short cut at the top of each script (on Windows the `.cmd`,
+   `.ps1` and sh script; on Linux and macOS the sh script): where the
+   command's file is there, set the package's root variable (`rootEnv`,
+   `RUSTIFY_PACKAGE_ROOT` by default) and start it; otherwise go on with the
+   script as pnpm wrote it, which starts the launcher. The `.ps1` puts the
+   variable back afterwards, as pnpm's does with what it sets. Each file is
+   written under a temporary name and renamed into place.
+5. It starts the command's file.
 
 pnpm's scripts also set `NODE_PATH`, in a form that changed in every pnpm
-since 9. The rewritten ones do not: it only helps JavaScript that requires a
-package it does not depend on, and the JavaScript the binary hands back to
-never had it under bun or npm either.
+since 9. The short cut starts the binary before they do: `NODE_PATH` only
+helps JavaScript that requires a package it does not depend on, and the
+JavaScript the binary hands back to never had it under bun or npm either.
 
 From the second run on the chain is pnpm's command → the binary.
 
-The rewritten script ends with `# rustify-launcher=<launcher>`, not with
-pnpm's `# cmd-shim-target=` line. pnpm 11 and 12 read that line to see whether a
+The rewritten script carries `# rustify-launcher=<launcher>`, and not pnpm's
+`# cmd-shim-target=` line. pnpm 11 and 12 read that line to see whether a
 script is up to date, and leave one that is alone; without it, pnpm writes
 its own script again on every install, reinstall and upgrade (pnpm 9 and 10
 always do), and the next run of the launcher rewires it, as with bun and npm.
 `pnpm remove -g` removes a package's commands by name, whatever is in them.
 
-Only a command named as its binary is rewritten (`"bins": { "x": "x" }`). An
-sh script cannot start a program under another name, and a binary may tell
-its commands apart by the name it was started as (the toy's `toy-alias`
-does), so under pnpm a command named otherwise keeps the launcher: it works,
-and pays for a bun start each time. A rewritten command's binary sees its
-path in the platform package as its name, where bun and npm give it the
-command's.
+**A command named otherwise than its binary** (`"bins": { "x": "y" }`).
+Launcher v4 rewrote only a command named as its binary: an sh script cannot
+start a program under another name, a binary may tell its commands apart by
+the name it was started as (the toy's `toy-alias` does), and so such a
+command kept the launcher. That left it on pnpm's own script, which starts a
+JavaScript runtime on every run and sets `NODE_PATH` first, and a port that
+hands back whatever a runtime would read (`NODE_*`) then answered nothing
+itself. A project with a command like that failed the install test under
+pnpm: onenote-cli's rehearsal against v4 (its run 47515809147, pnpm 12.26.0)
+said in every smoke job `pnpm's onenote still starts the launcher, so every
+start pays for a JS runtime` and `` `onenote auth setup` is marked [native],
+but the binary handed it back to the JavaScript ``. With v5 the command's file
+in the commands directory carries the command's name, so the script starts it
+like any other, and the binary sees that name as its `argv[0]`.
+
+**A `.cmd` is rewritten while cmd.exe is in the middle of it.** cmd.exe opens
+a batch file anew for every command, at the place it had reached. pnpm's
+`.cmd` is still in batch mode when it starts the launcher (npm's has left it),
+so the cmd.exe that started the launcher goes on in the new file from the old
+file's offset. The rewritten `.cmd` therefore holds nothing but a jump and
+empty lines up to the length of the script it replaces, then an end with the
+exit code of the command that just ran (`@EXIT /B %ERRORLEVEL%`: after a bare
+`EXIT /B`, `cmd /c` returned 0 whatever the command's exit code, seen on
+Windows Server 2025), and the short cut after that. A `.cmd` and a `.ps1` are
+not read as UTF-8 (the console's code page, and the system's), so they look
+for the binary and the package by a path from the script's own directory
+first and by the path in full second, and take the short cut by the first way
+that finds both: below a user directory with a name outside ASCII the full
+path is another path to them. The Windows unit test runs below a directory
+named `王 ünï`.
+
+**Without a commands directory** (no cache to be had, or one that cannot be
+used) the launcher does what v4 did: the scripts start the platform
+package's binary, for a command named as its binary is, and a command named
+otherwise keeps the launcher.
 
 Measured on linux-x64 with the toy (`smoke.mjs --installer pnpm`, best of 7
 starts, one run each, bun 1.4.0 on a shared machine):
@@ -167,11 +315,14 @@ starts, one run each, bun 1.4.0 on a shared machine):
 | 10.34.9 | 34.8 ms | 3.5 ms | 3.1 ms |
 | 9.15.9 | 32.9 ms | 2.6 ms | 2.6 ms |
 
+With v5 the later runs start the command's file through the same kind of
+script, one `if` longer.
+
 Not covered: pnpm's `prefer-symlinked-executables`, which makes it link
 commands on Linux and macOS (into the store, so the launcher stays), and
 `node-linker=hoisted`, which puts packages outside the store layout (the
-launcher stays, as it did before v4; on Windows it keeps a copy beside
-itself, as for npm).
+launcher stays, as it did before v4; on Windows the copy goes to the commands
+directory, as for npm).
 
 ### yarn
 
@@ -223,6 +374,27 @@ Linux and macOS that happened exactly after a preload deleted a variable,
 and for an empty environment. On Windows the comparison turned down no read
 in any case measured, and an empty block could not be read at all
 (bun:ffi's `toBuffer` refuses a length of 0). Both are fixed.
+
+Launcher v5 takes two more things from the environment it read, and neither
+from `process.env`:
+
+- **Where the commands directory is** (`RUSTIFY_CACHE_DIR`, `XDG_CACHE_HOME`,
+  `HOME`, on Windows `USERPROFILE` and `LOCALAPPDATA`). A `.env` file of the
+  working directory must not decide where a command is kept and started
+  from. So under bun, where the environment cannot be read and
+  `process.env` is all there is, no commands directory is used at all, and
+  the launcher does what v4 did. (node loads no `.env` file, so its
+  `process.env` will do.)
+- **What the package's own JavaScript starts with**, where the launcher
+  starts that because there is no native binary (see
+  [While a project still has TypeScript](#while-a-project-still-has-typescript)):
+  the environment the command was started with, without `rootEnv`, which
+  only a binary asks for. The JavaScript's runtime then loads the `.env`
+  files itself, as it did when the JavaScript was the command; with the
+  launcher's `process.env` it would find `NODE_ENV` from `.env` already set
+  and read `.env.production` where it read `.env.development` before. The
+  unit tests compare what the JavaScript sees through the launcher with what
+  it sees started by itself, variable for variable.
 
 **What a preload did before the launcher.** A `preload` of the working
 directory's `bunfig.toml`, or a `--preload` in `BUN_OPTIONS`, runs in the
@@ -454,6 +626,53 @@ to bun, then to node unless it is TypeScript. See
 Only hand a command to Rust when its ledger entry is `ported` or `verified`.
 A `partial` Rust command behaves differently from what users have today.
 
+**Where there is no native binary** (launcher v5). A `hybrid` package can
+find itself without a binary to start: the project has no build for the
+platform (`rustify.platforms`), the platform package was not installed
+(optional dependencies left out, a download that failed), or its binary is
+gone. Up to v4 the command then ended with `no prebuilt binary for …` or
+`the binary package for … is not installed`, although the JavaScript that
+was the command before the native release is in the package. A project that
+cannot build one platform would have broken that platform by going native.
+
+- The packer writes down, for each command in `rustify.bins` that the
+  project's own `bin` also names, the file `bin` gave it: `rustify.js` in
+  the packed `package.json` (`"js": { "mycli": "dist/cli.js" }`). The
+  launcher takes that command's place in `bin`, and npm ships what `bin`
+  names whatever `files` says; so where a `files` list left the file to that
+  rule, the packer adds it to the list by name. A file `bin` names and the
+  package does not ship (the JavaScript was not built) is not written down,
+  and the packer says so.
+- Where there is no binary, the launcher starts that file, by the hand-back's
+  rules above: on Linux and macOS with the interpreter of its `#!` line as
+  the kernel reads it (the file need not be executable: package managers
+  make only `bin` files so, which it no longer is), on Windows with the
+  runtime the line names and no other, but bun after node. There the runtime
+  that runs the launcher is the one the shim chose by that name, so a file
+  whose line names it gets the same one; any other is looked up in PATH with
+  PATHEXT, and a batch file (`npx.cmd`, `tsx.cmd`, the `bun.cmd` of
+  `npm i -g bun`) is started through cmd.exe with every argument quoted as
+  Rust's standard library quotes it for the helper.
+- It gets the arguments and the environment the command was started with
+  (see [The launcher's environment](#the-launchers-environment)). Nothing is
+  rewired and no file is written: the launcher stays in front, so on such a
+  platform every start pays for the launcher's runtime and then for the
+  JavaScript's (on Linux and macOS the first is replaced by the second where
+  the runtime has `process.execve`; on Windows it stays as the parent).
+- Nothing shows, unless `RUSTIFY_HANDBACK_TRACE` is set: then the launcher
+  writes why there is no binary and the helper's own line, `rustify: handed
+  back to the JavaScript`, and the JavaScript starts without the variable.
+- A `native` package keeps the error: it has no JavaScript. So does a command
+  that only the binary ever was (a new command, or a second name for one).
+  A project that does not want the JavaScript started for a command takes
+  that command out of its `bin`; the launcher is written from
+  `rustify.bins` all the same.
+
+The install smoke test is not fooled by this: an install that lacks the
+platform package fails there before any command runs, and
+`smoke.mjs --no-binary` takes the platform package away on purpose and then
+holds the lines to what the JavaScript answers.
+
 ### Release pipeline
 
 Projects do not copy any of this. They call it from their own workflow. The
@@ -487,11 +706,21 @@ jobs:
    its `manifest` input to the packer as `--manifest`). When the crate is the
    package's own directory, nothing is left out; a package with a `files`
    list ships what it lists. If `bin` names a file inside the crate's
-   directory, packing stops.
+   directory, packing stops. The packed `package.json` says what the launcher
+   goes by (its `rustify` block): `launcher` 5, the `mode`, per cargo bin the
+   hand-back `helper` its builds carry, and per command the JavaScript it was
+   (`js`); see [The commands directory](#the-commands-directory) and
+   [While a project still has TypeScript](#while-a-project-still-has-typescript).
+   The pack log names each of them.
 3. **smoke** — on real Linux, macOS and Windows runners, x64 and arm64: install
    the packed release from a throwaway local registry with bun, npm and pnpm
-   (the latest of each), run it, check that the command became native (under
-   pnpm: that pnpm's scripts start the binary and its store is untouched),
+   (the latest of each), run it, check that the command became native by the
+   launcher's rules (on Linux and macOS under bun and npm the command is the
+   binary and no commands directory was made; on Windows the copy is in the
+   commands directory and the package holds none, or beside the launcher for a
+   binary with helper v5 or v6 under bun; under pnpm every command of the
+   package starts a file of its own name there, and pnpm's store is
+   untouched),
    install the same version again, and time it; under pnpm, then remove it. `smoke-extra` adds more commands to run: the ones that
    are still JavaScript or handed back to it, and ported ones, to see on
    every platform who answers them. The registry answers ordinary
@@ -583,8 +812,10 @@ platform, named `native-<platform key>`, and it calls the workflow with
 `prebuilt: true`, which then only packs, tests and smoke-tests. Stamping the
 release version into the binaries is then that build's job; the workflow
 stamps `package.json` only. A project that
-cannot build every platform lists the ones it ships in `rustify.platforms`;
-the launcher tells users of the others that there is no build for them.
+cannot build every platform lists the ones it ships in `rustify.platforms`.
+On the others a `hybrid` package runs the JavaScript its commands were
+(launcher v5), and a `native` one tells users that there is no build for
+them. The smoke test skips a platform the project does not ship.
 
 `releases/v1` is a branch that only ever fast-forwards, to a commit of `main`
 whose CI was green. The workflows check out the packer and the smoke test at
@@ -722,9 +953,47 @@ Not verified:
 - If the package directory is read-only, the launcher cannot link and stays in
   use on every run. Nothing breaks.
 - So it does where the command is neither a symbolic link to the launcher nor
-  pnpm's script in pnpm's store, and under pnpm for a command not named as its
-  binary: every run starts bun first (see "Under pnpm").
-- `RUSTIFY_NO_LINK=1` turns all rewiring off.
+  pnpm's script in pnpm's store: every run starts bun first. Under pnpm
+  without a commands directory (no cache to be had), a command not named as
+  its binary keeps the launcher as well, as in v4 (see "Under pnpm").
+- `RUSTIFY_NO_LINK=1` turns all rewiring off, the commands directory included.
+- The commands directory is in the user's cache, and a cache gets cleared.
+  The scripts of npm and pnpm then start the launcher once more, which puts
+  the file back. bun's `.bunx` on Windows has no such way back: it names the
+  file and nothing else, so a command installed with bun on Windows whose
+  commands directory was deleted fails (bun's shim reports that the
+  executable does not exist; read in its source, not run here) until the
+  package is installed again, which makes bun write its `.bunx` anew.
+- Under bun on Windows, a binary with hand-back helper v5 or v6 (every ported
+  project today), or with none in a hybrid package, keeps v4's copy inside
+  the installed package: bun's shim sets no variable, and such a binary
+  cannot find its package from the commands directory. A command of it that
+  is running is then inside the package during an upgrade, as with v4.
+  Copying `templates/rust/js_fallback.rs` v7 into the crate moves it out.
+- A package whose commands stay JavaScript and start a binary themselves
+  (`"bins": {}`) runs that binary where the package manager put it, the
+  platform package. No launcher is involved, so on Windows a running one is
+  inside the package manager's tree during an upgrade; the JavaScript can
+  copy it out before starting it, as agent-yes does.
+- After a package is uninstalled, its last commands directory stays in the
+  cache: nothing of the package runs any more to remove it. An old version's
+  directory goes when the next one is made, unless a command in it is still
+  running on Windows; then it goes the time after.
+- A rewritten script keeps the path it was given until the package manager
+  writes the script again. Where the cache is somewhere else by then
+  (another `RUSTIFY_CACHE_DIR` or `HOME`) and the old place is gone, the
+  command runs through the launcher every time, which starts it from the new
+  place.
+- On a platform without a native binary, a hybrid package's command starts
+  the launcher's runtime and then the JavaScript's on every run: one runtime
+  start more than before the native release. Nothing is rewired there.
+- Under node 22.15 and later the launcher replaces itself with the binary
+  through `process.execve`, and node ends the whole process when that fails
+  (seen with node 24.20). The launcher therefore asks only for a file that
+  is there and may be run; a file the system then still refuses (one that is
+  no program for this machine) ends the command with node's own report
+  instead of the launcher's way back to the platform package's binary. bun
+  reports the failure, and the launcher goes on.
 - `npm view <package> versions` lists seven entries per release.
 - The smoke test's home directory cannot hide the system keychain, agents
   the environment points at (SSH_AUTH_SOCK), variables that name credential
