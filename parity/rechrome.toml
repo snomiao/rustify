@@ -1015,8 +1015,8 @@ note = "macOS renames into ~/.Trash, Linux into ~/.local/share/Trash/files (a pl
 [[feature]]
 name = "rech setup"
 status = "missing"
-ts = "rechrome.ts:3980 setup; rechrome.ts:5048 command; rechrome.ts:5223"
-note = "Five steps: daemon, Chrome profile, extension and token, bridge check, save RECHROME_URL; then optional extra profiles and a share step, ending `Done! Test with: rech open github.com/snomiao`. Options, in `--opt value` and `--opt=value` forms: --profile <email|name|folder> (exact match only, kept a string even if numeric, never a menu number; a malformed one exits 1 before anything starts, no match prints the reason and `Invalid selection`), --token, --listen, --prefix, --port (1-65535), --yes/-y (approve installing a missing oxmgr, and end at once on a failed bridge check). Exits 1 on a bad --profile, missing Chrome profiles, an invalid choice, a 15-minute extension or token timeout or a failed bridge check, and 130 on Ctrl-C. It opens tabs in the user's Chrome and never restarts it. Tests: cli.test.ts:33, setup*.test.ts."
+ts = "rechrome.ts setup; rechrome.ts rechCli setup [name] command"
+note = "Five steps: daemon, Chrome profile, extension and token, bridge check, save RECHROME_URL; then optional extra profiles and a share step, ending `Done! Test with: rech open github.com/snomiao`. Options, in `--opt value` and `--opt=value` forms: --profile <email|name|folder> (exact match only, kept a string even if numeric, never a menu number; a malformed one exits 1 before anything starts, no match prints the reason and `Invalid selection`), --token, --listen, --prefix, --port (1-65535), --yes/-y (approve installing a missing oxmgr, and end at once on a failed bridge check). Since 1.51.5, `rech setup <profile>` selects the same profile as `--profile`. Giving both with the same value works. Different values raise `Two profiles given` before setup starts. Exits 1 on a bad --profile, missing Chrome profiles, an invalid choice, a 15-minute extension or token timeout or a failed bridge check, and 130 on Ctrl-C. It opens tabs in the user's Chrome and never restarts it. The parser cases are in cli.test.ts (including `setup takes the profile as a positional`), with the setup flow in setup*.test.ts."
 
 [[feature]]
 name = "setup with piped stdin (no terminal)"
@@ -1039,8 +1039,8 @@ note = "`rech setup` prints a guidance block on stderr when it detects Codex (CO
 [[feature]]
 name = "setup step 1: listeners.json bootstrap and the management daemon"
 status = "missing"
-ts = "rechrome.ts:4016"
-note = "Creates listeners.json when missing (a `local` management listener from the existing URL, plus `existing-remote` with a new key when RECH_HOST was a non-loopback address and profiles are registered), then pings the management listener for `multiListener: true`; if absent it installs or restarts the daemon and waits up to 15 s. On Windows it also re-verifies pm2 autostart. Tests: setup-network.test.ts, setup.test.ts."
+ts = "rechrome.ts localDaemonBase; rechrome.ts setup"
+note = "Creates listeners.json when missing (a `local` management listener using the local daemon settings, plus `existing-remote` with a new key when RECH_HOST was a non-loopback address and profiles are registered), then pings the management listener for `multiListener: true`; if absent it installs or restarts the daemon and waits up to 15 s. Since 1.51.5, only a loopback daemon URL in RECHROME_URL can supply the scheme and the bootstrap port and key. With a remote URL or a share link (even on loopback), a new local listener gets port 13775 and a fresh key. Setup probes the saved daemon scheme first when available, then the scheme from the TLS settings if different. A reinstall uses HTTPS when both RECH_TLS_CERT and RECH_TLS_KEY are readable, otherwise HTTP. On Windows it also re-verifies pm2 autostart. The loopback and share cases are in cli.test.ts (`setup takes the local daemon's scheme`), with setup-network.test.ts and setup.test.ts covering bootstrap."
 
 [[feature]]
 name = "setup profile menu"
@@ -1081,8 +1081,8 @@ note = "Page `rechrome — Extension Setup` for the chosen profile: the extensio
 [[feature]]
 name = "setup guide opened in the chosen Chrome profile"
 status = "missing"
-ts = "rechrome.ts:271 openSetupGuide"
-note = "Opens the guide (a file path or http URL, given a unique `#setup-<hex>` fragment) as a new tab in the requested profile, never restarting Chrome. Off macOS it also opens chrome://extensions/ and the guide again; on macOS an embedded AppleScript polls up to 3 seconds for the guide's tab, then adds chrome://extensions/ and a fresh guide tab in that window and brings it forward. Returns whether that worked."
+ts = "rechrome.ts openSetupGuide; rechrome.ts OPEN_EXTENSIONS_SCRIPT"
+note = "Opens the guide (a file path or http URL, given a unique `#setup-<hex>` fragment) as a new tab in the requested profile, never restarting Chrome. Off macOS it also opens chrome://extensions/ and the guide again; on macOS an embedded AppleScript polls up to 3 seconds for the guide's tab, then adds chrome://extensions/ and a fresh guide tab in that window and brings it forward. Since 1.51.6 a scan error before a match leaves the next poll available. When it finds the guide, the script selects the window by ID and closes the original guide tab by ID so a tab closing during the scan does not shift the target. Returns whether the opener succeeded. The script structure and compilation against Chrome’s dictionary on macOS are checked in setup-guide.test.ts."
 
 [[feature]]
 name = "Chrome binary discovery and open-in-profile, with the OS opener as fallback"
