@@ -112,8 +112,9 @@
 //      old one is gone for good, the command runs through this launcher
 //      every time, which starts it from the new place. A .bunx has
 //      no such way back: if the commands directory is deleted, a command
-//      installed with bun on Windows fails until the package is installed
-//      again, which makes bun write its .bunx anew.
+//      installed with bun on Windows fails (bun 1.4.5: `error: bin
+//      executable does not exist on disk`, exit code 255) until the package
+//      is installed again, which makes bun write its .bunx anew.
 //   4. When it is not used. No <cache> to be had; the directory cannot be
 //      made or written; on Linux and macOS, a directory from the commands
 //      directory up to <cache> that belongs to another user or that

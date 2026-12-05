@@ -65,6 +65,12 @@
 // On Linux x64 and macOS arm64 (the same run) no upgrade left more behind
 // with a command running than without one, and none took longer.
 //
+// And with the cache cleared afterwards (run 47534117961, the same
+// machines): behind npm's and pnpm's scripts the command worked at once and
+// its file was back, on Windows and, for pnpm, on Linux and macOS. Under bun
+// on Windows it failed with `error: bin executable does not exist on disk`,
+// exit code 255, and worked again once the same version was installed again.
+//
 // Two packages, for the two places a running binary can sit:
 //   command        the command is the native binary: on Linux and macOS
 //                  hard-linked into the main package, on Windows and under

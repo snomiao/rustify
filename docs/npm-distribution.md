@@ -978,6 +978,12 @@ bun with its cache cleared, and reports them without failing. On Linux x64
 and macOS arm64 no upgrade left more behind with a command running than
 without, and none took longer.
 
+After the upgrade the job removes the cache and starts every command that
+runs from it (run 47534117961). Behind npm's and pnpm's scripts the command
+works at once and its file is back, on Windows and, for pnpm, on Linux and
+macOS. Under bun on Windows it fails until the package is installed again
+(see [Known limits](#known-limits)).
+
 Before that, `tests/e2e/upgrade.mjs` was run by hand on real machines, with
 v4 and without those checks: on Windows 11 x64 with bun 1.4.2 and npm, on a
 Mac (arm64) that has bun and no npm, and on Linux x64. Upgrading while a
@@ -1014,8 +1020,7 @@ Not verified:
   version's directory on upgrade, which a running `.exe` there could block
   with v4, and with v5 the binary no longer runs from pnpm's store)
 - a bun older than 1.4.5 on Windows with a `.bunx` that names a file in the
-  commands directory (a path with `..` from bun's directory), and what bun's
-  shim says when that file was deleted
+  commands directory (a path with `..` from bun's directory)
 - the commands directory on a console code page with two-byte characters,
   and a command script reached through a link (the node directory of
   nvm-windows): both are handled by the two ways a rewritten `.cmd` and
@@ -1054,11 +1059,16 @@ Not verified:
 - `RUSTIFY_NO_LINK=1` turns all rewiring off, the commands directory included.
 - The commands directory is in the user's cache, and a cache gets cleared.
   The scripts of npm and pnpm then start the launcher once more, which puts
-  the file back. bun's `.bunx` on Windows has no such way back: it names the
-  file and nothing else, so a command installed with bun on Windows whose
-  commands directory was deleted fails (bun's shim reports that the
-  executable does not exist; read in its source, not run here) until the
-  package is installed again, which makes bun write its `.bunx` anew.
+  the file back (seen on Windows with npm and pnpm, and with pnpm on Linux
+  and macOS, in CI's `upgrade` job). bun's `.bunx` on Windows has no such
+  way back: it names the file and nothing else, so a command installed with
+  bun on Windows whose commands directory was deleted fails with
+  `error: bin executable does not exist on disk`, exit code 255, until the
+  package is installed again: `bun i -g <package>`, of the same version too,
+  writes the `.bunx` anew, and the next run puts the file back (bun 1.4.5 on
+  Windows Server 2025 x64 and Windows 11 arm64, the same job). This is the
+  price of keeping no running file inside the package under bun; a project
+  pays it only once its binary carries helper v7.
 - Under bun on Windows, a binary with hand-back helper v5 or v6 (every ported
   project today), or with none in a hybrid package, keeps v4's copy inside
   the installed package: bun's shim sets no variable, and such a binary
