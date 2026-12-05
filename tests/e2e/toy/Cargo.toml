@@ -8,6 +8,13 @@ publish = false
 name = "toy"
 path = "src/main.rs"
 
+# The toy with the hand-back helper as ported projects carry it today (v6,
+# frozen in src/js_fallback_v6.rs): launcher v5 has to keep such a binary
+# working where it is.
+[[bin]]
+name = "toy-v6"
+path = "src/v6.rs"
+
 # Stands for a helper binary that only some platforms ship.
 [[bin]]
 name = "toy-helper"

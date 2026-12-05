@@ -1,6 +1,7 @@
-//! Fixture for tests/e2e/run.sh: reports how it was started.
-#[path = "../../../../templates/rust/js_fallback.rs"]
-mod js_fallback;
+// The toy itself: what it does with its command line. Included by main.rs
+// (the binary `toy`, with the hand-back helper of templates/rust) and by
+// v6.rs (`toy-v6`, with the helper as ported projects carry it today): each
+// declares its own `js_fallback` module before this.
 
 fn main() {
     // `toy js ...` stands for a command that has not been ported yet.

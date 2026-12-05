@@ -8,6 +8,6 @@
   "files": ["dist"],
   "rustify": {
     "mode": "hybrid",
-    "bins": { "toy": "toy", "toy-alias": "toy" }
+    "bins": { "toy": "toy", "toy-alias": "toy", "toy-v6": "toy-v6" }
   }
 }

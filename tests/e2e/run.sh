@@ -64,6 +64,8 @@ build() { # $1 = version
   cp "$WORK/target/release/toy$EXT" "$WORK/artifacts-$1/$KEY/toy$EXT"
   # A second binary, without the hand-back helper.
   cp "$WORK/target/release/toy-helper$EXT" "$WORK/artifacts-$1/$KEY/toy-helper$EXT"
+  # And the toy with the hand-back helper as ported projects carry it today (v6).
+  cp "$WORK/target/release/toy-v6$EXT" "$WORK/artifacts-$1/$KEY/toy-v6$EXT"
   # A build for some other platform, to prove it is NOT installed here.
   FEXT=""; case "$FOREIGN" in win32-*) FEXT=".exe" ;; esac
   echo "not for this machine" > "$WORK/artifacts-$1/$FOREIGN/toy$FEXT"
@@ -426,7 +428,7 @@ printf '%s\n' \
   '  "files": ["dist"],' \
   '  "scripts": { "prepublishOnly": "exit 1" },' \
   '  "devDependencies": { "typescript": "^5" },' \
-  "  \"rustify\": { \"mode\": \"hybrid\", \"bins\": { \"toy\": \"toy\", \"toy-alias\": \"toy\", \"plain\": \"toy-helper\" }, \"runtime\": \"$RUNTIME\" }" \
+  "  \"rustify\": { \"mode\": \"hybrid\", \"bins\": { \"toy\": \"toy\", \"toy-alias\": \"toy\", \"toy-v6\": \"toy-v6\", \"plain\": \"toy-helper\" }, \"runtime\": \"$RUNTIME\" }" \
   '}' > "$WORK/hybrid/package.json"
 # The JavaScript prints its arguments. `which-runtime`, `homedir`, `trace` and
 # `root` are answered with the runtime it runs on, the home directory it sees,
@@ -440,14 +442,15 @@ printf '%s\n' \
 chmod +x "$WORK/hybrid/dist/cli.js"
 node "$PACK" pack --package "$WORK/hybrid/package.json" --artifacts "$WORK/artifacts-1.2.4" \
   --out "$WORK/npm-dist-hybrid" --allow-missing > "$WORK/pack-hybrid.log"
-# `toy` carries the template's helper; `toy-helper`, behind `plain`, has none.
-# In a package that still ships JavaScript, only the first may be started from
-# the commands directory by bun's shim on Windows, and the packer says so.
-[ "$(node -p 'const r = require(process.argv[1]).rustify; [r.mode, r.helper.toy, r.helper["toy-helper"]].join(" ")' "$WORK/npm-dist-hybrid/main/package.json")" = "hybrid 7 0" ] \
-  && grep -q "hand-back helper: toy v7 or later; toy-helper none" "$WORK/pack-hybrid.log" \
+# `toy` carries the template's helper; `toy-v6` the helper as ported projects
+# carry it today; `toy-helper`, behind `plain`, none. In a package that still
+# ships JavaScript, only the first may be started from the commands directory
+# by bun's shim on Windows, and the packer says so, from a release build.
+[ "$(node -p 'const r = require(process.argv[1]).rustify; [r.mode, r.helper.toy, r.helper["toy-v6"], r.helper["toy-helper"]].join(" ")' "$WORK/npm-dist-hybrid/main/package.json")" = "hybrid 7 5 0" ] \
+  && grep -q "hand-back helper: toy v7 or later; toy-v6 v5 or v6; toy-helper none" "$WORK/pack-hybrid.log" \
+  && grep -q "note: under bun on Windows, toy-v6 will run from inside the package: its helper cannot find the package" "$WORK/pack-hybrid.log" \
   && grep -q "note: under bun on Windows, toy-helper will run from inside the package: a binary without the helper" "$WORK/pack-hybrid.log" \
-  && ! grep -q "note: under bun on Windows, toy will" "$WORK/pack-hybrid.log" \
-  && pass "the packer names the helper of each binary: v7 in toy, none in toy-helper, which stays inside a hybrid package under bun on Windows" \
+  && pass "the packer names the helper of each binary: v7 in toy, v5 or v6 in toy-v6, none in toy-helper; the last two stay inside a hybrid package under bun on Windows" \
   || die "the packer said: $(cat "$WORK/pack-hybrid.log")"
 node "$PACK" publish --out "$WORK/npm-dist-hybrid" --registry "$REGISTRY" >/dev/null
 export BUN_INSTALL="$WORK/bun-hybrid"
@@ -555,6 +558,20 @@ if command -v pnpm >/dev/null 2>&1; then
   [ "$out" = "js cli: js by the record" ] \
     && pass "the command's file, started with nothing set, finds its package by the record beside it" \
     || die "the command's file alone printed: $out"
+  # A binary with the helper as ported projects carry it today (v6) is started
+  # from the commands directory as well: pnpm's script sets the root variable,
+  # by which that helper finds its package. With nothing set it finds none,
+  # which is why bun's shim on Windows, which can set nothing, keeps such a
+  # binary beside the launcher (see the tests in tests/unit and ci.yml).
+  starts_command "$PNPM_BIN/toy-v6" toy-v6 2.0.0 "" "$HYBRID" || die "pnpm: toy-v6's script is: $(cat "$PNPM_BIN/toy-v6")"
+  out="$(RUSTIFY_HANDBACK_TRACE=1 "${PNPM_ENV[@]}" "$PNPM_BIN/toy-v6" js from v6 2>&1)"
+  [ "$out" = "$TRACE"$'\n'"js cli: js from v6" ] && [ "$("${PNPM_ENV[@]}" "$PNPM_BIN/toy-v6" answer)" = "toy answers natively" ] \
+    && pass "pnpm: a binary with helper v6 answers and hands back from the commands directory, by the root variable the script sets" \
+    || die "pnpm: toy-v6 js printed: $out"
+  set +e; out="$(env -u RUSTIFY_PACKAGE_ROOT "$CMDS/toy-v6" js alone 2>&1)"; code=$?; set -e
+  [[ "$code" = 1 && "$out" == *"not available in the standalone binary yet"* ]] \
+    && pass "started with nothing set, a binary with helper v6 finds no package there (helper v7 reads the record)" \
+    || die "toy-v6 alone exited $code and printed: $out"
   [ "$("${PNPM_ENV[@]}" "$PNPM_BIN/plain")" = "toy-helper" ] && [ "$("${PNPM_ENV[@]}" "$PNPM_BIN/legacy" still here)" = "js cli: still here" ] \
     && pass "pnpm: a command of another binary and a command that is still JavaScript work beside it" \
     || die "pnpm: plain or legacy broke"
@@ -567,6 +584,8 @@ if command -v pnpm >/dev/null 2>&1; then
     --also "[native] toy-alias node-path => toy answers without NODE_PATH" \
     --also "[native] toy node-path => toy answers without NODE_PATH" \
     --also "[handback] toy-alias js handed back => js cli: js handed back" \
+    --also "[native] toy-v6 answer => toy answers natively" \
+    --also "[handback] toy-v6 js handed back => js cli: js handed back" \
     --also "plain => toy-helper" \
     --also "legacy hello => js cli: hello" \
     | sed 's/^/  /' || die "smoke.mjs failed under pnpm for a command named otherwise than its binary"
@@ -653,6 +672,8 @@ RUSTIFY_HANDBACK_TRACE=1 node "$SMOKE" --dist "$WORK/npm-dist-hybrid" --run "toy
   --also "[native] toy check => version=1.2.4" \
   --also "[native] toy answer => toy answers natively" \
   --also "[native] toy-alias node-path => toy answers without NODE_PATH" \
+  --also "[native] toy-v6 answer => toy answers natively" \
+  --also "[handback] toy-v6 js handed back => js cli: js handed back" \
   --also "[handback] toy js handed back => js cli: js handed back" \
   --also "[handback] toy decline politely => js cli: decline politely" \
   --also "toy where 1 RUSTIFY_HANDBACK_TRACE => RUSTIFY_HANDBACK_TRACE:unset" \

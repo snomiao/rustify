@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const TOY: &str = env!("CARGO_BIN_EXE_toy");
+/// The toy with the helper as it was in v6 (src/js_fallback_v6.rs).
+const TOY_V6: &str = env!("CARGO_BIN_EXE_toy-v6");
 const ARGV: &str = env!("CARGO_BIN_EXE_toy-argv");
 const ROOT_ENV: &str = "RUSTIFY_PACKAGE_ROOT";
 
@@ -327,17 +329,55 @@ fn a_command_in_a_commands_directory_finds_its_package_by_the_record() {
 
 /// The pipeline finds out what a binary's helper can do by two texts in the
 /// file: the packer by the one of the record, the install smoke test by the
-/// line of the trace. A binary without the helper has neither.
+/// line of the trace. A binary without the helper has neither, and one with
+/// helper v6 has the trace line only.
 #[test]
 fn the_binary_carries_the_texts_the_pipeline_looks_for() {
     let has = |file: &str, text: &str| {
         let binary = std::fs::read(file).unwrap();
         binary.windows(text.len()).any(|window| window == text.as_bytes())
     };
-    for text in ["rustify: reads the package-root record of a commands directory", "rustify: handed back to the JavaScript", "is not available in the standalone binary yet"] {
+    const RECORD_MARK: &str = "rustify: reads the package-root record of a commands directory";
+    for text in [RECORD_MARK, "rustify: handed back to the JavaScript", "is not available in the standalone binary yet"] {
         assert!(has(TOY, text), "the toy lacks {text:?}");
         assert!(!has(ARGV, text), "toy-argv, which has no helper, has {text:?}");
+        assert_eq!(has(TOY_V6, text), text != RECORD_MARK, "toy-v6 and {text:?}");
     }
+}
+
+/// The helper as ported projects carry it today, v6, does not read the record:
+/// in a commands directory it finds its package by the root variable, which
+/// the command scripts of npm and pnpm set, and with nothing set it finds
+/// none. That is why bun's shim on Windows, which sets nothing, is pointed at
+/// the commands directory only for a binary whose helper is v7.
+#[test]
+fn a_binary_with_helper_v6_needs_the_root_variable_in_a_commands_directory() {
+    let _serial = serial();
+    let dir = scratch("commands-dir-v6");
+    let exe = if cfg!(windows) { ".exe" } else { "" };
+    let root = dir.join("pkg");
+    let entry = package(&root, b"console.log(1)\n");
+    runtime_at(&dir.join("bin").join(format!("bun{exe}")));
+    let mut dirs = vec![dir.join("bin")];
+    if let Some(system) = std::env::var_os("SystemRoot") {
+        dirs.push(PathBuf::from(system).join("System32"));
+    }
+    let path = std::env::join_paths(dirs).unwrap();
+    let commands = dir.join("cache").join("stand-in").join("bin").join("1.0.0").join("commands-0123456789ab");
+    std::fs::create_dir_all(&commands).unwrap();
+    let command = commands.join(format!("toy-v6{exe}"));
+    std::fs::copy(TOY_V6, &command).unwrap();
+    std::fs::write(commands.join("package-root"), root.to_str().unwrap()).unwrap();
+    // As a script of npm's or pnpm's starts it.
+    let output = start(&command, &ARGS, &dir, &path, &[(ROOT_ENV, root.as_os_str())]).unwrap();
+    let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(printed.lines().nth(1).map(|line| line.replace("\\\\", "\\")).as_deref(), entry.to_str(), "{printed}");
+    // As bun's shim on Windows would start it.
+    let output = start(&command, &ARGS, &dir, &path, &[]).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not available in the standalone binary yet"), "{}", text(&output));
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[cfg(windows)]
