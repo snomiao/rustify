@@ -264,6 +264,105 @@ jobs:
           grep -F "npm: native copy is in the commands directory, and the installed package holds none" smoke.log
           grep -F "pnpm: pnpm's commands (toy, toy-alias, toy-v6) start the binary directly" smoke.log
 
+  # Launcher v5 starts a hybrid package's own JavaScript where there is no
+  # native binary: a platform the project has no build for, or an install
+  # that left the platform package out. Here the packed release is installed
+  # with bun, npm and pnpm, its platform package is taken away, and the
+  # commands are held to what the JavaScript answers, through each package
+  # manager's real shim. `toy` was dist/cli.js before it got its launcher, so
+  # the JavaScript answers it; `toy-alias` and `toy-v6` never were files, and
+  # keep the error that says what is missing.
+  no-binary:
+    name: smoke without the platform package on ${{ matrix.os }}
+    needs: pipeline
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - name: Install pnpm
+        shell: bash
+        run: npm install -g pnpm@latest && pnpm --version
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist
+      - name: Restore executable bits
+        if: runner.os != 'Windows'
+        run: chmod +x npm-dist/*/bin/*
+      - name: The packer wrote down the JavaScript of each command that has one
+        shell: bash
+        run: |
+          node -p 'JSON.stringify(require("./npm-dist/main/package.json").rustify)'
+          test "$(node -p 'JSON.stringify(require("./npm-dist/main/package.json").rustify.js)')" = '{"toy":"dist/cli.js"}'
+      - name: Install, take the platform package away, and run
+        shell: bash
+        run: |
+          node templates/npm/smoke.mjs --dist npm-dist --no-binary --run "toy hello" --expect "js cli: hello" \
+            --also "[handback] toy js handed back => js cli: js handed back" \
+            --also "toy trace root => js cli: unset unset" \
+            --also "toy homedir => rustify-smoke-" \
+            --also "legacy hello => js cli: hello" \
+            --also "[1] toy-alias check => is not installed" \
+            --also "[1] toy-v6 check => is not installed"
+
+  # An upgrade made while a command of the package is running. Windows cannot
+  # delete a running file, and launcher v4 kept the native copy inside the
+  # installed package there: the agent-yes project recorded that npm then
+  # leaves the old package directory behind, and that bun, with its cache
+  # cleared, does not come back until the old command has ended. The
+  # rehearsal installs with bun, bun with its cache cleared, npm and pnpm,
+  # upgrades while a command runs, and fails when the upgrade takes longer
+  # than a minute or leaves more of the old version behind than the same
+  # upgrade does with no command running. The second step lays the commands
+  # out as v4 did (the launcher does that where it has no cache), to show on
+  # this very machine whether the faults are real and that the rehearsal
+  # catches them; its result is reported, not required.
+  upgrade:
+    name: upgrade while the command runs on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - name: Install pnpm
+        shell: bash
+        run: npm install -g pnpm@latest && pnpm --version
+      - name: Versions
+        shell: bash
+        run: cargo --version && bun --version && npm --version && pnpm --version
+      - name: Upgrade while the command runs
+        shell: bash
+        run: node tests/e2e/upgrade.mjs
+      - name: The same with the commands laid out as launcher v4 laid them out (reported, not required)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set +e
+          node tests/e2e/upgrade.mjs --layout v4 | tee upgrade-v4.log
+          code=${PIPESTATUS[0]}
+          set -e
+          faults="$(grep -c '^  FAULT ' upgrade-v4.log || true)"
+          if [ "$code" = 0 ]; then
+            echo "::notice::In v4's layout a running command was in the way of no upgrade on this machine."
+          else
+            echo "::warning::In v4's layout the upgrade rehearsal fails on this machine (exit $code, $faults fault(s)); see the step's log."
+          fi
+
   # The publish action, run for real against a throwaway registry on this
   # runner: publish what the pipeline packed, publish it again, then install
   # from that registry the way rust-npm-verify does. What it cannot cover is
