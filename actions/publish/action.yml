@@ -1,6 +1,12 @@
 # Publishes the npm packages that rust-npm-build packed (artifact `npm-dist`):
-# the platform builds first, the main package last, so the version users
-# install never points at binaries that are not on the registry yet.
+# the platform builds first, then, once the registry serves every one of them,
+# the main package, so the version users install never points at binaries
+# they cannot download yet. The registry lists a version minutes after
+# `npm publish` returned and serves its tarball later still, so that wait is
+# real: up to 10 minutes unless `await-platforms` says otherwise, after which
+# the main package is not published and the step fails. Run the job again
+# then; what is published is skipped. The job needs 5 minutes more than the
+# wait.
 #
 # Run it in a job of YOUR repository, so the npm credential is requested by
 # your own workflow:
@@ -33,6 +39,10 @@ inputs:
     description: Attach npm provenance ("true" or "false")
     required: false
     default: "true"
+  await-platforms:
+    description: Seconds to wait for the registry to serve the platform builds before the main package is published; 0 publishes at once
+    required: false
+    default: "600"
 runs:
   using: composite
   steps:
@@ -52,8 +62,9 @@ runs:
       env:
         PROVENANCE: ${{ inputs.provenance }}
         REGISTRY: ${{ inputs.registry }}
+        AWAIT_PLATFORMS: ${{ inputs.await-platforms }}
       run: |
         chmod +x npm-dist/*/bin/*
-        set -- publish --out npm-dist --registry "$REGISTRY"
+        set -- publish --out npm-dist --registry "$REGISTRY" --await-platforms "$AWAIT_PLATFORMS"
         if [ "$PROVENANCE" = "true" ]; then set -- "$@" --provenance; fi
         node "$GITHUB_ACTION_PATH/../../templates/npm/pack.mjs" "$@"

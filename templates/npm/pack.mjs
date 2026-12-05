@@ -22,6 +22,14 @@
 //   pack.mjs pack    --artifacts <dir> [--package <package.json>] [--manifest <Cargo.toml>]
 //                    [--version <v>] [--tag <dist-tag>] [--out <dir>] [--allow-missing]
 //   pack.mjs publish [--out <dir>] [--registry <url>] [--provenance] [--dry-run]
+//                    [--await-platforms <seconds>]
+//
+// publish sends the platform builds, waits until the registry serves each of
+// them (listed, and its tarball answered; see await-registry.mjs for why
+// listed is not enough), and only then sends the package users install.
+// --await-platforms is how long it waits, 600 seconds unless said (that fits
+// the 15 minutes projects give their publish job), 0 for not at all. When the time is up the package users install is not published and
+// the exit code is 1: run publish again, what is published is skipped.
 //
 // <artifacts> holds one directory per platform key (linux-x64, darwin-arm64,
 // win32-x64, ...) containing the built binaries.
@@ -53,6 +61,8 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { DEFAULT_REGISTRY, awaitRegistry, describe, packedVersions } from "./await-registry.mjs";
 import { helperIn, helperName, leastHelper } from "./helper.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -356,7 +366,49 @@ function pack(opts) {
   if (crate) console.log(`  left out: ${crate}/ (the crate, ${crateFiles} file${crateFiles === 1 ? "" : "s"})`);
 }
 
-function publish(opts) {
+// Whether the registry serves every platform build of the packed release in
+// `out`, waiting as long as --await-platforms says. The package users install
+// must not go out before that: a registry lists a version before it serves
+// the tarball, and in between npm installs the package without its binary.
+async function platformsServed(out, plan, opts) {
+  const given = opts["await-platforms"];
+  const seconds = given === undefined || given === true ? 600 : Number(given);
+  if (!Number.isFinite(seconds) || seconds < 0) fail("--await-platforms takes a number of seconds");
+  if (seconds === 0) return true;
+  const all = packedVersions(out);
+  const builds = all.slice(0, -1);
+  if (!builds.length) return true;
+  const what = describe(all[all.length - 1], builds.length, true);
+  const interval = Number(opts["await-interval"]);
+  const result = await awaitRegistry({
+    wanted: builds,
+    registry: typeof opts.registry === "string" ? opts.registry : DEFAULT_REGISTRY,
+    timeoutMs: seconds * 1000,
+    intervalMs: (Number.isFinite(interval) && interval > 0 ? interval : 10) * 1000,
+    log: (line) => console.log(line),
+  });
+  const waited = Math.round(result.waitedMs / 1000);
+  if (result.ok) {
+    console.log(`${what}: on the registry after ${waited}s`);
+    return true;
+  }
+  console.error(
+    `${what}: not all on the registry after ${waited}s. Missing: ${result.missing.map((m) => `${m.name}@${m.version}`).join(", ")}\n` +
+      `not published: ${plan.name}@${plan.version}. Run publish again; what is published is skipped.`,
+  );
+  return false;
+}
+
+async function publish(opts) {
+  // A reader that has gone away (`publish | grep -q ...`, `| head`) must not
+  // end a release half way: between the platform builds and the package
+  // users install this waits, and what it prints then would otherwise be an
+  // unhandled EPIPE.
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on("error", (err) => {
+      if (err?.code !== "EPIPE") throw err;
+    });
+  }
   const out = path.resolve(opts.out || "npm-dist");
   const plan = JSON.parse(fs.readFileSync(path.join(out, "publish.json"), "utf8"));
   const shell = process.platform === "win32";
@@ -374,11 +426,16 @@ function publish(opts) {
   if (!tool) fail("neither npm nor bun is installed");
   if (tool === "bun" && opts.provenance) fail("--provenance needs npm");
   let failed = false;
-  // Platform builds go first and the main package last, so the version users
-  // install never points at binaries that are not on the registry yet.
+  // Platform builds go first and the main package last, and the main package
+  // waits until the registry serves the builds, so the version users install
+  // never points at binaries they cannot download yet.
   for (const step of plan.publish) {
     if (failed && step.dir === "main") {
       console.error(`skipped ${plan.name}@${plan.version}: a platform build failed to publish`);
+      break;
+    }
+    if (step.dir === "main" && !opts["dry-run"] && !(await platformsServed(out, plan, opts))) {
+      failed = true;
       break;
     }
     const dir = path.join(out, step.dir);
@@ -412,5 +469,5 @@ function publish(opts) {
 const opts = parseArgs(process.argv.slice(2));
 const command = opts._[0];
 if (command === "pack") pack(opts);
-else if (command === "publish") publish(opts);
+else if (command === "publish") await publish(opts);
 else fail("usage: pack.mjs pack|publish [options] — see the header of this file");
