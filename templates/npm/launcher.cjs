@@ -167,7 +167,9 @@
 //      could not be put there, a .bunx that cannot name it, the file does
 //      not start from there, RUSTIFY_NO_LINK), the launcher starts the
 //      command's JavaScript instead, as where there is no binary, and
-//      rewires nothing (what this run rewired is put back). Under pnpm such
+//      rewires nothing (what this run rewired is put back). Where none of
+//      the runtimes the JavaScript can run under is found, the platform
+//      package's binary runs after all, as before. Under pnpm such
 //      a command keeps pnpm's script, which starts the launcher. Any other
 //      command keeps v4's way, as before: a binary with hand-back helper v5
 //      or v6 under bun, a command that never was a file, a native package.
@@ -2338,7 +2340,10 @@ function main() {
   // Starts `script`, the command's own JavaScript, as the package manager's
   // shim started it when it was the command (see "The package's own
   // JavaScript" at the top); `why` says why no binary is started instead.
-  function startJs(script, why) {
+  // `otherwise`, where given, runs in place of the error where Windows finds
+  // none of the runtimes the file can run under (rule 7: the platform
+  // package's binary, as before).
+  function startJs(script, why, otherwise) {
     // The environment the command was started with, and nothing of the
     // launcher's in it.
     const given = startedEnvironment(entries, isWindows);
@@ -2396,7 +2401,15 @@ function main() {
     };
     const outcomes = [];
     const next = (at) => {
-      if (at === candidates.length) return end(missingRuntime(script, Boolean(line), outcomes), 1);
+      if (at === candidates.length) {
+        if (!otherwise) return end(missingRuntime(script, Boolean(line), outcomes), 1);
+        if (traced) {
+          try {
+            fs.writeSync(2, `rustify: no runtime for ${script} could be started; the launcher starts the binary instead\n`);
+          } catch {}
+        }
+        return otherwise();
+      }
       const [runtime, ...words] = candidates[at];
       // The shim would start the runtime that runs this launcher, with
       // nothing but the file: it runs here.
@@ -2436,17 +2449,20 @@ function main() {
   const dir = platform.dir;
   const undo = [];
   const binary = prepare(dir, env, cacheEnv, undo);
+  const fallback = nativePath(dir, name);
+  const cannot = (file) => (err) => die(`cannot start ${file}: ${(err && err.message) || "it could not be started"}`);
+  // Rule 7 where none of the runtimes the JavaScript names can be found:
+  // the platform package's binary, as before, rather than no command at all.
+  const asBefore = () => launch(fallback, name, args, env, cannot(fallback));
   // Rule 7: the binary may run only from a commands directory, and there is
   // none to run it from this time.
   const notOutside = "on Windows the binary runs from a commands directory only, and none could be used";
-  if (binary === null) return startJs(jsEntry(root, cfg, name), notOutside);
+  if (binary === null) return startJs(jsEntry(root, cfg, name), notOutside, asBefore);
 
   // Where the file this run pointed the shims and scripts at does not start
   // (rule 5 at the top), they are put back, and the platform package's
   // binary runs, as it did before the first run of any launcher; for a
   // command of rule 7 its JavaScript.
-  const fallback = nativePath(dir, name);
-  const cannot = (file) => (err) => die(`cannot start ${file}: ${(err && err.message) || "it could not be started"}`);
   launch(
     binary,
     name,
@@ -2460,8 +2476,8 @@ function main() {
               back();
             } catch {}
           }
-          if (outside) return startJs(jsEntry(root, cfg, name), `${binary} did not start (${(err && err.message) || "no reason given"}), and on Windows the binary runs from a commands directory only`);
-          launch(fallback, name, args, env, cannot(fallback));
+          if (outside) return startJs(jsEntry(root, cfg, name), `${binary} did not start (${(err && err.message) || "no reason given"}), and on Windows the binary runs from a commands directory only`, asBefore);
+          asBefore();
         },
   );
 }

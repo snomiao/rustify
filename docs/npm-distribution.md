@@ -766,7 +766,9 @@ cannot build one platform would have broken that platform by going native.
   binary (no commands directory to be had, the copy could not be put there,
   a `.bunx` that cannot name it, the copy does not start, `RUSTIFY_NO_LINK`),
   it starts the JavaScript instead and rewires nothing; under pnpm such a
-  command keeps pnpm's script. A binary with helper v5 or v6, a command
+  command keeps pnpm's script. Where no runtime the JavaScript can run
+  under is found (a `node` launcher and a `#!/usr/bin/env bun` file, no bun
+  on `PATH`), the platform package's binary runs after all, as before. A binary with helper v5 or v6, a command
   that never was a file, and a native package keep v4's way, as before.
 - Nothing shows, unless `RUSTIFY_HANDBACK_TRACE` is set: then the launcher
   writes why there is no binary and the helper's own line, `rustify: handed
@@ -1270,7 +1272,8 @@ Not verified:
   runtime as well, and a preload then runs in both. Nothing is rewired there.
 - On Windows a command of rule 7 (hybrid, JavaScript of its own, helper v7)
   where no commands directory can be had (no cache, `RUSTIFY_NO_LINK=1`)
-  runs its JavaScript on every run, not the binary.
+  runs its JavaScript on every run, not the binary (the binary only where
+  none of the JavaScript's runtimes is found).
 - Under node 22.15 and later the launcher replaces itself with the binary
   through `process.execve`, and node ends the whole process when that fails
   (seen with node 24.20). The launcher therefore asks only for a file that

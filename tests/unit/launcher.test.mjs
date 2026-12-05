@@ -2140,8 +2140,9 @@ test("retargetNpmTo gives npm's three shims of this launcher the short cut to a 
 // named tool.exe for the binary. It shows which way the launcher decides and
 // what it writes, not what Windows makes of it: that is for the tests on
 // Windows below and for the smoke test on Windows runners.
-// `js`: the command `tool` was dist/cli.js before it got its launcher (rustify.js).
-function dryWindows({ helper = 7, mode = "hybrid", js = false } = {}) {
+// `js`: the command `tool` was dist/cli.js before it got its launcher (rustify.js);
+// `jsRuntime`: the runtime its #! line names.
+function dryWindows({ helper = 7, mode = "hybrid", js = false, jsRuntime = "node" } = {}) {
   const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-")));
   const fake = path.join(dir, "say-win32.cjs");
   fs.writeFileSync(fake, 'Object.defineProperty(process, "platform", { value: "win32" });\n');
@@ -2161,7 +2162,7 @@ function dryWindows({ helper = 7, mode = "hybrid", js = false } = {}) {
     for (const command of Object.keys(BINS)) fs.writeFileSync(path.join(root, "rustify", command), template, { mode: 0o755 });
     if (js) {
       fs.mkdirSync(path.join(root, "dist"));
-      fs.writeFileSync(path.join(root, "dist", "cli.js"), '#!/usr/bin/env node\nconsole.log("JAVASCRIPT ARGS=" + process.argv.slice(2).join(" ") + " PID=" + process.pid);\n');
+      fs.writeFileSync(path.join(root, "dist", "cli.js"), `#!/usr/bin/env ${jsRuntime}\nconsole.log("JAVASCRIPT ARGS=" + process.argv.slice(2).join(" ") + " PID=" + process.pid);\n`);
     }
     fs.writeFileSync(path.join(platform, "package.json"), JSON.stringify({ name: "pkg", version: `1.0.0-win32-${process.arch}` }));
     const standIn = path.join(platform, "bin", "tool.exe");
@@ -2333,7 +2334,7 @@ test("the Windows branch, dry: where the copy cannot be put into a commands dire
 // Rule 7 of the launcher: on Windows a command of a hybrid package that has
 // JavaScript of its own and a binary that reads the record never runs from
 // inside the package or the package manager's tree.
-test("the Windows branch, dry: a command with JavaScript of its own and a binary that reads the record gets its JavaScript, in the launcher's process, wherever it cannot run from a commands directory, and nothing is rewired; with helper v5 it keeps v4's copy", { skip: DRY }, () => {
+test("the Windows branch, dry: a command with JavaScript of its own and a binary that reads the record gets its JavaScript, in the launcher's process, wherever it cannot run from a commands directory, and nothing is rewired; the binary where no runtime for the JavaScript is found; with helper v5 it keeps v4's copy", { skip: DRY }, () => {
   // Each case: how the install is made unable to use a commands directory.
   const npmCase = (w) => {
     const prefix = path.join(w.dir, "npm");
@@ -2400,6 +2401,29 @@ test("the Windows branch, dry: a command with JavaScript of its own and a binary
       const c = make(w);
       const result = w.run(c.pkg.launcher("tool"), env);
       assert.deepEqual([result.status, result.started, result.js], [0, path.join(c.pkg.root, "rustify", "tool.exe"), false], result.stderr);
+    } finally {
+      fs.rmSync(w.dir, { recursive: true, force: true });
+    }
+  }
+  // A node launcher and a JavaScript whose #! line names bun, with no bun on
+  // PATH: the platform package's binary runs after all, as before, and
+  // nothing is rewired.
+  for (const label of ["npm, RUSTIFY_NO_LINK", "npm, no cache to be had", "npm, a copy that does not start"]) {
+    const w = dryWindows({ js: true, jsRuntime: "bun" });
+    try {
+      const [make, spoil] = cases[label];
+      const c = make(w);
+      const extra = spoil(w, c) || null;
+      const empty = path.join(w.dir, "empty");
+      fs.mkdirSync(empty);
+      const env = Object.fromEntries(Object.entries({ HOME: w.home, ...extra, PATH: empty }).filter(([, v]) => v !== undefined));
+      const before = c.shims.map((file) => fs.readFileSync(file));
+      const result = w.run(c.pkg.launcher("tool"), env);
+      assert.deepEqual([result.status, result.started, result.js], [0, c.pkg.standIn, false], `${label}: ${result.stdout}${result.stderr}`);
+      assert.deepEqual(c.shims.map((file) => fs.readFileSync(file)), before, `${label}: the shims are as the package manager wrote them`);
+      assert.ok(!fs.existsSync(path.join(c.pkg.root, "rustify", "tool.exe")), `${label}: no copy in the package`);
+      const traced = w.run(c.pkg.launcher("tool"), { ...env, [TRACE_ENV]: "1" });
+      assert.match(traced.stderr, /no runtime for .*cli\.js could be started; the launcher starts the binary instead\n/, label);
     } finally {
       fs.rmSync(w.dir, { recursive: true, force: true });
     }
