@@ -30,10 +30,11 @@
 //                  Nothing else is written, and no commands directory is
 //                  used: a running binary is not in the way of anything
 //                  there.
-//   Windows       copies the binary into the commands directory, as
+//   Windows       copies the binary into a commands directory, as
 //                  <command>.exe, and points the package manager's command
-//                  shim at the copy: bun's .bunx; npm's .cmd, .ps1 and sh
-//                  script. The installed package then holds no file that
+//                  shim at the copy: bun's .bunx (the directory beside bun's
+//                  shims); npm's .cmd, .ps1 and sh script (the one in the
+//                  user's cache). The installed package then holds no file that
 //                  runs. (v4 kept the copy beside this file, and still does
 //                  where the rules below say so.)
 //   pnpm, every   where this package is in pnpm's store: gives every command
@@ -51,9 +52,14 @@
 //     package-root    the record: the path of the package's directory, as
 //                     UTF-8 text without a line end
 //
-//   <cache>   $RUSTIFY_CACHE_DIR, else $XDG_CACHE_HOME, else $HOME/.cache,
-//             else on Windows %USERPROFILE%\.cache, else %LOCALAPPDATA%; the
-//             first of them that is set to an absolute path. They are taken
+//   <cache>   $RUSTIFY_CACHE_DIR, else $XDG_CACHE_HOME, else $HOME/.cache;
+//             on Windows %USERPROFILE%\.cache, else %LOCALAPPDATA%, else
+//             %HOME%\.cache after the first two (Windows sets no HOME: a
+//             shell does, in a domain often on a network drive). The first
+//             of them that is set to an absolute path. Under bun on Windows
+//             the commands directory is not in <cache> but beside bun's
+//             shims: <shim directory>\.rustify\<package name>\bin\... (see
+//             rule 2). They are taken
 //             from the environment the command was started with, never from
 //             a .env file of the working directory (where that environment
 //             cannot be read under bun, no commands directory is used).
@@ -71,10 +77,14 @@
 //      locks a running file under every name it has. Where it is a copy,
 //      the commands of one binary share it: the next one is a hard link to
 //      the copy that is there, inside the commands directory.
-//      A file is put in place under a temporary name and renamed. One that
-//      is there already is kept when it has the size of the package's and is
-//      not older; on Windows also when it cannot be replaced because it is
-//      running and has that size.
+//      A file is put in place under a temporary name and renamed; on Windows
+//      the copy and the rename are tried again for a moment where another
+//      program holds the file (a virus scanner does with a new .exe). One
+//      that is there already is kept on Linux and macOS when it has the size
+//      of the package's and is not older, on Windows only when it holds the
+//      same bytes. Where the directory is there and only a command's file
+//      could not be put into it, that run starts the platform package's
+//      binary and leaves the shims as they are: the next run tries again.
 //   2. Who finds the package. The scripts of npm and pnpm set the root
 //      variable (rustify.rootEnv) before they start the binary, so any
 //      binary works from there. bun's .bunx on Windows cannot set a variable:
@@ -84,9 +94,15 @@
 //      more for its binary (hand-back helper v7 reads the record), or says 0
 //      (no helper) in a package whose rustify.mode is "native", which has
 //      nothing a binary could look for. Any other command keeps v4's copy
-//      beside this file under bun on Windows. So does one whose .bunx could
-//      not name the commands directory: bun writes a path relative to its
-//      own directory, and there is none to another drive.
+//      beside this file under bun on Windows. And bun's commands directory
+//      is beside bun's shims, not in <cache>: a .bunx names its target by a
+//      path from bun's directory that bun's shim joins to that directory as
+//      it was started, and Windows takes `..` off by the letters before it
+//      follows a link, so only a path that goes down from there names the
+//      same file under every spelling (a junction, a SUBST drive); and a
+//      .bunx has no way back to this launcher, so its file must not be in a
+//      cache that gets cleared. A .bunx that could not name it so keeps
+//      v4's copy too.
 //   3. Scripts keep the package manager's own script. A script that is
 //      rewritten gets a short cut in front: where the command's file exists
 //      (sh: is executable), set the root variable and start it; otherwise go
@@ -94,31 +110,31 @@
 //      launcher, and the launcher puts the file back. So a commands
 //      directory that was deleted, with the rest of a cache, costs one slow
 //      start. pnpm's `# cmd-shim-target=` line is taken out, as in v4, so
-//      that pnpm writes its script again on the next install. A .cmd is
-//      rewritten while a cmd.exe is in the middle of it, and cmd.exe opens a
-//      batch file anew for every command, at the place it had reached: so
-//      the new file holds only a jump and empty lines up to the length of
-//      the old one, then an end, and the short cut after that. A .cmd and a
-//      .ps1 look for the binary and the package from the script's own
-//      directory first, where there is such a path, then by the path in
-//      full, and take the short cut by the first way that finds the binary
-//      and the package's package.json. Neither is read as UTF-8, so a path
-//      in full is another one to them below a directory with a name outside
-//      ASCII; and a path from the script leads elsewhere when the script is
-//      reached through a link. Where neither way finds both, the launcher
-//      starts, and no binary is told a wrong place. A script
-//      keeps the short cut it was given until the package manager writes
-//      the script again: where the cache is in another place by then and the
-//      old one is gone for good, the command runs through this launcher
-//      every time, which starts it from the new place. A .bunx has
-//      no such way back: if the commands directory is deleted, a command
-//      installed with bun on Windows fails (bun 1.4.5: `error: bin
-//      executable does not exist on disk`, exit code 255) until the package
-//      is installed again, which makes bun write its .bunx anew.
+//      that pnpm writes its script again on the next install. cmd.exe opens
+//      a batch file anew for every command, at the byte it had reached: so a
+//      rewritten .cmd holds only a jump and empty lines up to the length of
+//      the old one and CMD_SLACK bytes more, then an end, and the short cut
+//      after that; and the short cut leaves the batch file before it starts
+//      the binary, as npm's own shim does, so that no cmd.exe reads the file
+//      again once the command has ended (it may be another version's by
+//      then). A .cmd and a .ps1 name the binary and the package from the
+//      script's own directory where that goes up no further than the
+//      package manager's own script does, else by USERPROFILE or
+//      LOCALAPPDATA where the cache was found by it, else in full; in ASCII
+//      only (see cmdPath). Where a path is read wrongly no file is found,
+//      the launcher starts, and no binary is told a wrong place. Under pnpm
+//      on Linux and macOS a command named as its binary has a second way,
+//      the platform package's binary in pnpm's store, as v4 wrote it. A
+//      script keeps the short cut it was given until the package manager
+//      writes the script again; an sh script whose file is gone is written
+//      anew for this run's commands directory. A .bunx has no such way back
+//      (see rule 2).
 //   4. When it is not used. No <cache> to be had; the directory cannot be
 //      made or written; on Linux and macOS, a directory from the commands
 //      directory up to <cache> that belongs to another user or that
-//      everyone may write to; a file there that cannot be started. Then the
+//      everyone may write to, or, where <cache> is not there yet, a
+//      directory to make it in that is neither this user's nor root's; a
+//      file there that cannot be started. Then the
 //      launcher does what v4 did: under pnpm the scripts start the platform
 //      package's binary, for a command named as its binary is, and a command
 //      named otherwise keeps this launcher; on Windows the copy goes beside
@@ -451,14 +467,18 @@ function directBunx(buf, suffix, target) {
 }
 
 // What a `.bunx` can name `file` by. bun writes a target relative to `base`,
-// the parent of the shim's directory, and its shim takes it so: such a path
-// where there is one, which is anywhere on the same drive. Where the `.bunx`
-// already names its target in full (`absolute`, bun's own flag for it), the
-// path in full. Else null: there is no relative path to another drive.
+// the parent of the shim's directory, and its shim joins the two as text, to
+// the directory it was started from: `base` under whatever name the command
+// was found by. So only a path that goes down from `base` names the same file
+// under every such name; one with `..` in front leads elsewhere as soon as
+// bun's directory is reached through a link (Windows takes `..` off by the
+// letters, before it follows a link). Where the `.bunx` already names its
+// target in full (`absolute`, bun's own flag for it), the path in full. Else
+// null.
 function bunxPath(base, file, absolute, p = path) {
   if (absolute) return p.resolve(file);
   const relative = p.relative(base, file);
-  return relative && !p.isAbsolute(relative) ? relative : null;
+  return relative && !p.isAbsolute(relative) && relative.split(p.sep)[0] !== ".." ? relative : null;
 }
 
 // The target a `.bunx` names, as text, or null.
@@ -531,6 +551,18 @@ function retargetBun(shimDir, name, launcher, native, undo) {
   return true;
 }
 
+// What makes cmd.exe leave a batch file for good, in front of the command
+// that is to run last: the jump to a label that is not there ends the batch
+// file at once, and what follows on the same line, which cmd.exe has read
+// already, still runs. It is npm's own way of starting a command (cmd-shim),
+// the title put back included. cmd.exe otherwise comes back to a batch file
+// when the command has ended, at the byte it had reached, and reads on in
+// whatever the file holds by then: after an upgrade made while the command
+// ran, the middle of another script. Nothing may follow the command on its
+// line: an argument with an odd number of quotes takes the rest of the line
+// with it.
+const CMD_LEAVE = "GOTO #_undefined_# 2>NUL || TITLE %COMSPEC% & ";
+
 // npm: rewrite `<shimDir>\<name>.cmd`, `.ps1` and the sh shim to start the
 // native copy. Each is rewritten only if it currently starts this launcher.
 function retargetNpm(shimDir, name, launcher, native) {
@@ -545,7 +577,9 @@ function retargetNpm(shimDir, name, launcher, native) {
   if (!current.toLowerCase().includes(`${path.sep}${relLauncher.toLowerCase()}"`)) return false;
   const win = path.relative(shimDir, native);
   const posix = win.split(path.sep).join("/");
-  replaceFile(cmd, `@ECHO off\r\n"%~dp0${win}" %*\r\n`);
+  // (v4 wrote `@ECHO off` and the command on a line of its own, and cmd.exe
+  // came back to the file after it.)
+  replaceFile(cmd, `@${CMD_LEAVE}"%~dp0${win}" %*\r\n`);
   const shims = {
     [`${name}.ps1`]:
       `#!/usr/bin/env pwsh\n$exe = Join-Path $PSScriptRoot "${posix}"\n` +
@@ -623,43 +657,113 @@ const PNPM_FORMATS = { sh: "", cmd: ".cmd", ps1: ".ps1" };
 
 const forward = (p) => String(p).split("\\").join("/");
 
-// The file a pnpm script of `format` ("sh", "cmd" or "ps1") starts, resolved
-// from `dir`, the script's directory; or null when `text` is not such a
+// The file a pnpm script of `format` ("sh", "cmd" or "ps1") starts: { target,
+// relative }, `target` resolved from `dir`, the script's directory (and not
+// followed through links), `relative` saying whether the script names it
+// from that directory and not in full. null when `text` is not such a
 // script, or is one rewritten already. Every line that starts a file must
 // start the same one.
-function pnpmScriptTarget(text, dir, format) {
+function pnpmScriptNames(text, dir, format) {
   if (typeof text !== "string" || text.includes(PNPM_MARK)) return null;
-  const targets = new Set();
-  const add = (p) => targets.add(path.resolve(dir, p));
+  const targets = new Map();
+  const add = (p, relative) => {
+    const target = path.resolve(dir, p);
+    targets.set(target, (targets.has(target) ? targets.get(target) : true) && relative);
+  };
   if (format === "sh") {
     if (!/^#![^\n]*\bsh\r?\n/.test(text)) return null;
     const marked = /^# cmd-shim-target=(.+?)\r?$/m.exec(text);
-    if (marked) return path.resolve(dir, marked[1].trim());
+    if (marked) return { target: path.resolve(dir, marked[1].trim()), relative: !path.isAbsolute(marked[1].trim()) };
     // Before pnpm 11: "$basedir/<path>"; pnpm 12: "$basedir_abs"/'<path>'.
-    for (const m of text.matchAll(/^\s*exec\s.*(?:"\$basedir(?:_abs|_win)?\/([^"]+)"|"\$basedir(?:_abs|_win)?"\/'([^']+)')\s+"\$@"\s*$/gm)) add(m[1] || m[2]);
+    for (const m of text.matchAll(/^\s*exec\s.*(?:"\$basedir(?:_abs|_win)?\/([^"]+)"|"\$basedir(?:_abs|_win)?"\/'([^']+)')\s+"\$@"\s*$/gm)) add(m[1] || m[2], true);
   } else if (format === "cmd") {
     // "%~dp0\<path>" %*, or the path in full where it is on another drive.
     for (const m of text.matchAll(/"([^"]+)"\s+(?:[^"\r\n]*\s)?%\*\s*$/gm)) {
       const p = m[1].replace(/^%~?dp0%?\\?/i, "");
       // (Forward slashes: Windows takes them, and so do the tests elsewhere.)
-      if (p !== m[1] || /^[A-Za-z]:\\/.test(p) || path.isAbsolute(p)) add(forward(p));
+      if (p !== m[1]) add(forward(p), true);
+      else if (/^[A-Za-z]:\\/.test(p) || path.isAbsolute(p)) add(forward(p), false);
     }
   } else if (format === "ps1") {
-    for (const m of text.matchAll(/(?:"\$basedir\/([^"]+)"|"\$basedir"\/'([^']+)'|"([A-Za-z]:[\\/][^"]+)")\s+(?:[^"\r\n]*\s)?\$args\b/g)) add(m[1] || m[2] || m[3]);
+    for (const m of text.matchAll(/(?:"\$basedir\/([^"]+)"|"\$basedir"\/'([^']+)'|"([A-Za-z]:[\\/][^"]+)")\s+(?:[^"\r\n]*\s)?\$args\b/g)) add(m[1] || m[2] || m[3], !m[3]);
   }
-  return targets.size === 1 ? [...targets][0] : null;
+  if (targets.size !== 1) return null;
+  const [[target, relative]] = [...targets];
+  return { target, relative };
+}
+
+// The file alone (see pnpmScriptNames).
+function pnpmScriptTarget(text, dir, format) {
+  const named = pnpmScriptNames(text, dir, format);
+  return named ? named.target : null;
 }
 
 const shQuote = (s) => `'${String(s).split("'").join(`'\\''`)}'`;
-const psQuote = (s) => `'${String(s).split("'").join("''")}'`;
 const cmdText = (s) => String(s).split("%").join("%%");
 // `s` in printable ASCII, with \u{…} for everything else.
 const ascii = (s) => String(s).replace(/[^\x20-\x7e]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+
+// `s` as a PowerShell expression in ASCII: what is printable ASCII in single
+// quotes, and every other UTF-16 unit by its number. Windows PowerShell reads
+// a .ps1 without a byte order mark in the system's code page, where the
+// second byte of many a letter comes out as ‚ ‘ or ’ (0x82, 0x91 and 0x92 in
+// the code pages 1250 to 1258), and PowerShell takes each of those, and the
+// same marks where a path really holds them, for the single quote that ends
+// a text. A text comes first, so that the sum is one.
+function psText(s) {
+  const parts = [];
+  let run = "";
+  for (const unit of String(s).split("")) {
+    const code = unit.charCodeAt(0);
+    if (code >= 0x20 && code <= 0x7e) {
+      run += unit === "'" ? "''" : unit;
+      continue;
+    }
+    if (run || !parts.length) parts.push(`'${run}'`);
+    run = "";
+    parts.push(`[char]0x${code.toString(16)}`);
+  }
+  if (run || !parts.length) parts.push(`'${run}'`);
+  return parts.length === 1 ? parts[0] : `(${parts.join(" + ")})`;
+}
 
 // The line by which the launcher knows a script that it rewrote for
 // `launcher`. In ASCII: cmd.exe reads a .cmd in the console's code page and
 // Windows PowerShell a .ps1 in the system's, neither as UTF-8.
 const scriptMark = (launcher) => `${PNPM_MARK}${ascii(forward(launcher))}`;
+
+// The line of a rewritten script that names, in full, the file its short cut
+// starts first: for the launcher itself, which reads it back (scriptFile),
+// and for the install smoke test. In ASCII, and exactly: a backslash that is
+// part of a name is written by its number too.
+const FILE_MARK = "rustify-file=";
+const fileMark = (file) =>
+  `${FILE_MARK}${String(path.sep === "\\" ? forward(file) : file).replace(/[^\x20-\x7e]|\\/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`)}`;
+// The line of an sh script and of a .ps1 after which the package manager's
+// own script goes on, and the label of a .cmd that it goes on at.
+const END_MARK = "rustify-short-cut-ends";
+const CMD_OWN = ":own_rustify";
+
+// The file that the short cut of the rewritten script `text` starts first, as
+// its FILE_MARK line names it (on Windows with forward slashes); null where
+// there is no such line.
+function scriptFile(text, format) {
+  const line = new RegExp(`${FILE_MARK}(.*?)\\r?$`, "m").exec(String(text));
+  if (!line) return null;
+  try {
+    return (format === "cmd" ? line[1].split("%%").join("%") : line[1]).replace(/\\u\{([0-9a-f]{1,6})\}/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)));
+  } catch {
+    return null;
+  }
+}
+
+// The package manager's own script as it goes on below the short cut of the
+// rewritten script `text`; null where `text` is no such script.
+function scriptOwn(text, format) {
+  const mark = format === "cmd" ? `\r\n${CMD_OWN}\r\n` : `\n# ${END_MARK}\n`;
+  const at = String(text).indexOf(mark);
+  return at < 0 ? null : String(text).slice(at + mark.length);
+}
 
 // What a rewritten script says of itself, for whoever opens it.
 const scriptNote = (manager) => [
@@ -679,39 +783,44 @@ function scriptRest(format, original) {
   return text;
 }
 
-// A rewritten command script of `format` ("sh", "cmd" or "ps1"): a short cut
-// that sets `rootName` to `root` and starts `binary` where that file is
-// there, in front of the script `original` as `manager` (pnpm, or npm on
-// Windows) wrote it, which starts `launcher`. So a binary that has gone, with
-// a cache that was cleared, costs a start through the launcher, which puts it
-// back, and never the command. Without an `original` to go on with, the
-// script says what is missing.
+// How a .cmd and a .ps1 name a file. Neither is read as UTF-8 (cmd.exe reads
+// a .cmd in the console's code page, Windows PowerShell a .ps1 in the
+// system's), so a path written out in full is another path to them below a
+// directory with a name outside ASCII (a user's own, on many machines); and
+// Windows takes `..` off a path by the letters before it follows a link, so
+// a path that goes up from the script's directory leads elsewhere when that
+// directory is reached through a link (the node directory of nvm-windows is
+// one), to a place that may be anybody's. So, in this order:
 //
-// A .cmd and a .ps1 look for the binary and the package in two ways, and take
-// the short cut by the first that finds both the binary and the package's
-// package.json:
+//   { here }             a path from the script's own directory that goes up
+//                        no further than the package manager's own script
+//                        does to reach the launcher (see hereAt): what that
+//                        script trusts, this one does;
+//   { variable, below }  the file `below` in the directory that the variable
+//                        names when the script runs: USERPROFILE or
+//                        LOCALAPPDATA, by which the cache was found (see
+//                        cachedAt). The script holds no name outside ASCII
+//                        and no `..`, and every user of one install gets the
+//                        file from their own cache;
+//   { full }             the path in full: in a .ps1 by the numbers of its
+//                        letters (psText), in a .cmd as it is, which cmd.exe
+//                        reads rightly where it is ASCII and otherwise takes
+//                        for a file that is not there.
 //
-//   from the script's own directory, `scriptDir`, where there is such a path
-//   (the same drive), as npm's and pnpm's own scripts name their targets.
-//   cmd.exe reads a .cmd in the console's code page and Windows PowerShell a
-//   .ps1 in the system's, not as UTF-8, so a path written out in full is
-//   another path to them below a directory with a name outside ASCII (a
-//   user's own, on many machines);
-//
-//   by the path in full. A path from the script's directory leads elsewhere
-//   when that directory is reached through a link (the node directory of
-//   nvm-windows is one).
-//
-// A path that was read wrongly, or that leads elsewhere, finds no package:
-// then the launcher starts, and never a binary that is told a wrong place.
-function pnpmScript(format, { binary, rootName, root, launcher, original, manager = "pnpm", scriptDir }) {
-  const note = scriptNote(manager);
-  const rest = scriptRest(format, original);
-  const missing = `${binary} is missing. Install the package again.`;
-  // `file` from the script's directory, or null where no such path is. Both
-  // by the system's own spelling: one of them may have come in 8.3 short
-  // names (a TEMP on Windows), and the path between two spellings would lead
-  // up to where they part and down again by name.
+// A path that is read wrongly finds no file: then the launcher starts, and
+// never a binary that is told a wrong place.
+const cmdPath = (at) => (at.here !== undefined ? `%~dp0${cmdText(at.here)}` : at.variable ? `%${at.variable}%\\${cmdText(at.below)}` : cmdText(at.full));
+const psPath = (at) =>
+  at.here !== undefined ? `(Join-Path $PSScriptRoot ${psText(at.here)})` : at.variable ? `(Join-Path $env:${at.variable} ${psText(at.below)})` : psText(at.full);
+
+// `file` by a path from `dir`, the directory of a script, where that path
+// goes up no more than `climb` directories: { here }. Else null. `climb` is
+// how far up the package manager's own script goes to reach the launcher (0
+// for a global install of npm's, 1 from a node_modules/.bin), or negative
+// where it names the launcher in full. Both by the system's own spelling: one
+// of them may have come in 8.3 short names (a TEMP on Windows), and the path
+// between two spellings would lead up to where they part and down again.
+function hereAt(dir, file, climb) {
   const real = (p) => {
     try {
       return (fs.realpathSync.native || fs.realpathSync)(p);
@@ -719,98 +828,151 @@ function pnpmScript(format, { binary, rootName, root, launcher, original, manage
       return p;
     }
   };
-  const fromScript = (file) => {
-    const relative = scriptDir ? path.relative(real(scriptDir), real(file)) : "";
-    return relative && !path.isAbsolute(relative) ? relative : null;
-  };
-  // The binary and the package from the script's directory, or null.
-  const near = fromScript(binary) !== null && fromScript(root) !== null ? [fromScript(binary), fromScript(root)] : null;
+  const relative = path.relative(real(dir), real(file));
+  if (!relative || path.isAbsolute(relative)) return null;
+  return relative.split(path.sep).filter((part) => part === "..").length <= climb ? { here: relative } : null;
+}
+
+// How many directories the path `relative` goes up before it goes down; -1
+// for a path in full.
+function climbOf(relative) {
+  if (!relative || path.isAbsolute(relative)) return -1;
+  return relative.split(path.sep).filter((part) => part === "..").length;
+}
+
+// How many empty lines more than the old script's length a rewritten .cmd
+// holds in front of its end (see pnpmScript): the scripts of two versions of
+// a package differ in length by as much as their version numbers do, in
+// every path that holds one.
+const CMD_SLACK = 512;
+
+// A rewritten command script of `format` ("sh", "cmd" or "ps1"): a short cut
+// that sets `rootName` to the package's directory `root` and starts `binary`
+// where that file is there, in front of the script `original` as `manager`
+// (pnpm, or npm on Windows) wrote it, which starts `launcher`. So a binary
+// that has gone, with a cache that was cleared, costs a start through the
+// launcher, which puts it back, and never the command. Without an `original`
+// to go on with, the script says what is missing. (`rest`, in place of
+// `original`: that script as it already stands below a short cut.)
+//
+// sh: the binary and the package by their paths in full, which a shell reads
+// as they are written. `second`, where given, is another file to start where
+// the first is not there or may not be run: under pnpm on Linux and macOS
+// the platform package's binary in pnpm's store, for a command named as its
+// binary is. Whoever cannot reach the first runner's cache (another user,
+// another HOME, an image copied without it) then still starts the binary
+// without a JavaScript runtime, as under launcher v4.
+//
+// .cmd and .ps1: `at` and `rootAt` say how they name the binary and the
+// package (see cmdPath); by their paths in full where nothing is said.
+//
+// .cmd: cmd.exe reads a batch file one command at a time, and opens the file
+// anew for each, at the byte it had reached. Two things follow.
+//   The cmd.exe that started this launcher from pnpm's own script is in the
+//   middle of that script, and goes on in this one from that place: the old
+//   file's end at the latest. So up to there, and CMD_SLACK bytes further for
+//   a script of another version that was that much longer, this one holds
+//   nothing but its first line and empty ones, and then ends, with the exit
+//   code of the command that just ran. (npm's own script has left the batch
+//   file before it starts anything.)
+//   And the short cut leaves the batch file before it starts the binary
+//   (CMD_LEAVE), so that the cmd.exe that waits for the command never reads
+//   this file again: by then it may be the next version's. The root variable
+//   has to be set before that, with nothing to put it back afterwards: in a
+//   command prompt it stays set once the command has ended. So it is set only
+//   for a binary that needs it (`needsRoot`): one that cannot read the record
+//   of its commands directory.
+// The exit code by name in the end line: after a bare `EXIT /B`, `cmd /c`
+// ends with 0 whatever the command's was (Windows Server 2025, seen in this
+// repository's CI).
+//
+// .ps1: in ASCII only, and with cmdlets and variables only, no method of a
+// .NET type: PowerShell refuses those where scripts are held to its
+// constrained language. It runs in the user's session, so the root variable
+// is put back as it was afterwards.
+function pnpmScript(format, { binary, at, second, rootName, root, rootAt, launcher, original, rest: given, manager = "pnpm", needsRoot = true }) {
+  const note = scriptNote(manager);
+  const rest = given === undefined ? scriptRest(format, original) : given;
+  const missing = `${binary} is missing. Install the package again.`;
+  const binaryAt = at || { full: binary };
+  const packageAt = rootAt || { full: root };
   if (format === "sh") {
     // Git Bash starts a Windows path written with forward slashes.
-    const file = shQuote(forward(binary));
+    // (Always in full: a shell reads a script as it is written, and a path
+    // in full has no `..` for a link to lead elsewhere.)
+    const first = shQuote(forward(binary));
+    const start = (file) => [`  ${rootName}=${shQuote(root)}`, `  export ${rootName}`, `  exec ${file} "$@"`];
     return (
       [
         "#!/bin/sh",
         ...note.map((l) => `# ${l}`),
         `# ${scriptMark(launcher)}`,
-        `if [ -x ${file} ]; then`,
-        `  ${rootName}=${shQuote(root)}`,
-        `  export ${rootName}`,
-        `  exec ${file} "$@"`,
+        `# ${fileMark(binary)}`,
+        `if [ -x ${first} ]; then`,
+        ...start(first),
+        ...(second ? [`elif [ -x ${shQuote(forward(second))} ]; then`, ...start(shQuote(forward(second)))] : []),
         "fi",
+        `# ${END_MARK}`,
         "",
       ].join("\n") + (rest.trim() ? rest : `echo ${shQuote(missing)} >&2\nexit 127\n`)
     );
   }
   if (format === "cmd") {
-    // cmd.exe reads a batch file one command at a time, and opens the file
-    // anew for each, at the place it had reached. The cmd.exe that started
-    // this launcher is in the middle of the script as it was, and goes on in
-    // this one from that place: the old file's end at the latest. So up to
-    // there this script holds nothing but its first line and empty ones, and
-    // then ends, with the exit code of the command that just ran. (npm's own
-    // script has left batch mode before it starts anything; pnpm's has not.)
     const head = "@GOTO cut_rustify\r\n";
-    const space = Math.max(0, Buffer.byteLength(typeof original === "string" ? original : "", "utf8") - Buffer.byteLength(head));
-    // The exit code by name: after a bare `EXIT /B`, `cmd /c` ends with 0
-    // whatever the command's was (Windows Server 2025, seen in this
-    // repository's CI). cmd.exe reads the name when it reaches the line.
+    const space = Math.max(0, Buffer.byteLength(typeof original === "string" ? original : "", "utf8") - Buffer.byteLength(head)) + CMD_SLACK;
     const end = "@EXIT /B %ERRORLEVEL%";
-    // One way of taking the short cut: with the binary at `file` and the
-    // package at `pkg`, or on to the label `otherwise`. Each line with its
-    // own @: the echo setting stays as it is for the script below. %* stays
-    // outside any parentheses, where an argument with one would end them.
-    const way = (file, pkg, otherwise) => [
-      `@IF NOT EXIST "${file}" GOTO ${otherwise}`,
-      `@IF NOT EXIST "${pkg}\\package.json" GOTO ${otherwise}`,
-      "@SETLOCAL",
-      `@SET "${rootName}=${pkg}"`,
-      `@"${file}" %*`,
-      end,
-    ];
+    const [file, pkg] = [cmdPath(binaryAt), cmdPath(packageAt)];
     return (
       [
         `${head}${" ".repeat(space % 2)}${"\r\n".repeat(space >> 1)}${end}`,
         ":cut_rustify",
+        // Each line with its own @: the echo setting stays as it is for the
+        // script below. No parentheses anywhere: an argument with one would
+        // end them.
         ...note.map((l) => `@REM ${l}`),
         `@REM ${cmdText(scriptMark(launcher))}`,
-        // %~dp0 is the script's directory, with the separator after it.
-        ...(near ? [...way(`%~dp0${cmdText(near[0])}`, `%~dp0${cmdText(near[1])}`, "full_rustify"), ":full_rustify"] : []),
-        ...way(cmdText(binary), cmdText(root), "own_rustify"),
-        ":own_rustify",
+        `@REM ${cmdText(fileMark(binary))}`,
+        // A variable that is not set would leave a path from the drive's root.
+        ...(binaryAt.variable ? [`@IF NOT DEFINED ${binaryAt.variable} GOTO own_rustify`] : []),
+        `@IF NOT EXIST "${file}" GOTO own_rustify`,
+        `@IF NOT EXIST "${pkg}\\package.json" GOTO own_rustify`,
+        `@${needsRoot ? `SET "${rootName}=${pkg}" & ` : ""}${CMD_LEAVE}"${file}" %*`,
+        CMD_OWN,
         "",
       ].join("\r\n") + (rest.trim() ? rest : `@ECHO ${cmdText(missing)} 1>&2\r\n@EXIT /B 127\r\n`)
     );
   }
-  // PowerShell runs the script in the user's session: the variable is put
-  // back as it was afterwards.
-  const found = "(Test-Path -LiteralPath $rustify_binary -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $rustify_root 'package.json') -PathType Leaf)";
-  const fromHere = (relative) => `[IO.Path]::GetFullPath((Join-Path $PSScriptRoot ${psQuote(relative)}))`;
-  const full = [`$rustify_binary = ${psQuote(binary)}`, `$rustify_root = ${psQuote(root)}`];
+  const found = "$rustify_binary -and (Test-Path -LiteralPath $rustify_binary -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $rustify_root 'package.json') -PathType Leaf)";
   return (
     [
       "#!/usr/bin/env pwsh",
       ...note.map((l) => `# ${l}`),
       `# ${scriptMark(launcher)}`,
-      ...(near ? [`$rustify_binary = ${fromHere(near[0])}`, `$rustify_root = ${fromHere(near[1])}`, `if (-not (${found})) {`, ...full.map((line) => `  ${line}`), "}"] : full),
+      `# ${fileMark(binary)}`,
+      ...(binaryAt.variable
+        ? ["$rustify_binary = $null", `if ($env:${binaryAt.variable}) { $rustify_binary = Join-Path $env:${binaryAt.variable} ${psText(binaryAt.below)} }`]
+        : [`$rustify_binary = ${psPath(binaryAt)}`]),
+      `$rustify_root = ${psPath(packageAt)}`,
       `if (${found}) {`,
-      `  $rustify_before = [Environment]::GetEnvironmentVariable(${psQuote(rootName)})`,
-      `  [Environment]::SetEnvironmentVariable(${psQuote(rootName)}, $rustify_root)`,
-      "  $rustify_ret=0",
+      `  $rustify_before = $env:${rootName}`,
+      `  $env:${rootName} = $rustify_root`,
+      "  $rustify_ret = 0",
       "  try {",
       "    if ($MyInvocation.ExpectingInput) {",
       "      $input | & $rustify_binary $args",
       "    } else {",
       "      & $rustify_binary $args",
       "    }",
-      "    $rustify_ret=$LASTEXITCODE",
+      "    $rustify_ret = $LASTEXITCODE",
       "  } finally {",
-      `    [Environment]::SetEnvironmentVariable(${psQuote(rootName)}, $rustify_before)`,
+      // (Giving a variable of the environment nothing takes it away.)
+      `    $env:${rootName} = $rustify_before`,
       "  }",
       "  exit $rustify_ret",
       "}",
+      `# ${END_MARK}`,
       "",
-    ].join("\n") + (rest.trim() ? rest : `[Console]::Error.WriteLine(${psQuote(missing)})\nexit 127\n`)
+    ].join("\n") + (rest.trim() ? rest : `Write-Error -Message ${psText(missing)}\nexit 127\n`)
   );
 }
 
@@ -824,7 +986,7 @@ function pnpmCommandDirs(env, windows) {
   const dirs = [];
   const home = get("PNPM_HOME");
   if (home) dirs.push(path.join(home, "bin"), home);
-  for (const dir of String(get("PATH") || "").split(windows ? ";" : ":")) if (dir) dirs.push(dir);
+  for (const dir of windows ? splitPaths(get("PATH")) : String(get("PATH") || "").split(":")) if (dir) dirs.push(dir);
   try {
     dirs.push(path.join(process.cwd(), "node_modules", ".bin"));
   } catch {}
@@ -847,14 +1009,27 @@ function inPnpmStore(dir) {
 }
 
 // Rewrites, in the directories `dirs`, pnpm's scripts that start a launcher of
-// this package (`binDir`, the commands in `bins`) to start the file
-// `binaryFor(command)` with `rootName` set to `root`: the sh script, and where
-// `windows` the .cmd and .ps1 too. A command `binaryFor` names no file for
-// keeps its script, and with it the launcher. `undo`, when given, collects
-// what puts each rewritten script back.
+// this package (`binDir`, the commands in `bins`) to start a file with
+// `rootName` set to `root`: the sh script, and where `windows` the .cmd and
+// .ps1 too. `shortCutFor(command)` says which: { binary, at, second,
+// needsRoot } as pnpmScript takes them, or nothing for a command that keeps
+// its script, and with it the launcher. (`binaryFor(command)`, the file
+// alone, does in its place.) `undo`, when given, collects what puts each
+// rewritten script back.
+//
+// A .cmd and a .ps1 name the package as pnpm's own script names the launcher,
+// without the last two parts of that path: from the script's directory where
+// pnpm does, and in full where pnpm does.
+//
+// An sh script that was rewritten before keeps its short cut, with one
+// exception: where the file it starts first is not there for whoever runs
+// this (another user's cache, a HOME that has gone) and the command's file
+// is elsewhere now, the short cut is written anew, over pnpm's own script,
+// which is still below it. Otherwise such a command would run through this
+// launcher on every start.
 // Returns true when pnpm's scripts (or ones rewritten before) start the
 // launcher `self`: the command is then pnpm's.
-function retargetPnpm({ dirs, binDir, bins, self, binaryFor, rootName, root, windows, undo }) {
+function retargetPnpm({ dirs, binDir, bins, self, binaryFor, shortCutFor, rootName, root, windows, undo }) {
   const same = (a, b) => (windows ? a.toLowerCase() === b.toLowerCase() : a === b);
   // The system's own answer: on Windows a path in 8.3 short names
   // (C:\Users\RUNNER~1, from a TEMP that has them) comes back in full, as the
@@ -876,6 +1051,11 @@ function retargetPnpm({ dirs, binDir, bins, self, binaryFor, rootName, root, win
       return null;
     }
   };
+  const cutFor = (command) => {
+    if (shortCutFor) return shortCutFor(command) || null;
+    const binary = binaryFor(command);
+    return binary ? { binary } : null;
+  };
   const formats = windows ? ["cmd", "ps1", "sh"] : ["sh"];
   let found = false;
   for (const command of Object.keys(bins)) {
@@ -884,30 +1064,51 @@ function retargetPnpm({ dirs, binDir, bins, self, binaryFor, rootName, root, win
     const ours = scriptMark(launcher);
     for (const dir of dirs) {
       const shim = path.join(dir, command);
-      // The scripts here that start this launcher, by format: [format, text].
+      // The scripts here that start this launcher, by format: [format, text,
+      // how pnpm names the launcher].
       const owned = [];
+      // The sh script here, where it was rewritten before.
+      let rewritten = null;
       for (const format of formats) {
         const text = read(shim + PNPM_FORMATS[format]);
         if (text === null) continue;
         // Rewritten before; on Windows another of the three may still start this.
         if (text.includes(format === "cmd" ? cmdText(ours) : ours)) {
           if (same(launcher, self)) found = true;
+          if (format === "sh") rewritten = text;
           continue;
         }
-        const target = pnpmScriptTarget(text, dir, format);
-        const resolved = target && real(target);
-        if (resolved && same(resolved, launcher)) owned.push([format, text]);
+        const named = pnpmScriptNames(text, dir, format);
+        const resolved = named && real(named.target);
+        if (resolved && same(resolved, launcher)) owned.push([format, text, named]);
       }
-      if (!owned.length) continue;
-      if (same(launcher, self)) found = true;
+      if (!owned.length && rewritten === null) continue;
+      if (owned.length && same(launcher, self)) found = true;
       if (!ROOT_NAME.test(rootName)) continue;
-      const binary = binaryFor(command);
-      if (!binary || !fs.existsSync(binary)) continue;
+      const cut = cutFor(command);
+      if (!cut || !cut.binary || !fs.existsSync(cut.binary)) continue;
       // The sh script last: until it is rewritten, the next run tries again.
-      for (const [format, original] of owned) {
+      for (const [format, original, named] of owned) {
+        // The package as pnpm names it, where that is this package.
+        const packaged = path.dirname(path.dirname(named.target));
+        const there = real(packaged) !== null && real(packaged) === real(root);
+        const relative = there && named.relative ? path.relative(dir, packaged) : "";
+        const rootAt = relative && !path.isAbsolute(relative) ? { here: relative } : { full: there ? packaged : root };
+        // The binary, where nothing else was said: from the script's
+        // directory, no further up than pnpm's own script goes.
+        const at = cut.at || hereAt(dir, cut.binary, named.relative ? climbOf(path.relative(dir, named.target)) : -1) || undefined;
         try {
-          swapFile(shim + PNPM_FORMATS[format], pnpmScript(format, { binary, rootName, root, launcher, original, scriptDir: dir }), format === "sh" ? 0o755 : undefined, undo);
+          swapFile(shim + PNPM_FORMATS[format], pnpmScript(format, { ...cut, at, rootName, root, rootAt, launcher, original }), format === "sh" ? 0o755 : undefined, undo);
         } catch {}
+      }
+      if (rewritten !== null) {
+        const was = scriptFile(rewritten, "sh");
+        const own = scriptOwn(rewritten, "sh");
+        if (was !== null && own !== null && !same(path.resolve(was), path.resolve(cut.binary)) && !fs.existsSync(was)) {
+          try {
+            swapFile(shim, pnpmScript("sh", { ...cut, rootName, root, launcher, rest: own }), 0o755, undo);
+          } catch {}
+        }
       }
     }
   }
@@ -918,9 +1119,11 @@ function retargetPnpm({ dirs, binDir, bins, self, binaryFor, rootName, root, win
 // short cut to `binary`, a file outside the package, each only while it
 // starts `launcher` and has no short cut yet. npm's own script stays below
 // the short cut, so npm still reads the file as its shim for this package.
+// `at` and `needsRoot` are pnpmScript's. The package is named as npm's own
+// script names the launcher: from the script's directory.
 // Returns true when the .cmd is npm's for this launcher, rewritten now or
 // before.
-function retargetNpmTo(shimDir, name, launcher, { binary, rootName, root, undo }) {
+function retargetNpmTo(shimDir, name, launcher, { binary, at, rootName, root, undo, needsRoot }) {
   if (!ROOT_NAME.test(rootName)) return false;
   const relLauncher = path.relative(shimDir, launcher);
   const ours = scriptMark(launcher);
@@ -929,6 +1132,9 @@ function retargetNpmTo(shimDir, name, launcher, { binary, rootName, root, undo }
     ps1: (text) => text.includes(forward(relLauncher)),
     sh: (text) => text.includes(forward(relLauncher)),
   };
+  const climb = climbOf(relLauncher);
+  const rootAt = climb < 0 ? { full: root } : { here: path.dirname(path.dirname(relLauncher)) };
+  const binaryAt = at || hereAt(shimDir, binary, climb) || undefined;
   let npms = false;
   for (const format of ["cmd", "ps1", "sh"]) {
     const file = path.join(shimDir, name + PNPM_FORMATS[format]);
@@ -945,7 +1151,7 @@ function retargetNpmTo(shimDir, name, launcher, { binary, rootName, root, undo }
     }
     if (text === null || marked || !starts[format](text)) continue;
     try {
-      swapFile(file, pnpmScript(format, { binary, rootName, root, launcher, original: text, manager: "npm", scriptDir: shimDir }), undefined, undo);
+      swapFile(file, pnpmScript(format, { binary, at: binaryAt, rootName, root, rootAt, launcher, original: text, manager: "npm", needsRoot }), undefined, undo);
     } catch {}
   }
   return npms;
@@ -972,28 +1178,61 @@ function envValue(env, wanted, windows) {
   return undefined;
 }
 
-// The directory below which commands directories are kept, from `env`: the
-// first of RUSTIFY_CACHE_DIR, XDG_CACHE_HOME, HOME/.cache and, on Windows,
-// USERPROFILE\.cache and LOCALAPPDATA that is set to an absolute path. null
-// when none is: no place is made up.
-function cacheRoot(env, windows, p = path) {
-  const dir = (name, below) => {
-    const value = envValue(env, name, windows);
-    return typeof value === "string" && p.isAbsolute(value) ? p.resolve(value, ...below) : null;
+// The directories of a Windows PATH, as Windows and Rust's
+// std::env::split_paths read it (the hand-back helper uses that): parted at
+// ";", except inside double quotes, which are taken off.
+function splitPaths(value) {
+  const dirs = [];
+  let dir = "";
+  let quoted = false;
+  for (const unit of String(value === undefined || value === null ? "" : value).split("")) {
+    if (unit === '"') quoted = !quoted;
+    else if (unit === ";" && !quoted) {
+      dirs.push(dir);
+      dir = "";
+    } else dir += unit;
+  }
+  dirs.push(dir);
+  return dirs;
+}
+
+// The cache below which commands directories are kept, from `env`: { dir,
+// variable, below, value }, `dir` being the directory `below` (".cache", or
+// nothing) in the one that `variable` names, whose value is `value`. The
+// first that is set to an absolute path of: RUSTIFY_CACHE_DIR,
+// XDG_CACHE_HOME, and then on Linux and macOS HOME/.cache; on Windows
+// USERPROFILE\.cache, LOCALAPPDATA and only then HOME\.cache. (Windows itself
+// sets no HOME: Git for Windows, MSYS2 and Cygwin each set their own, in a
+// domain often a network drive, and the shell of the first run must not
+// decide where the commands are kept.) null when none is: no place is made up.
+function cachePlace(env, windows, p = path) {
+  const at = (variable, below) => {
+    const value = envValue(env, variable, windows);
+    return typeof value === "string" && p.isAbsolute(value) ? { dir: p.resolve(value, ...below), variable, below, value } : null;
   };
   return (
-    dir(CACHE_ENV, []) ||
-    dir("XDG_CACHE_HOME", []) ||
-    dir("HOME", [".cache"]) ||
-    (windows ? dir("USERPROFILE", [".cache"]) || dir("LOCALAPPDATA", []) : null)
+    at(CACHE_ENV, []) ||
+    at("XDG_CACHE_HOME", []) ||
+    (windows ? at("USERPROFILE", [".cache"]) || at("LOCALAPPDATA", []) : null) ||
+    at("HOME", [".cache"])
   );
 }
 
-// The commands directory of the package `pkg` (its package.json) installed in
-// `root`: { base, dir, name, version }, `base` being the cache it is in. null
-// where there is none to be had (see the top of this file).
-function commandsDir(root, pkg, env, windows) {
-  const base = cacheRoot(env, windows);
+// The directory alone (see cachePlace).
+function cacheRoot(env, windows, p = path) {
+  const place = cachePlace(env, windows, p);
+  return place ? place.dir : null;
+}
+
+// Under bun on Windows the commands are kept in this directory beside bun's
+// shims (see rule 2 at the top of this file).
+const BUN_COMMANDS = ".rustify";
+
+// The commands directory, below the directory `base`, of the package `pkg`
+// (its package.json) installed in `root`: { base, dir, below, name, version },
+// `below` being the parts of the path from `base` to `dir`. null for a name
+// or a version that is not a plain npm one.
+function commandsAt(base, root, pkg, windows) {
   if (!base || !pkg || typeof pkg.name !== "string" || typeof pkg.version !== "string") return null;
   const parts = pkg.name.split("/");
   const scoped = parts.length === 2 && parts[0].startsWith("@") && NAME_PART.test(parts[0].slice(1));
@@ -1005,7 +1244,32 @@ function commandsDir(root, pkg, env, windows) {
     real = (fs.realpathSync.native || fs.realpathSync)(root);
   } catch {}
   const hash = require("crypto").createHash("sha256").update(windows ? real.toLowerCase() : real).digest("hex").slice(0, 12);
-  return { base, dir: path.join(base, ...parts, "bin", pkg.version, `commands-${hash}`), name: pkg.name, version: pkg.version };
+  const below = [...parts, "bin", pkg.version, `commands-${hash}`];
+  return { base, dir: path.join(base, ...below), below, name: pkg.name, version: pkg.version };
+}
+
+// The commands directory in the user's cache, as `env` says where that is,
+// of the package `pkg` installed in `root`: what commandsAt gives, and
+// `cache` (see cachePlace). null where there is none to be had (see the top
+// of this file).
+function commandsDir(root, pkg, env, windows) {
+  const cache = cachePlace(env, windows);
+  const where = cache && commandsAt(cache.dir, root, pkg, windows);
+  return where ? { ...where, cache } : null;
+}
+
+// How a script on Windows names `file`, a command in the commands directory
+// `where`, by a variable (see cmdPath): { variable, below }, where the cache
+// was found by USERPROFILE or LOCALAPPDATA and that names a directory in
+// full, drive and all. Those two are Windows' own, the user's own
+// directories, and a script may go by what they say when it runs. Else
+// undefined: a variable anyone may have set (RUSTIFY_CACHE_DIR,
+// XDG_CACHE_HOME, HOME) is not asked again when the script runs, where it
+// might name another place, or none in full.
+function cachedAt(where, file) {
+  const cache = where && where.cache;
+  if (!cache || !["USERPROFILE", "LOCALAPPDATA"].includes(cache.variable) || !/^(?:[A-Za-z]:[\\/]|\\\\)/.test(cache.value)) return undefined;
+  return { variable: cache.variable, below: [...cache.below, ...where.below, path.win32.basename(file)].join("\\") };
 }
 
 // Whether the binary behind `command` finds its package when it is started
@@ -1030,6 +1294,61 @@ function current(src, copy) {
   }
 }
 
+// True when the files `a` and `b` hold the same bytes.
+function sameBytes(a, b) {
+  const open = [];
+  try {
+    if (fs.statSync(a).size !== fs.statSync(b).size) return false;
+    const [x, y] = [a, b].map((file) => {
+      open.push(fs.openSync(file, "r"));
+      return open[open.length - 1];
+    });
+    const [p, q] = [Buffer.alloc(1 << 20), Buffer.alloc(1 << 20)];
+    for (;;) {
+      const n = fs.readSync(x, p, 0, p.length, null);
+      for (let m = 0; m < n; ) {
+        const got = fs.readSync(y, q, m, n - m, null);
+        if (!got) return false;
+        m += got;
+      }
+      if (!n) return true;
+      if (p.compare(q, 0, n, 0, n) !== 0) return false;
+    }
+  } catch {
+    return false;
+  } finally {
+    for (const fd of open) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
+// Waits, in this thread.
+function pause(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    for (const until = Date.now() + ms; Date.now() < until; ) {}
+  }
+}
+
+// Runs `step`. On Windows, where it fails because another program holds the
+// file for a moment (a virus scanner does with a new .exe, which is why npm
+// tries its own renames again), it is tried again, five times within a
+// second and a quarter.
+function patiently(step) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return step();
+    } catch (err) {
+      if (process.platform !== "win32" || attempt >= 5 || !["EPERM", "EBUSY", "EACCES"].includes(err && err.code)) throw err;
+      pause(40 << attempt);
+    }
+  }
+}
+
 // Put `src` at `dest` in one step, as a hard link where the filesystem
 // allows (and `link` does) and as a copy otherwise. A link that cannot be
 // started, for want of the permission, is no use: then a copy too. `twin`,
@@ -1048,13 +1367,13 @@ function place(src, dest, link = true, twin = null) {
   }
   try {
     if (!linked) {
-      fs.copyFileSync(src, tmp);
+      patiently(() => fs.copyFileSync(src, tmp));
       fs.chmodSync(tmp, 0o755);
     }
-    fs.renameSync(tmp, dest);
+    patiently(() => fs.renameSync(tmp, dest));
   } catch (err) {
     try {
-      fs.unlinkSync(tmp);
+      patiently(() => fs.unlinkSync(tmp));
     } catch {}
     throw err;
   }
@@ -1063,25 +1382,42 @@ function place(src, dest, link = true, twin = null) {
 // On Linux and macOS: every directory from `dir` up to `base` that exists has
 // to belong to the user the launcher runs as, and must not be writable by
 // everyone. A command is started from there on every run; nobody else may be
-// able to put another file in its place. Throws otherwise.
+// able to put another file in its place. And where `base` is not there yet,
+// the first directory above it that is, in which the missing ones will be
+// made, has to be that user's too, or the system's (root's: /tmp, a
+// /var/cache): the launcher makes no directory in another user's. (Run as
+// root with another user's HOME, as `sudo` keeps it on macOS and with -E, it
+// would leave that user a ~/.cache that no tool of theirs can write to.)
+// Throws otherwise.
 function ownDirectories(base, dir) {
   if (typeof process.getuid !== "function") return;
   const uid = process.getuid();
-  for (let at = dir; ; at = path.dirname(at)) {
-    let stat = null;
+  const stat = (at) => {
     try {
-      stat = fs.statSync(at);
+      return fs.statSync(at);
     } catch (err) {
       if (err.code !== "ENOENT") throw err;
+      return null;
     }
-    if (stat && (!stat.isDirectory() || stat.uid !== uid || (stat.mode & 0o002) !== 0)) {
+  };
+  for (let at = dir; ; at = path.dirname(at)) {
+    const here = stat(at);
+    if (here && (!here.isDirectory() || here.uid !== uid || (here.mode & 0o002) !== 0)) {
       throw new Error(`${at} is not a directory of this user's own`);
     }
-    if (at === base || path.dirname(at) === at) return;
+    if (at === base || path.dirname(at) === at) break;
+  }
+  for (let at = base; ; at = path.dirname(at)) {
+    const here = stat(at);
+    if (here) {
+      if (here.uid !== uid && here.uid !== 0) throw new Error(`${at} is another user's: no directory is made in it`);
+      return;
+    }
+    if (path.dirname(at) === at) return;
   }
 }
 
-// Makes the commands directory `dir` (in the cache `base`) hold the record of
+// Makes the commands directory `dir` (below `base`) hold the record of
 // `root` and a file for each of `commands`, named as the command is, that is
 // the binary `sourceOf(command)`: see rule 1 at the top of this file. `bins`
 // maps every command of the package to its binary's name. Returns the files,
@@ -1101,12 +1437,17 @@ function ensureCommands({ base, dir, name, root, bins, commands, sourceOf, windo
     recorded = fs.readFileSync(record, "utf8");
   } catch {}
   if (recorded !== root) replaceFile(record, root);
+  // On Linux and macOS the directory is the user's own (see ownDirectories),
+  // and a file there that has the binary's size and is not older is the
+  // binary. On Windows nothing says whose the directory is: a file there is
+  // taken only when it holds the binary's bytes.
+  const kept = windows ? sameBytes : current;
   const files = {};
   for (const command of commands) {
     try {
       const src = sourceOf(command);
       const dest = path.join(dir, command + exe);
-      if (!current(src, dest)) {
+      if (!kept(src, dest)) {
         // A hard link to the package's file, except on Windows, which locks
         // a running file under every name it has: there the package's file
         // gets no name here. Where it has to be a copy (Windows; a cache on
@@ -1116,14 +1457,10 @@ function ensureCommands({ base, dir, name, root, bins, commands, sourceOf, windo
         const twin = Object.keys(bins)
           .filter((other) => other !== command && bins[other] === bins[command])
           .map((other) => path.join(dir, other + exe))
-          .find((file) => current(src, file));
-        try {
-          place(src, dest, !windows, twin);
-        } catch (err) {
-          // It is running, and Windows will not have it replaced: the same
-          // build's copy, when it has the same size.
-          if (!windows || fs.statSync(dest).size !== fs.statSync(src).size) throw err;
-        }
+          .find((file) => kept(src, file));
+        // (A file that is running there and holds other bytes cannot be
+        // replaced on Windows: then the command has no file here this time.)
+        place(src, dest, !windows, twin);
       }
       if (!windows) fs.accessSync(dest, fs.constants.X_OK);
       files[command] = dest;
@@ -1560,17 +1897,16 @@ function main() {
     return false;
   }
 
-  // The files in this install's commands directory for `commands`, by
-  // command, made now where they were not there; none where no commands
-  // directory is to be had (`cacheEnv` is the environment that may say where:
-  // null when none may).
-  function commandFiles(dir, cacheEnv, commands) {
+  // The files in the commands directory `where` (see commandsAt) for
+  // `commands`, by command, made now where they were not there; a command
+  // whose file could not be put there is not among them. null where there is
+  // no such directory, or it cannot be used at all.
+  function commandFiles(where, dir, commands) {
+    if (!where) return null;
     try {
-      const where = cacheEnv && commandsDir(root, pkg, cacheEnv, isWindows);
-      if (!where) return {};
       return ensureCommands({ ...where, root, bins, commands, sourceOf: (command) => nativePath(dir, command), windows: isWindows });
     } catch {
-      return {};
+      return null;
     }
   }
 
@@ -1578,62 +1914,97 @@ function main() {
   // or a native file inside this package's bin directory, when the rewiring
   // works; otherwise the binary in the platform package. `undo` collects what
   // puts the shims and scripts back that were pointed at the commands
-  // directory.
+  // directory. `cacheEnv` is the environment that may say where the user's
+  // cache is: null when none may.
   function prepare(dir, env, cacheEnv, undo) {
     const fallback = nativePath(dir, name);
     const linkable =
       !process.env.RUSTIFY_NO_LINK && !process.versions.pnp && !self.includes(".zip");
     if (!linkable) return fallback;
+    // The commands directory in the user's cache, where one is to be had.
+    const cached = () => {
+      try {
+        return cacheEnv ? commandsDir(root, pkg, cacheEnv, isWindows) : null;
+      } catch {
+        return null;
+      }
+    };
     // pnpm: nothing is written into its store, which other installs share;
     // its scripts start the commands' files from now on (see "pnpm's
     // commands"). Only there: npm's sh script on Windows looks like pnpm's
     // older ones.
     if (inPnpmStore(root)) {
-      const files = commandFiles(dir, cacheEnv, Object.keys(bins));
-      // Without the commands directory, as v4: the platform package's
-      // binary, which a script can start for a command of the same name only.
-      const v4 = (command) => (bins[command] === command ? nativePath(dir, command) : null);
+      const where = cached();
+      const files = commandFiles(where, dir, Object.keys(bins));
+      // The platform package's binary, which a script can start for a
+      // command of the same name only: the binary sees its own name there.
+      const packaged = (command) => (bins[command] === command ? nativePath(dir, command) : null);
+      const shortCutFor = (command) => {
+        const file = files && files[command];
+        const needsRoot = !readsRecord(cfg, command);
+        // Windows: nothing in pnpm's store is to run where there is a
+        // commands directory.
+        if (file && isWindows) return { binary: file, at: cachedAt(where, file), needsRoot };
+        // Linux and macOS: the platform package's binary where the first
+        // file is out of reach, for a command named as it. A running file in
+        // pnpm's store is in nobody's way there.
+        if (file) return { binary: file, second: packaged(command) };
+        // The directory is there and only this file could not be put into
+        // it (Windows: a scanner held it): pnpm's script stays, and the next
+        // run tries again.
+        if (files && isWindows) return null;
+        // No commands directory, as v4: the platform package's binary, for a
+        // command named as it. Any other keeps the launcher.
+        const binary = packaged(command);
+        return binary ? { binary } : null;
+      };
       try {
-        retargetPnpm({
-          dirs: pnpmCommandDirs(env, isWindows),
-          binDir,
-          bins,
-          self,
-          binaryFor: (command) => files[command] || v4(command),
-          rootName,
-          root,
-          windows: isWindows,
-          undo,
-        });
+        retargetPnpm({ dirs: pnpmCommandDirs(env, isWindows), binDir, bins, self, shortCutFor, rootName, root, windows: isWindows, undo });
       } catch {}
-      return files[name] || fallback;
+      return (files && files[name]) || fallback;
     }
     try {
       if (isWindows) {
         // The shim the package manager wrote is bound to this script, so the
-        // script stays. The native copy goes to the commands directory, and
+        // script stays. The native copy goes to a commands directory, and
         // the shim is pointed at it.
         const dirs = shimDirs(root);
         let bun = null;
+        let bunDir = null;
         for (const shimDir of dirs) {
           try {
-            bun = bun || bunShim(shimDir, name, self);
+            const found = bun ? null : bunShim(shimDir, name, self);
+            if (found) [bun, bunDir] = [found, shimDir];
           } catch {}
         }
-        // bun's .bunx sets no variable and names no other drive: see rule 2.
-        const where = cacheEnv && commandsDir(root, pkg, cacheEnv, true);
-        const wanted = where ? path.join(where.dir, name + exe) : null;
-        const named = bun && wanted && readsRecord(cfg, name) ? bunxPath(bun.base, wanted, bun.absolute) : null;
-        if (wanted && (!bun || named)) {
-          const native = commandFiles(dir, cacheEnv, [name])[name];
-          if (native) {
-            try {
-              const direct = bun && directBunx(bun.buf, "", named);
+        // Where (rule 2 at the top): under bun beside bun's shims, and only
+        // for a binary that finds its package from there, since bun's .bunx
+        // sets no variable; behind npm's scripts, and where no shim is in
+        // sight, in the user's cache.
+        let where = null;
+        try {
+          where = bun ? (readsRecord(cfg, name) ? commandsAt(path.join(bunDir, BUN_COMMANDS), root, pkg, true) : null) : cached();
+        } catch {}
+        const files = commandFiles(where, dir, [name]);
+        if (files) {
+          const native = files[name];
+          // The directory is there and this file could not be put into it
+          // (a scanner held it, or another build of this version is running
+          // there): the platform package's binary for this run, and the
+          // shims as they are, so that the next run tries again.
+          if (!native) return fallback;
+          let pointed = !bun;
+          try {
+            if (bun) {
+              const named = bunxPath(bun.base, native, bun.absolute);
+              const direct = named === null ? null : directBunx(bun.buf, "", named);
+              pointed = Boolean(direct);
               if (direct) swapFile(bun.file, direct, undefined, undo);
-              if (!bun) dirs.some((shimDir) => retargetNpmTo(shimDir, name, self, { binary: native, rootName, root, undo }));
-            } catch {}
-            return native;
-          }
+            } else {
+              dirs.some((shimDir) => retargetNpmTo(shimDir, name, self, { binary: native, at: cachedAt(where, native), rootName, root, undo, needsRoot: !readsRecord(cfg, name) }));
+            }
+          } catch {}
+          if (pointed) return native;
         }
         // As v4: keep a native copy beside this script and repoint the shim.
         const side = path.join(binDir, name + exe);
@@ -1676,13 +2047,49 @@ function main() {
   const args = process.argv.slice(2);
 
   let child = null;
-  // The terminal already delivers Ctrl+C to the child. Staying alive here
-  // keeps the shell waiting until the child has finished.
-  process.on("SIGINT", () => {});
-  for (const signal of ["SIGTERM", "SIGHUP", "SIGQUIT"]) {
+  let relaying = false;
+
+  // Whether this process has a terminal: a Ctrl+C there goes to the child as
+  // well as to this process.
+  function hasTerminal() {
+    if (isWindows) return true;
     try {
-      process.on(signal, () => child && child.kill(signal));
-    } catch {}
+      fs.closeSync(fs.openSync("/dev/tty", "r"));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  // Passes the signals that end a command on to the child. Put in place only
+  // when this process is to stay, as the parent of the command, and never
+  // before: until then a signal ends this process as it ends any other, and
+  // with it the command that was asked to end. (A signal that a handler here
+  // took while the files were prepared would be lost when the binary takes
+  // this process's place, process.execve, and the command would run on.)
+  // While there is no child to pass a signal to, it does what it does
+  // without a handler.
+  function relaySignals() {
+    if (relaying) return;
+    relaying = true;
+    const on = (signal, pass) => {
+      try {
+        process.on(signal, () => {
+          if (!child) {
+            process.removeAllListeners(signal);
+            process.kill(process.pid, signal);
+          } else if (pass()) {
+            child.kill(signal);
+          }
+        });
+      } catch {}
+    };
+    // The terminal delivers Ctrl+C to the child itself, and staying alive
+    // here keeps the shell waiting until the child has finished. A SIGINT
+    // that no terminal can have sent, because this process has none (a
+    // supervisor's, `kill -INT`), reached this process alone: it is passed on.
+    on("SIGINT", () => !hasTerminal());
+    for (const signal of ["SIGTERM", "SIGHUP", "SIGQUIT"]) on(signal, () => true);
   }
 
   // Starts `file` with the arguments `words` and the environment `given`, as
@@ -1706,6 +2113,7 @@ function main() {
         } catch {}
       }
     }
+    relaySignals();
     let started;
     try {
       started = require("child_process").spawn(file, words, { stdio: "inherit", env: given, ...(argv0 === undefined ? {} : { argv0 }), ...options });
@@ -1714,7 +2122,11 @@ function main() {
       return otherwise(err);
     }
     child = started;
-    started.on("error", (err) => (started.pid ? die(`cannot start ${file}: ${err.message}`) : otherwise(err)));
+    started.on("error", (err) => {
+      if (started.pid) return die(`cannot start ${file}: ${err.message}`);
+      if (child === started) child = null;
+      otherwise(err);
+    });
     started.on("exit", (code, signal) => {
       if (signal) {
         process.removeAllListeners(signal);
@@ -1773,7 +2185,7 @@ function main() {
     // The runtime that runs this launcher is the one the shim started by
     // that name: a file whose line names it gets the same one.
     const own = path.basename(process.execPath).replace(/\.exe$/i, "").toLowerCase();
-    const dirs = String(envValue(given, "PATH", true) || "").split(";");
+    const dirs = splitPaths(envValue(given, "PATH", true));
     const pathext = envValue(given, "PATHEXT", true) || DEFAULT_PATHEXT;
     const isFile = (file) => {
       try {
@@ -1848,11 +2260,12 @@ function main() {
 if (require.main === module) main();
 else {
   module.exports = {
-    BUNX_VERSION, directBunx, bunxTarget, bunxPath, bunShim, retargetBun, retargetNpm, retargetNpmTo,
+    BUNX_VERSION, directBunx, bunxTarget, bunxPath, bunShim, retargetBun, retargetNpm, retargetNpmTo, CMD_LEAVE,
     startEntries, environmentOf, startedEnvironment, binaryEnvironment, windowsKey,
     TRACE_ENV, TRACE_LINE, DEFAULT_PATHEXT, jsEntry, readHead, shebang, fallbacks, firstLine, interpreter, runtimes,
-    findProgram, isBatchFile, batchCommandLine, missingRuntime, notStarted, onPath,
-    PNPM_MARK, scriptMark, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm,
-    CACHE_ENV, RECORD, cacheRoot, commandsDir, readsRecord, ensureCommands, commandsInUse, sweepCommands,
+    findProgram, isBatchFile, batchCommandLine, missingRuntime, notStarted, onPath, splitPaths,
+    PNPM_MARK, FILE_MARK, END_MARK, CMD_SLACK, scriptMark, fileMark, scriptFile, scriptOwn, psText, hereAt, climbOf,
+    pnpmScriptNames, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm,
+    CACHE_ENV, RECORD, BUN_COMMANDS, cachePlace, cacheRoot, commandsAt, commandsDir, cachedAt, readsRecord, sameBytes, ensureCommands, commandsInUse, sweepCommands,
   };
 }

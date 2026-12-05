@@ -5,7 +5,7 @@
 // tests catch offset mistakes; whether bun's real shim accepts the result is
 // checked by smoke.mjs on Windows runners.
 import assert from "node:assert/strict";
-import { fork, spawnSync } from "node:child_process";
+import { fork, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { createRequire } from "node:module";
 import os from "node:os";
@@ -122,7 +122,10 @@ test("retargetNpm rewrites the three shims of this launcher and no others", () =
     assert.equal(retargetNpm(prefix, "other", launcherPath, native), false);
     assert.equal(retargetNpm(prefix, "toy", launcherPath, native), true);
     const cmd = fs.readFileSync(path.join(prefix, "toy.cmd"), "utf8");
-    assert.equal(cmd, `@ECHO off\r\n"%~dp0${rel}.exe" %*\r\n`);
+    // One line, which leaves the batch file before the command starts: cmd.exe
+    // never comes back to a file that an upgrade may have rewritten by then.
+    assert.equal(cmd, `@GOTO #_undefined_# 2>NUL || TITLE %COMSPEC% & "%~dp0${rel}.exe" %*\r\n`);
+    assert.equal(cmd, `@${launcher.CMD_LEAVE}"%~dp0${rel}.exe" %*\r\n`);
     assert.match(fs.readFileSync(path.join(prefix, "toy.ps1"), "utf8"), /Join-Path \$PSScriptRoot "node_modules\/pkg\/bin\/toy\.exe"/);
     assert.match(fs.readFileSync(path.join(prefix, "toy"), "utf8"), /exec "\$basedir\/node_modules\/pkg\/bin\/toy\.exe" "\$@"/);
     assert.match(fs.readFileSync(path.join(prefix, "other.cmd"), "utf8"), /other/);
@@ -531,6 +534,55 @@ test("under bun, the first run, which links the binary, passes the user's enviro
 // line (exec bun "<launcher>" "$@"), outside pnpm's store: replaced by the
 // binary, the launcher would be handed to bun as a script on the next run.
 // (In pnpm's store the script is pointed at the binary instead; see below.)
+// A signal that ends a command has to end it at any moment, also while the
+// launcher is still preparing: until there is a child to pass it to, the
+// launcher must not catch it. A handler put in place before the binary takes
+// the launcher's process (process.execve) would swallow it, and the command
+// would run on (launcher v5 before review: 12 of 210 runs under bun). A
+// preload holds the launcher for a while at its look for the command's link,
+// in the middle of its preparations, and the signal is sent then.
+for (const runtime of ["bun", "node"]) {
+  test(`under ${runtime} on Linux and macOS, a SIGTERM that arrives while the launcher prepares ends the command`, { skip: (runtime === "bun" && BUN) || (isWindows && "signals: Linux and macOS") }, async () => {
+    const pkg = installed(runtime, { link: false });
+    try {
+      // The binary: a long sleep, which only a signal ends early.
+      fs.writeFileSync(pkg.standIn, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+      const mark = path.join(pkg.top, "preparing");
+      const hold = path.join(pkg.top, "hold.cjs");
+      fs.writeFileSync(
+        hold,
+        `const fs = require("fs");
+const lstat = fs.lstatSync;
+let held = false;
+fs.lstatSync = function (file, ...rest) {
+  if (!held && String(file).endsWith(require("path").sep + "tool")) {
+    held = true;
+    fs.writeFileSync(${JSON.stringify(mark)}, "");
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1500);
+  }
+  return lstat.call(this, file, ...rest);
+};
+`,
+      );
+      const env = userEnvironment(pkg);
+      const program = runtime === "bun" ? "bun" : process.execPath;
+      for (let round = 0; round < 3; round++) {
+        fs.rmSync(mark, { force: true });
+        const child = spawn(program, [runtime === "bun" ? "--preload" : "--require", hold, pkg.launcher], { cwd: pkg.cwd, env, stdio: "ignore" });
+        const ended = new Promise((resolve) => child.once("exit", (code, signal) => resolve(signal || code)));
+        for (let i = 0; i < 200 && !fs.existsSync(mark); i++) await new Promise((resolve) => setTimeout(resolve, 25));
+        assert.ok(fs.existsSync(mark), "the launcher reached its preparations");
+        child.kill("SIGTERM");
+        const outcome = await Promise.race([ended, new Promise((resolve) => setTimeout(() => resolve("running"), 5000))]);
+        if (outcome === "running") child.kill("SIGKILL");
+        assert.equal(outcome, "SIGTERM", `round ${round + 1}: the command ended by the signal, and did not run on`);
+      }
+    } finally {
+      fs.rmSync(pkg.top, { recursive: true, force: true });
+    }
+  });
+}
+
 test("on Linux and macOS, a command that is a script starting the launcher, outside pnpm's store, keeps the launcher, and the next run works too", { skip: BUN || (isWindows && "the launcher stays on Windows") }, () => {
   const pkg = installed("bun", { link: false });
   try {
@@ -552,12 +604,16 @@ test("on Linux and macOS, a command that is a script starting the launcher, outs
 
 // ─────────────────────────────────── pnpm ───────────────────────────────────
 
-const { PNPM_MARK, scriptMark, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm } = launcher;
+const { PNPM_MARK, FILE_MARK, END_MARK, CMD_SLACK, CMD_LEAVE, scriptMark, fileMark, scriptFile, scriptOwn, psText, hereAt, climbOf, pnpmScriptNames, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm } = launcher;
 // How a rewritten .cmd and a rewritten .ps1 name `file`, from the directory
 // `dir` of the script: by a path from there (both are on one drive here).
 const cmdAt = (dir, file) => `%~dp0${path.relative(dir, file)}`;
-const ps1At = (dir, file) => `[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '${path.relative(dir, file)}'))`;
-const { CACHE_ENV, RECORD, cacheRoot, commandsDir, readsRecord, ensureCommands, commandsInUse, sweepCommands, bunxPath, bunShim, retargetNpmTo } = launcher;
+const ps1At = (dir, file) => `(Join-Path $PSScriptRoot ${psText(path.relative(dir, file))})`;
+// The line of a rewritten .cmd that starts `file` (as the script names it):
+// it leaves the batch file first, after setting the root variable to `root`
+// where the binary needs that.
+const cmdStart = (file, root) => `@${root === undefined ? "" : `SET "PKG_ROOT=${root}" & `}${CMD_LEAVE}"${file}" %*`;
+const { CACHE_ENV, RECORD, BUN_COMMANDS, cachePlace, cacheRoot, commandsAt, commandsDir, cachedAt, readsRecord, sameBytes, ensureCommands, commandsInUse, sweepCommands, bunxPath, bunShim, retargetNpmTo, splitPaths } = launcher;
 const forward = (p) => p.split("\\").join("/");
 
 // Scripts shaped as pnpm writes them with @zkochan/cmd-shim: the sh script,
@@ -667,6 +723,7 @@ function pnpmInstall({ layout = "11", runtime = "bun", asGiven = false } = {}) {
   fs.mkdirSync(bin, { recursive: true });
   const nodePath = layout === "11" ? null : isWindows ? "C:\\np\\one;C:\\np\\two" : "/np/one:/np/two";
   const shims = {};
+  const shimTargets = {};
   for (const command of ["tool", "tool-alias"]) {
     const target = path.join(global, "pkg", "rustify", command);
     const rel = forward(path.relative(bin, target));
@@ -675,6 +732,7 @@ function pnpmInstall({ layout = "11", runtime = "bun", asGiven = false } = {}) {
     fs.writeFileSync(`${shim}.cmd`, pnpmCmd(rel, nodePath));
     fs.writeFileSync(`${shim}.ps1`, pnpmPs1(rel, nodePath));
     shims[command] = shim;
+    shimTargets[command] = target;
   }
   // Another package's command, in the same directory.
   fs.writeFileSync(path.join(bin, "other"), pnpmSh("../elsewhere/other/cli.js", { marker: forward(path.join(home, "elsewhere", "other", "cli.js")) }), { mode: 0o755 });
@@ -684,7 +742,7 @@ function pnpmInstall({ layout = "11", runtime = "bun", asGiven = false } = {}) {
   const cwd = path.join(dir, "work");
   fs.mkdirSync(userHome);
   fs.mkdirSync(cwd);
-  return { dir, home, bin, root, platform, standIn, shims, printer, cwd, userHome, storeTop: path.dirname(store), launcher: path.join(root, "rustify", "tool"), nodePath };
+  return { dir, home, bin, root, platform, standIn, shims, shimTargets, printer, cwd, userHome, storeTop: path.dirname(store), launcher: path.join(root, "rustify", "tool"), nodePath };
 }
 
 const PKG = { name: "pkg", version: "1.0.0" };
@@ -760,110 +818,201 @@ test("a rewritten script is a short cut to the binary, with the root variable se
   const own = pnpmSh("../x/rustify/tool", { marker: "/s/l", nodePath: "/np" });
   const sh = pnpmScript("sh", { ...parts, original: own });
   // The short cut: only where the file can be started, and before anything of pnpm's.
-  const shortCut = `if [ -x '/s/it'\\''s/tool' ]; then\n  PKG_ROOT='/s/it'\\''s'\n  export PKG_ROOT\n  exec '/s/it'\\''s/tool' "$@"\nfi\n`;
+  const shortCut = `if [ -x '/s/it'\\''s/tool' ]; then\n  PKG_ROOT='/s/it'\\''s'\n  export PKG_ROOT\n  exec '/s/it'\\''s/tool' "$@"\nfi\n# ${END_MARK}\n`;
   assert.match(sh, /^#!\/bin\/sh\n# pnpm's command, with a short cut in front/);
-  assert.ok(sh.includes(`# ${PNPM_MARK}/s/l\n${shortCut}`), sh);
+  assert.ok(sh.includes(`# ${PNPM_MARK}/s/l\n# ${FILE_MARK}/s/it's/tool\n${shortCut}`), sh);
   // Then pnpm's script as it was, but for its #! line and its marker.
   const rest = own.replace("#!/bin/sh\n", "").replace("# cmd-shim-target=/s/l\n", "");
   assert.ok(rest.includes("NODE_PATH") && rest.includes('exec bun  "$basedir/../x/rustify/tool" "$@"'));
   assert.ok(sh.endsWith(shortCut + rest), sh);
   assert.ok(!sh.includes("cmd-shim-target"), "pnpm's own marker goes, so that pnpm writes its script again on the next install");
   assert.ok(sh.indexOf("NODE_PATH") > sh.indexOf(shortCut), "the binary is started before pnpm's NODE_PATH is set");
+  // A second file, for where the first is out of reach: under pnpm on Linux
+  // and macOS the platform package's binary, as launcher v4 started it.
+  const two = pnpmScript("sh", { ...parts, second: "/store/pkg-linux-x64/bin/tool", original: own });
+  assert.ok(
+    two.includes(
+      `  exec '/s/it'\\''s/tool' "$@"\nelif [ -x '/store/pkg-linux-x64/bin/tool' ]; then\n  PKG_ROOT='/s/it'\\''s'\n  export PKG_ROOT\n  exec '/store/pkg-linux-x64/bin/tool' "$@"\nfi\n# ${END_MARK}\n`,
+    ),
+    two,
+  );
+  assert.equal(two.replace(/^elif [\s\S]*?(?=^fi$)/m, ""), sh, "and nothing else differs");
 
   const ownCmd = pnpmCmd("../x/rustify/tool", "C:\\np");
   const cmd = pnpmScript("cmd", { ...parts, binary: "C:\\100%\\tool.exe", root: "C:\\100%", original: ownCmd });
+  const doubled = (text) => text.split("%").join("%%");
   // cmd.exe opens a batch file anew for every command, at the place it had
   // reached. The one that started the launcher is in the middle of pnpm's
   // script, at its end at the latest, and goes on from there in this one:
-  // nothing but empty lines up to there, and there the end.
+  // nothing but empty lines up to there, and CMD_SLACK bytes further for a
+  // script of another version, which was that much longer; and there the end.
   const first = "@GOTO cut_rustify\r\n";
-  const end = Buffer.byteLength(ownCmd);
+  const end = Buffer.byteLength(ownCmd) + CMD_SLACK;
+  assert.ok(CMD_SLACK >= 256 && CMD_SLACK % 2 === 0);
   assert.ok(cmd.startsWith(first), cmd);
-  assert.match(cmd.slice(first.length, end), /^[ \r\n]+$/, "nothing between the first line and where pnpm's script ended");
+  assert.match(cmd.slice(first.length, end), /^[ \r\n]+$/, "nothing between the first line and where pnpm's script ended, or one that much longer");
   assert.ok(cmd.slice(end).startsWith("@EXIT /B %ERRORLEVEL%\r\n:cut_rustify\r\n@REM pnpm's command, with a short cut in front"), cmd.slice(end));
-  // The short cut is taken only where the binary is there, and the package too.
+  // The short cut is taken only where the binary is there, and the package
+  // too. Its last line sets the root variable, leaves the batch file and
+  // starts the binary: cmd.exe does not read this file again once the
+  // command has ended, when it may be another version's.
   assert.ok(
     cmd.endsWith(
-      `@REM ${PNPM_MARK}/s/l\r\n@IF NOT EXIST "C:\\100%%\\tool.exe" GOTO own_rustify\r\n@IF NOT EXIST "C:\\100%%\\package.json" GOTO own_rustify\r\n` +
-        `@SETLOCAL\r\n@SET "PKG_ROOT=C:\\100%%"\r\n@"C:\\100%%\\tool.exe" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:own_rustify\r\n${ownCmd}`,
+      `@REM ${PNPM_MARK}/s/l\r\n@REM ${doubled(fileMark("C:\\100%\\tool.exe"))}\r\n@IF NOT EXIST "C:\\100%%\\tool.exe" GOTO own_rustify\r\n@IF NOT EXIST "C:\\100%%\\package.json" GOTO own_rustify\r\n` +
+        `@SET "PKG_ROOT=C:\\100%%" & GOTO #_undefined_# 2>NUL || TITLE %COMSPEC% & "C:\\100%%\\tool.exe" %*\r\n:own_rustify\r\n${ownCmd}`,
     ),
     cmd,
   );
-  // No line of the short cut is echoed or changes the echo setting, and %* is outside any parentheses.
+  assert.equal(CMD_LEAVE, "GOTO #_undefined_# 2>NUL || TITLE %COMSPEC% & ", "npm's own way of leaving a batch file, to the letter");
+  // No line of the short cut is echoed or changes the echo setting, %* is
+  // outside any parentheses, and it is the last thing on the one line that
+  // starts anything: nothing of the script can end up among the arguments,
+  // and no line follows that cmd.exe would have to come back for.
   const front = cmd.slice(0, cmd.indexOf(":own_rustify")).split("\r\n").filter((line) => line.trim() && !line.startsWith(":"));
   assert.ok(front.every((line) => line.startsWith("@")) && !/ECHO/i.test(front.join("")) && !/[()]/.test(front.join("")), front.join("\n"));
-  // The end is where the old script's was, to the byte, whatever its length
-  // (a path outside ASCII counts by its bytes), and not before the first line's.
+  assert.deepEqual(front.filter((line) => line.includes("%*")).map((line) => line.endsWith('" %*')), [true], front.join("\n"));
+  assert.ok(front[front.length - 1].endsWith('" %*'), "the line that starts the binary is the short cut's last");
+  // A binary that reads the record of its commands directory needs no
+  // variable: the script then sets none, which would stay set in a command
+  // prompt afterwards.
+  const quiet = pnpmScript("cmd", { ...parts, binary: "C:\\100%\\tool.exe", root: "C:\\100%", original: ownCmd, needsRoot: false });
+  assert.ok(quiet.includes(`GOTO own_rustify\r\n@GOTO #_undefined_# 2>NUL || TITLE %COMSPEC% & "C:\\100%%\\tool.exe" %*\r\n:own_rustify\r\n`) && !/@SET /.test(quiet.slice(0, quiet.indexOf(":own_rustify"))), quiet);
+  // The end is where the old script's was and CMD_SLACK bytes on, to the
+  // byte, whatever its length (a path outside ASCII counts by its bytes),
+  // and not before the first line's.
   for (const original of ["", "x", "@bun x %*\r\n", `${ownCmd} `, ownCmd.replace("np", "ñþ→")]) {
     const text = Buffer.from(pnpmScript("cmd", { ...parts, original }));
-    const at = Math.max(Buffer.byteLength(original), first.length);
+    const at = Math.max(Buffer.byteLength(original), first.length) + CMD_SLACK;
     assert.equal(text.subarray(at, at + 23).toString(), "@EXIT /B %ERRORLEVEL%\r\n", JSON.stringify(original.slice(0, 20)));
     assert.match(text.subarray(first.length, at).toString(), /^[ \r\n]*$/);
   }
 
   const ownPs1 = pnpmPs1("../x/rustify/tool", "/np");
   const ps1 = pnpmScript("ps1", { ...parts, original: ownPs1 });
+  const found = "$rustify_binary -and (Test-Path -LiteralPath $rustify_binary -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $rustify_root 'package.json') -PathType Leaf)";
   assert.match(ps1, /^#!\/usr\/bin\/env pwsh\n# pnpm's command/);
-  assert.ok(
-    ps1.includes(
-      `# ${PNPM_MARK}/s/l\n$rustify_binary = '/s/it''s/tool'\n$rustify_root = '/s/it''s'\n` +
-        "if ((Test-Path -LiteralPath $rustify_binary -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $rustify_root 'package.json') -PathType Leaf)) {\n",
-    ),
-    ps1,
-  );
+  assert.ok(ps1.includes(`# ${PNPM_MARK}/s/l\n# ${FILE_MARK}/s/it's/tool\n$rustify_binary = '/s/it''s/tool'\n$rustify_root = '/s/it''s'\nif (${found}) {\n`), ps1);
   assert.ok(ps1.includes("      & $rustify_binary $args\n") && ps1.includes("      $input | & $rustify_binary $args\n"));
-  assert.ok(ps1.includes("  [Environment]::SetEnvironmentVariable('PKG_ROOT', $rustify_root)\n"));
-  assert.ok(ps1.includes("    [Environment]::SetEnvironmentVariable('PKG_ROOT', $rustify_before)\n"), "and put back afterwards");
-  assert.ok(ps1.endsWith(`  exit $rustify_ret\n}\n${ownPs1.replace("#!/usr/bin/env pwsh\n", "")}`), ps1);
+  assert.ok(ps1.includes("  $rustify_before = $env:PKG_ROOT\n  $env:PKG_ROOT = $rustify_root\n"));
+  assert.ok(ps1.includes("  } finally {\n    $env:PKG_ROOT = $rustify_before\n  }\n"), "and put back afterwards");
+  assert.ok(ps1.endsWith(`  exit $rustify_ret\n}\n# ${END_MARK}\n${ownPs1.replace("#!/usr/bin/env pwsh\n", "")}`), ps1);
+  // Cmdlets and variables only: where scripts are held to PowerShell's
+  // constrained language, a method of a .NET type is refused.
+  assert.ok(!/\]::|\.\w+\(/.test(ps1.slice(0, ps1.indexOf(`# ${END_MARK}`))), ps1);
 
-  // Written by the launcher, a .cmd and a .ps1 name the binary and the
-  // package from the script's own directory, as the package managers' own
-  // scripts do: neither is read as UTF-8, and a path in full below a
-  // directory named outside ASCII would be another path to them. The sh
-  // script, which is read as it is written, keeps the path in full.
-  const dir = path.resolve("/users/王 100%/npm");
-  const placed = { ...parts, binary: path.resolve("/users/王 100%/.cache/pkg/bin/1.0.0/commands-0123456789ab/tool.exe"), root: path.join(dir, "node_modules", "pkg"), launcher: path.join(dir, "node_modules", "pkg", "rustify", "tool"), scriptDir: dir };
-  const [toBinary, toRoot] = [path.join("..", ".cache", "pkg", "bin", "1.0.0", "commands-0123456789ab", "tool.exe"), path.join("node_modules", "pkg")];
-  const placedCmd = pnpmScript("cmd", { ...placed, original: ownCmd });
-  const doubled = (text) => text.split("%").join("%%");
-  // First from the script's directory; then, where that finds no binary or no
-  // package (a script reached through a link), by the path in full; then pnpm's own.
+  // How a .cmd and a .ps1 name the binary and the package. Neither is read
+  // as UTF-8, so nothing outside ASCII may be in them; and no path may go
+  // up from the script's directory further than the package manager's own
+  // script does, where a link would lead it elsewhere. The binary in the
+  // user's cache: below the directory that USERPROFILE names when the script
+  // runs. The package: from the script's own directory.
+  const dir = path.resolve("/users/Paweł’s 王 100%/npm");
+  const placed = { ...parts, binary: path.resolve("/users/Paweł’s 王 100%/.cache/pkg/bin/1.0.0/commands-0123456789ab/tool.exe"), root: path.join(dir, "node_modules", "pkg"), launcher: path.join(dir, "node_modules", "pkg", "rustify", "tool") };
+  const below = ".cache\\pkg\\bin\\1.0.0\\commands-0123456789ab\\tool.exe";
+  const at = { variable: "USERPROFILE", below };
+  const toRoot = path.join("node_modules", "pkg");
+  const placedCmd = pnpmScript("cmd", { ...placed, at, rootAt: { here: toRoot }, original: ownCmd });
   assert.ok(
     placedCmd.includes(
-      `@IF NOT EXIST "%~dp0${toBinary}" GOTO full_rustify\r\n@IF NOT EXIST "%~dp0${toRoot}\\package.json" GOTO full_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=%~dp0${toRoot}"\r\n@"%~dp0${toBinary}" %*\r\n@EXIT /B %ERRORLEVEL%\r\n` +
-        `:full_rustify\r\n@IF NOT EXIST "${doubled(placed.binary)}" GOTO own_rustify\r\n@IF NOT EXIST "${doubled(placed.root)}\\package.json" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${doubled(placed.root)}"\r\n@"${doubled(placed.binary)}" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:own_rustify\r\n${ownCmd}`,
+      `@IF NOT DEFINED USERPROFILE GOTO own_rustify\r\n@IF NOT EXIST "%USERPROFILE%\\${below}" GOTO own_rustify\r\n@IF NOT EXIST "%~dp0${toRoot}\\package.json" GOTO own_rustify\r\n` +
+        `@SET "PKG_ROOT=%~dp0${toRoot}" & ${CMD_LEAVE}"%USERPROFILE%\\${below}" %*\r\n:own_rustify\r\n${ownCmd}`,
     ),
     placedCmd,
   );
-  const placedPs1 = pnpmScript("ps1", { ...placed, original: ownPs1 });
-  const found = "(Test-Path -LiteralPath $rustify_binary -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $rustify_root 'package.json') -PathType Leaf)";
+  const placedPs1 = pnpmScript("ps1", { ...placed, at, rootAt: { here: toRoot }, original: ownPs1 });
   assert.ok(
     placedPs1.includes(
-      `$rustify_binary = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '${toBinary}'))\n$rustify_root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '${toRoot}'))\n` +
-        `if (-not (${found})) {\n  $rustify_binary = '${placed.binary}'\n  $rustify_root = '${placed.root}'\n}\nif (${found}) {\n`,
+      `$rustify_binary = $null\nif ($env:USERPROFILE) { $rustify_binary = Join-Path $env:USERPROFILE '${below}' }\n$rustify_root = (Join-Path $PSScriptRoot '${toRoot}')\nif (${found}) {\n`,
     ),
     placedPs1,
   );
-  // The first way is ASCII whatever the directories above are called, the
-  // line the launcher knows its own script by included: it is read the same
-  // in every code page.
+  // The sh script (Git Bash on Windows) names it in full: a shell reads the
+  // script as it is written, and a path in full has no `..`.
+  const placedSh = pnpmScript("sh", { ...placed, at, original: own });
+  assert.ok(placedSh.includes(`if [ -x '${forward(placed.binary)}' ]; then\n`) && placedSh.includes(`  exec '${forward(placed.binary)}' "$@"\nfi\n`), placedSh);
+  // Everything the launcher wrote is ASCII whatever the directories are
+  // called, the lines it knows its own script by included: it is read the
+  // same in every code page.
   const mark = scriptMark(placed.launcher);
-  assert.match(mark, /^rustify-launcher=[\x20-\x7e]+\\u\{738b\} 100%[\x20-\x7e]+\/rustify\/tool$/);
-  for (const [text, until] of [[placedCmd, ":full_rustify"], [placedPs1, "if (-not"]]) assert.match(text.slice(0, text.indexOf(until)), /^[\x09\x0a\x0d\x20-\x7e]+$/, "ASCII only");
-  assert.ok(placedCmd.includes(`@REM ${doubled(mark)}\r\n`) && placedPs1.includes(`# ${mark}\n`));
+  assert.match(mark, /^rustify-launcher=[\x20-\x7e]+Pawe\\u\{142\}\\u\{2019\}s \\u\{738b\} 100%[\x20-\x7e]+\/rustify\/tool$/);
+  for (const [text, until] of [[placedCmd, ":own_rustify"], [placedPs1, `# ${END_MARK}`]]) assert.match(text.slice(0, text.indexOf(until)), /^[\x09\x0a\x0d\x20-\x7e]+$/, "ASCII only");
+  assert.ok(placedCmd.includes(`@REM ${doubled(mark)}\r\n@REM ${doubled(fileMark(placed.binary))}\r\n`) && placedPs1.includes(`# ${mark}\n# ${fileMark(placed.binary)}\n`));
+  // A path in full: a .ps1 holds it by the numbers of its letters, so that
+  // no byte of it can be read as a quote that ends the text (ł is C5 82 in
+  // UTF-8, and 82 is ‚ in the code pages 1250 to 1258; ’ ends a text in
+  // every PowerShell); a .cmd as it is.
+  const fullPs1 = pnpmScript("ps1", { ...placed, original: ownPs1 });
+  assert.match(fullPs1.slice(0, fullPs1.indexOf(`# ${END_MARK}`)), /^[\x09\x0a\x0d\x20-\x7e]+$/, "ASCII only");
+  assert.ok(fullPs1.includes(`$rustify_binary = ${psText(placed.binary)}\n$rustify_root = ${psText(placed.root)}\nif (${found}) {\n`), fullPs1);
+  assert.equal(psText("C:\\Users\\Paweł’s\\it's"), "('C:\\Users\\Pawe' + [char]0x142 + [char]0x2019 + 's\\it''s')");
+  assert.equal(psText("plain"), "'plain'");
+  assert.equal(psText(""), "''");
+  assert.equal(psText("łódź"), "('' + [char]0x142 + [char]0xf3 + 'd' + [char]0x17a)", "a text first, so that the sum is one");
+  assert.equal(psText("a😀\t"), "('a' + [char]0xd83d + [char]0xde00 + [char]0x9)", "by UTF-16 units, as PowerShell holds text");
+  const fullCmd = pnpmScript("cmd", { ...placed, original: ownCmd });
+  assert.ok(fullCmd.includes(`@IF NOT EXIST "${doubled(placed.binary)}" GOTO own_rustify\r\n@IF NOT EXIST "${doubled(placed.root)}\\package.json" GOTO own_rustify\r\n${cmdStart(doubled(placed.binary), doubled(placed.root))}\r\n`), fullCmd);
   assert.ok(pnpmScript("sh", { ...placed, original: own }).includes(`  exec '${forward(placed.binary)}' "$@"\nfi\n`));
-  // Where no path leads there from the script (another drive on Windows), the path in full.
   assert.equal(scriptMark("/s/l"), `${PNPM_MARK}/s/l`);
+  // The file a rewritten script starts first is read back from it, whatever
+  // its name holds, and so is the package manager's own script below.
+  for (const [format, text] of [["cmd", placedCmd], ["ps1", placedPs1], ["sh", placedSh], ["cmd", fullCmd], ["ps1", fullPs1]]) {
+    assert.equal(scriptFile(text, format), isWindows ? forward(placed.binary) : placed.binary, format);
+  }
+  if (!isWindows) assert.equal(scriptFile(pnpmScript("sh", { ...parts, binary: "/a\\u{41}b/\\tool", original: own }), "sh"), "/a\\u{41}b/\\tool", "a backslash in a name comes back as it was");
+  assert.equal(scriptFile(own, "sh"), null);
+  assert.equal(scriptOwn(sh, "sh"), rest);
+  assert.equal(scriptOwn(cmd, "cmd"), ownCmd);
+  assert.equal(scriptOwn(ps1, "ps1"), ownPs1.replace("#!/usr/bin/env pwsh\n", ""));
+  assert.equal(scriptOwn(own, "sh"), null);
+  // Written again from what is below the short cut, a script is the same.
+  assert.equal(pnpmScript("sh", { ...parts, rest: scriptOwn(sh, "sh") }), sh);
 
   // npm's scripts on Windows get the same, under npm's name.
   assert.match(pnpmScript("cmd", { ...parts, original: ownCmd, manager: "npm" }), /\r\n:cut_rustify\r\n@REM npm's command, with a short cut in front/);
   // Rewritten scripts are not taken for the package manager's own again.
   for (const [format, text] of [["sh", sh], ["cmd", cmd], ["ps1", ps1]]) assert.equal(pnpmScriptTarget(text, path.resolve("/pnpm-home/bin"), format), null, format);
   // With nothing to go on with, a missing binary is said, not passed over.
-  assert.ok(pnpmScript("sh", parts).endsWith(`fi\necho '/s/it'\\''s/tool is missing. Install the package again.' >&2\nexit 127\n`));
+  assert.ok(pnpmScript("sh", parts).endsWith(`fi\n# ${END_MARK}\necho '/s/it'\\''s/tool is missing. Install the package again.' >&2\nexit 127\n`));
   assert.ok(pnpmScript("cmd", parts).endsWith(":own_rustify\r\n@ECHO /s/it's/tool is missing. Install the package again. 1>&2\r\n@EXIT /B 127\r\n"));
-  assert.ok(pnpmScript("ps1", parts).endsWith("}\n[Console]::Error.WriteLine('/s/it''s/tool is missing. Install the package again.')\nexit 127\n"));
+  assert.ok(pnpmScript("ps1", parts).endsWith(`}\n# ${END_MARK}\nWrite-Error -Message '/s/it''s/tool is missing. Install the package again.'\nexit 127\n`));
 });
+
+// How far a script may go up from its own directory to name a file: no
+// further than the package manager's own script does to reach the launcher.
+// Windows takes `..` off a path by the letters, before it follows a link: a
+// script reached through a link (the node directory of nvm-windows) would
+// otherwise look in a place that may be anybody's.
+test("a script names a file from its own directory only where that goes up no further than the package manager's own script does", () => {
+  const w = path.win32;
+  assert.equal(climbOf(path.join("node_modules", "pkg", "rustify", "tool")), 0, "npm, a global install");
+  assert.equal(climbOf(path.join("..", "pkg", "rustify", "tool")), 1, "from a node_modules/.bin");
+  assert.equal(climbOf(path.join("..", "..", "x")), 2);
+  assert.equal(climbOf(path.resolve("/in/full")), -1, "a path in full goes nowhere from the script");
+  assert.equal(climbOf(""), -1);
+  const top = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-")));
+  try {
+    const prefix = path.join(top, "roaming", "npm");
+    const cache = path.join(top, ".cache", "pkg", "tool.exe");
+    const inside = path.join(prefix, "node_modules", "pkg", "x.exe");
+    for (const file of [cache, inside]) {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, "x");
+    }
+    assert.deepEqual(hereAt(prefix, inside, 0), { here: path.join("node_modules", "pkg", "x.exe") }, "below the script's directory: always");
+    assert.equal(hereAt(prefix, cache, 0), null, "the user's cache is two directories up from npm's prefix: not from a script that goes up none");
+    assert.equal(hereAt(prefix, cache, 1), null);
+    assert.deepEqual(hereAt(prefix, cache, 2), { here: path.join("..", "..", ".cache", "pkg", "tool.exe") });
+    assert.equal(hereAt(prefix, inside, -1), null, "the package manager names the launcher in full: so does the script");
+    assert.equal(hereAt(prefix, prefix, 3), null);
+    // The case that must not come back: npm's prefix reached through a link
+    // whose own place is higher up than the real directory. Three directories
+    // up from the link is not the user's directory any more.
+    assert.equal(w.resolve("C:\\Program Files\\nodejs", "..\\..\\..\\..\\.cache\\pkg\\tool.exe"), "C:\\.cache\\pkg\\tool.exe", "where such a path from nvm-windows' link would lead");
+  } finally {
+    fs.rmSync(top, { recursive: true, force: true });
+  }
+});
+
 
 // The short cut works as a shell runs it: the binary where it is there, with
 // the root variable; where it is gone, the package manager's own script.
@@ -938,19 +1087,32 @@ for (const layout of ["11", "10"]) {
           assert.equal(path.basename(file), windows ? `${command}.exe` : command, "the file is named as the command is");
           const launcherPath = forward(fs.realpathSync(path.join(p.root, "rustify", command)));
           const sh = fs.readFileSync(p.shims[command], "utf8");
-          assert.ok(sh.includes(`# ${PNPM_MARK}${launcherPath}\nif [ -x '${forward(file)}' ]; then\n  PKG_ROOT='${p.root}'\n  export PKG_ROOT\n  exec '${forward(file)}' "$@"\nfi\n`), sh);
-          assert.ok(sh.endsWith(`fi\n${before[command].replace("#!/bin/sh\n", "").replace(/# cmd-shim-target=.*\n/, "")}`), "pnpm's own script goes on below the short cut");
+          assert.ok(sh.includes(`# ${PNPM_MARK}${launcherPath}\n# ${fileMark(file)}\nif [ -x '${forward(file)}' ]; then\n  PKG_ROOT='${p.root}'\n  export PKG_ROOT\n  exec '${forward(file)}' "$@"\nfi\n# ${END_MARK}\n`), sh);
+          assert.ok(sh.endsWith(`fi\n# ${END_MARK}\n${before[command].replace("#!/bin/sh\n", "").replace(/# cmd-shim-target=.*\n/, "")}`), "pnpm's own script goes on below the short cut");
           assert.ok(!sh.includes("cmd-shim-target"), "without the line pnpm takes a script for up to date by");
           assert.equal((fs.statSync(p.shims[command]).mode & 0o111) !== 0 || isWindows, true, "the script stays executable");
           const cmd = fs.readFileSync(`${p.shims[command]}.cmd`, "utf8");
           const ps1 = fs.readFileSync(`${p.shims[command]}.ps1`, "utf8");
           if (windows) {
-            const [fileAt, rootAt] = [cmdAt(p.bin, file), cmdAt(p.bin, p.root)];
-            assert.ok(cmd.includes(`@IF NOT EXIST "${fileAt}" GOTO full_rustify\r\n@IF NOT EXIST "${rootAt}\\package.json" GOTO full_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${rootAt}"\r\n@"${fileAt}" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:full_rustify\r\n`), cmd);
-            assert.ok(cmd.includes(`:full_rustify\r\n@IF NOT EXIST "${file}" GOTO own_rustify\r\n@IF NOT EXIST "${p.root}\\package.json" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${p.root}"\r\n@"${file}" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:own_rustify\r\n`), cmd);
+            // The package as pnpm's own script names the launcher: from the
+            // script's directory, up as far as that script goes. The binary in
+            // the user's cache is further up than that: in full, as the
+            // script cannot be trusted to reach it by `..` (a link on the way
+            // would lead it elsewhere).
+            const named = path.relative(p.bin, path.join(path.dirname(path.dirname(p.shimTargets[command]))));
+            const rootAt = `%~dp0${named}`;
+            assert.ok(
+              cmd.includes(`@IF NOT EXIST "${file}" GOTO own_rustify\r\n@IF NOT EXIST "${rootAt}\\package.json" GOTO own_rustify\r\n${cmdStart(file, rootAt)}\r\n:own_rustify\r\n`),
+              cmd,
+            );
+            assert.ok(!cmd.includes("..") || named.startsWith(".."), "nothing goes up further than pnpm's own script");
             assert.ok(cmd.endsWith(`:own_rustify\r\n${before[`${command}.cmd`]}`), "pnpm's own .cmd goes on below");
-            assert.equal(Buffer.from(cmd).subarray(Buffer.byteLength(before[`${command}.cmd`])).toString().slice(0, 23), "@EXIT /B %ERRORLEVEL%\r\n", "and a cmd.exe that was running pnpm's .cmd finds the end where that script's was");
-            assert.ok(ps1.includes(`$rustify_binary = ${ps1At(p.bin, file)}\n$rustify_root = ${ps1At(p.bin, p.root)}\nif (-not (`) && ps1.includes(`)) {\n  $rustify_binary = '${file}'\n  $rustify_root = '${p.root}'\n}\nif ((Test-Path `) && ps1.includes("      & $rustify_binary $args\n"), ps1);
+            assert.equal(
+              Buffer.from(cmd).subarray(Buffer.byteLength(before[`${command}.cmd`]) + CMD_SLACK).toString().slice(0, 23),
+              "@EXIT /B %ERRORLEVEL%\r\n",
+              "and a cmd.exe that was running pnpm's .cmd finds the end where that script's was, or a longer one's",
+            );
+            assert.ok(ps1.includes(`$rustify_binary = ${psText(file)}\n$rustify_root = (Join-Path $PSScriptRoot ${psText(named)})\nif ($rustify_binary -and (Test-Path `) && ps1.includes("      & $rustify_binary $args\n"), ps1);
             assert.ok(ps1.endsWith(before[`${command}.ps1`].replace("#!/usr/bin/env pwsh\n", "")));
           } else {
             assert.equal(cmd, before[`${command}.cmd`], "a .cmd is only rewritten on Windows");
@@ -985,8 +1147,10 @@ test("on Windows a .cmd of pnpm's that starts this launcher is rewritten on its 
     for (const command of ["tool", "tool-alias", "other"]) fs.rmSync(path.join(p.bin, command), { force: true });
     const found = retargetPnpm({ dirs: [p.bin], binDir: path.join(p.root, "rustify"), bins: { tool: "tool" }, self: fs.realpathSync(p.launcher), binaryFor: () => p.standIn, rootName: "PKG_ROOT", root: p.root, windows: true });
     assert.equal(found, true);
-    assert.ok(fs.readFileSync(`${p.shims.tool}.cmd`, "utf8").includes(`\r\n@"${cmdAt(p.bin, p.standIn)}" %*\r\n`));
-    assert.ok(fs.readFileSync(`${p.shims.tool}.ps1`, "utf8").includes(`$rustify_binary = ${ps1At(p.bin, p.standIn)}\n`));
+    // (pnpm's store is two directories up from PNPM_HOME/bin, and pnpm's own
+    // script goes up one: the binary is named in full.)
+    assert.ok(fs.readFileSync(`${p.shims.tool}.cmd`, "utf8").includes(` & ${CMD_LEAVE}"${p.standIn}" %*\r\n:own_rustify\r\n`));
+    assert.ok(fs.readFileSync(`${p.shims.tool}.ps1`, "utf8").includes(`$rustify_binary = ${psText(p.standIn)}\n`));
     assert.ok(!fs.existsSync(p.shims.tool), "and no sh script is made up");
   } finally {
     fs.rmSync(p.dir, { recursive: true, force: true });
@@ -1022,15 +1186,33 @@ test("a launcher pnpm's scripts do not start is not pnpm's command; a command th
 // points the script at the binary and starts it; the next run starts the
 // binary from the script alone.
 // The file a rewritten script starts first, as the system names it (in small
-// letters): a .cmd and a .ps1 name it from their own directory, an sh script
-// in full.
-function startedBy(script) {
+// letters), read from the line that starts it: a .cmd and a .ps1 name it from
+// their own directory, by a variable of the environment `env` as the script
+// runs, or in full; an sh script by a variable or in full.
+function startedBy(script, env = {}) {
   const text = fs.readFileSync(script, "utf8");
   const here = path.dirname(script);
+  const variable = (name) => {
+    const key = Object.keys(env).find((k) => k.toUpperCase() === name.toUpperCase());
+    return key === undefined ? "" : env[key];
+  };
+  // A PowerShell text as psText writes it: quoted runs and [char]0x… units.
+  const psValue = (expr) => {
+    let out = "";
+    for (const m of expr.matchAll(/'((?:[^']|'')*)'|\[char\]0x([0-9a-f]+)/g)) out += m[1] !== undefined ? m[1].split("''").join("'") : String.fromCharCode(parseInt(m[2], 16));
+    return out;
+  };
   let named;
-  if (script.endsWith(".cmd")) named = /^@"(.+)" %\*\r?$/m.exec(text)?.[1]?.replace("%~dp0", here + path.sep);
-  else if (script.endsWith(".ps1")) named = /^\$rustify_binary = \[IO\.Path\]::GetFullPath\(\(Join-Path \$PSScriptRoot '(.+)'\)\)$/m.exec(text)?.[1];
-  else named = /^ {2}exec '(.+)' "\$@"$/m.exec(text)?.[1];
+  if (script.endsWith(".cmd")) {
+    named = /& "([^"]+)" %\*\r?$/m.exec(text)?.[1]?.replace("%~dp0", here + path.sep).replace(/%(\w+)%/g, (_, name) => variable(name)).split("%%").join("%");
+  } else if (script.endsWith(".ps1")) {
+    const line = /^(?:if \(\$env:\w+\) \{ )?\$rustify_binary = (?!\$null)(.+?)(?: \})?$/m.exec(text)?.[1];
+    const joined = line && /^\(?Join-Path (\$PSScriptRoot|\$env:(\w+)) (.+?)\)?$/.exec(line);
+    named = joined ? path.join(joined[2] ? variable(joined[2]) : here, psValue(joined[3])) : line && psValue(line);
+  } else {
+    const m = /^ {2}exec (?:"\$(\w+)"\/)?'(.+)' "\$@"$/m.exec(text);
+    named = m && (m[1] ? path.join(variable(m[1]), m[2]) : m[2]);
+  }
   try {
     return named ? fs.realpathSync.native(path.resolve(here, named)).toLowerCase() : null;
   } catch {
@@ -1074,7 +1256,7 @@ test("under pnpm on Linux and macOS, the first run gives every command a file of
         // pnpm 10's own script sets NODE_PATH before it starts the launcher; the short cut starts the binary without.
         if (p.nodePath) assert.equal(/^NODE_PATH=/m.test(result.stdout), run === "first", `NODE_PATH on the ${run} run`);
         const script = fs.readFileSync(p.shims.tool, "utf8");
-        assert.ok(script.includes(`if [ -x '${file("tool")}' ]; then\n`) && script.includes(`  exec '${file("tool")}' "$@"\nfi\n`), `after the ${run} run, pnpm's script starts the file itself:\n${script}`);
+        assert.ok(script.includes(`if [ -x '${file("tool")}' ]; then\n`) && script.includes(`  exec '${file("tool")}' "$@"\nelif [ -x '${p.standIn}' ]; then\n`), `after the ${run} run, pnpm's script starts the file itself:\n${script}`);
       }
       // The directory is the user's own, with the record of the package, and
       // each command's file is the platform package's binary under another name.
@@ -1092,6 +1274,49 @@ test("under pnpm on Linux and macOS, the first run gives every command a file of
     } finally {
       fs.rmSync(p.dir, { recursive: true, force: true });
     }
+  }
+});
+
+// Launcher v4 pointed a command named as its binary at the platform
+// package's binary in pnpm's store, which every user of the install reaches,
+// with no runtime. v5 must not lose that for whoever cannot reach the cache of
+// the user who ran the command first: another user, another HOME, an image
+// copied without ~/.cache.
+test("under pnpm on Linux and macOS, where the first runner's cache is out of reach, a command named as its binary still starts it without a runtime, and a command named otherwise gets the short cut anew for the next user's cache", { skip: UNIX_PNPM }, () => {
+  const p = pnpmInstall();
+  try {
+    const other = path.join(p.dir, "other-user");
+    fs.mkdirSync(other);
+    const first = commandsDir(p.root, PKG, { HOME: p.userHome }, false).dir;
+    const second = commandsDir(p.root, PKG, { HOME: other }, false).dir;
+    assert.equal(pnpmRun(p, p.shims.tool, pnpmUser(p)).status, 0);
+    // The first runner's cache is gone, and the next user has no bun.
+    fs.rmSync(path.join(p.userHome, ".cache"), { recursive: true });
+    const theirs = withoutBun({ ...pnpmUser(p), HOME: other, USERPROFILE: other });
+    for (const run of ["first", "second"]) {
+      const result = pnpmRun(p, p.shims.tool, theirs);
+      assert.equal(result.status, 0, `the ${run} run of another user without bun: ${result.stderr}`);
+      assert.equal(result.started, p.standIn, "the platform package's binary, as under launcher v4");
+      assert.equal(fullPath(/^PKG_ROOT=(.*)$/m.exec(result.stdout)?.[1]), fs.realpathSync(p.root));
+    }
+    // A command named otherwise has no binary of its name in the store: it
+    // goes through the launcher once, which gives its script a short cut to
+    // this user's cache. (Before, a script that carried the mark was never
+    // written again, and such a command ran through the launcher for good.)
+    const users = pnpmUser(p, { HOME: other, USERPROFILE: other });
+    const once = pnpmRun(p, p.shims["tool-alias"], users);
+    assert.equal(once.status, 0, once.stderr);
+    const script = fs.readFileSync(p.shims["tool-alias"], "utf8");
+    assert.ok(script.includes(`# ${FILE_MARK}${path.join(second, "tool-alias")}\n`) && !script.includes(first), script);
+    assert.equal(script.split(END_MARK).length, 2, "one short cut, over pnpm's own script");
+    const next = pnpmRun(p, p.shims["tool-alias"], withoutBun(users));
+    assert.equal(next.status, 0, next.stderr);
+    assert.equal(next.started, path.join(second, "tool-alias"), "the next run starts it from this user's cache, without bun");
+    // And where the file the script names is there, it is left alone.
+    assert.equal(pnpmRun(p, p.shims["tool-alias"], pnpmUser(p)).status, 0);
+    assert.equal(fs.readFileSync(p.shims["tool-alias"], "utf8"), script, "a short cut whose file is there stays as it is");
+  } finally {
+    fs.rmSync(p.dir, { recursive: true, force: true });
   }
 });
 
@@ -1215,17 +1440,24 @@ test("under pnpm on Windows, the first run copies the binary to the commands dir
       assert.equal(result.stdout.match(/^OWN=mine\r?$/gm)?.length, 1, `the ${which} run reached the binary, once:\n${result.stdout}`);
       assert.equal(result.stderr, "", `and cmd.exe had nothing to say after the ${which} run`);
       assert.equal(fullPath(/^PKG_ROOT=(.*?)\r?$/m.exec(result.stdout)?.[1]), fs.realpathSync.native(p.root));
-      assert.equal(startedBy(`${p.shims.tool}.cmd`), fold(file("tool")), `after the ${which} run, pnpm's .cmd starts the command's file:\n${fs.readFileSync(`${p.shims.tool}.cmd`, "utf8")}`);
+      assert.equal(startedBy(`${p.shims.tool}.cmd`, env), fold(file("tool")), `after the ${which} run, pnpm's .cmd starts the command's file:\n${fs.readFileSync(`${p.shims.tool}.cmd`, "utf8")}`);
     }
-    assert.equal(startedBy(`${p.shims.tool}.ps1`), fold(file("tool")), "and so does its .ps1");
-    assert.equal(startedBy(p.shims.tool), fold(file("tool")), "and its sh script");
+    assert.equal(startedBy(`${p.shims.tool}.ps1`, env), fold(file("tool")), "and so does its .ps1");
+    assert.equal(startedBy(p.shims.tool, env), fold(file("tool")), "and its sh script");
+    // The .cmd and .ps1 by USERPROFILE, which the cache was found by, as the
+    // script runs; the sh script in full. No `..` in any of the three.
+    for (const script of [`${p.shims.tool}.cmd`, `${p.shims.tool}.ps1`, p.shims.tool]) {
+      const text = fs.readFileSync(script, "utf8");
+      const front = text.slice(0, text.indexOf(script.endsWith(".cmd") ? ":own_rustify" : END_MARK));
+      assert.ok((script === p.shims.tool || /USERPROFILE/.test(front)) && !front.split(/[\\/]/).includes(".."), front);
+    }
     // No JavaScript runtime is in the way any more: the command starts where none is to be found.
     const bare = spawnSync(`"${p.shims.tool}.cmd"`, [`"${p.printer}"`], { cwd: p.cwd, env: withoutBun(env), encoding: "utf8", shell: true });
     assert.equal(bare.status, 0, `without bun in PATH: ${bare.error || ""}${bare.stderr}`);
     assert.equal(bare.stdout.match(/^OWN=mine\r?$/gm)?.length, 1, bare.stdout);
     // The other command was rewired too, to a file of its own name, which is
     // a second name for the first one's copy; neither is one of pnpm's files.
-    assert.equal(startedBy(`${p.shims["tool-alias"]}.cmd`), fold(file("tool-alias")));
+    assert.equal(startedBy(`${p.shims["tool-alias"]}.cmd`, env), fold(file("tool-alias")));
     assert.deepEqual(fs.readdirSync(dir).sort(), [RECORD, "tool-alias.exe", "tool.exe"].sort());
     const [tool, alias, packaged] = [file("tool"), file("tool-alias"), p.standIn].map((f) => fs.statSync(f, { bigint: true }));
     assert.equal(tool.ino, alias.ino, "the two commands are one file");
@@ -1282,23 +1514,33 @@ test("under node, the binary gets the user's environment, which holds no .env fi
 
 // ─────────────────────────── the commands directory ──────────────────────────
 
-test("the cache is the first of RUSTIFY_CACHE_DIR, XDG_CACHE_HOME, HOME/.cache and, on Windows, USERPROFILE\\.cache and LOCALAPPDATA that is an absolute path; else there is none", () => {
+test("the cache is the first of RUSTIFY_CACHE_DIR, XDG_CACHE_HOME and HOME/.cache, on Windows of RUSTIFY_CACHE_DIR, XDG_CACHE_HOME, USERPROFILE\\.cache, LOCALAPPDATA and HOME\\.cache, that is an absolute path; else there is none", () => {
   for (const [p, windows, abs] of [[path.posix, false, (s) => `/${s}`], [path.win32, true, (s) => `C:\\${s}`]]) {
     const all = { [CACHE_ENV]: abs("override"), XDG_CACHE_HOME: abs("xdg"), HOME: abs("home"), USERPROFILE: abs("profile"), LOCALAPPDATA: abs("local") };
     const without = (...names) => Object.fromEntries(Object.entries(all).filter(([name]) => !names.includes(name)));
     const root = (env) => cacheRoot(env, windows, p);
     assert.equal(root(all), abs("override"));
     assert.equal(root(without(CACHE_ENV)), abs("xdg"));
-    assert.equal(root(without(CACHE_ENV, "XDG_CACHE_HOME")), p.join(abs("home"), ".cache"));
+    // Windows sets no HOME of its own: a shell does (Git for Windows from
+    // HOMEDRIVE, in a domain often a network drive), and the shell of the
+    // first run must not decide where commands are kept. HOME comes last there.
+    assert.equal(root(without(CACHE_ENV, "XDG_CACHE_HOME")), windows ? p.join(abs("profile"), ".cache") : p.join(abs("home"), ".cache"));
+    assert.equal(root(without(CACHE_ENV, "XDG_CACHE_HOME", "USERPROFILE")), windows ? abs("local") : p.join(abs("home"), ".cache"));
+    assert.equal(root(without(CACHE_ENV, "XDG_CACHE_HOME", "USERPROFILE", "LOCALAPPDATA")), p.join(abs("home"), ".cache"));
     assert.equal(root(without(CACHE_ENV, "XDG_CACHE_HOME", "HOME")), windows ? p.join(abs("profile"), ".cache") : null, "USERPROFILE counts on Windows only");
     assert.equal(root(without(CACHE_ENV, "XDG_CACHE_HOME", "HOME", "USERPROFILE")), windows ? abs("local") : null);
     assert.equal(root({}), null, "no place is made up");
     assert.equal(root(null), null);
     // A value that is not an absolute path is passed over, and so is an empty one.
-    assert.equal(root({ ...all, [CACHE_ENV]: "relative/cache", XDG_CACHE_HOME: "" }), p.join(abs("home"), ".cache"));
+    assert.equal(root({ HOME: abs("home"), [CACHE_ENV]: "relative/cache", XDG_CACHE_HOME: "" }), p.join(abs("home"), ".cache"));
     assert.equal(root({ HOME: "~" }), null);
     // As the system writes it: no separator at the end, no ".." inside.
     assert.equal(root({ [CACHE_ENV]: p.join(abs("a"), "b", "..", "c") + p.sep }), p.join(abs("a"), "c"));
+    // Which variable it was, and what is below it: a script on Windows names
+    // the commands by USERPROFILE or LOCALAPPDATA as it runs.
+    assert.deepEqual(cachePlace(without(CACHE_ENV, "XDG_CACHE_HOME"), windows, p), windows
+      ? { dir: p.join(abs("profile"), ".cache"), variable: "USERPROFILE", below: [".cache"], value: abs("profile") }
+      : { dir: p.join(abs("home"), ".cache"), variable: "HOME", below: [".cache"], value: abs("home") });
   }
   // Windows takes a variable's name in any letters; the others do not.
   assert.equal(cacheRoot({ UserProfile: "C:\\Users\\me" }, true, path.win32), "C:\\Users\\me\\.cache");
@@ -1314,7 +1556,17 @@ test("a commands directory is <cache>/<name>/bin/<version>/commands-<hash of the
     const where = commandsDir(root, PKG, env, isWindows);
     const hash = /^commands-([0-9a-f]{12})$/.exec(path.basename(where.dir))?.[1];
     assert.ok(hash, where.dir);
-    assert.deepEqual(where, { base: path.join(tmp, "cache"), dir: path.join(tmp, "cache", "pkg", "bin", "1.0.0", `commands-${hash}`), name: "pkg", version: "1.0.0" });
+    assert.deepEqual(where, {
+      base: path.join(tmp, "cache"),
+      dir: path.join(tmp, "cache", "pkg", "bin", "1.0.0", `commands-${hash}`),
+      below: ["pkg", "bin", "1.0.0", `commands-${hash}`],
+      name: "pkg",
+      version: "1.0.0",
+      cache: { dir: path.join(tmp, "cache"), variable: CACHE_ENV, below: [], value: path.join(tmp, "cache") },
+    });
+    // The same below any other directory (bun's, on Windows).
+    const { cache, ...at } = where;
+    assert.deepEqual(commandsAt(path.join(tmp, "cache"), root, PKG, isWindows), at);
     // One install, one directory: by any path that leads to the package.
     fs.symlinkSync(root, path.join(tmp, "link"), "junction");
     assert.equal(commandsDir(path.join(tmp, "link"), PKG, env, isWindows).dir, where.dir, "through a link");
@@ -1457,6 +1709,43 @@ test("on Linux and macOS the commands directory is used only when every director
   }
 });
 
+// Run as root with another user's HOME (sudo keeps it on macOS, and with -E),
+// the launcher must not make that user a ~/.cache that only root can write to.
+test("on Linux and macOS no directory is made in another user's: a cache that is not there yet is made only below a directory of the user's own or the system's", { skip: (isWindows || typeof process.getuid !== "function" || process.getuid() !== 0) && "as root, on Linux and macOS" }, () => {
+  const c = cached();
+  try {
+    const home = path.join(c.tmp, "someone");
+    fs.mkdirSync(home, { mode: 0o755 });
+    fs.chownSync(home, 12345, 12345);
+    const base = path.join(home, ".cache");
+    const where = commandsAt(base, c.root, PKG, false);
+    const ensure = () => ensureCommands({ ...where, root: c.root, bins: BINS, commands: Object.keys(BINS), sourceOf: () => c.source, windows: false });
+    assert.throws(ensure, /another user's/);
+    assert.deepEqual(fs.readdirSync(home), [], "nothing is made in their home");
+    // Below a directory of root's own (the system's: /tmp, /var/cache) it is.
+    fs.chownSync(home, 0, 0);
+    assert.deepEqual(Object.keys(ensure()), ["tool", "tool-alias"]);
+  } finally {
+    fs.rmSync(c.tmp, { recursive: true, force: true });
+  }
+});
+
+// A script on Windows names the user's cache by the variable it was found by,
+// read when the script runs: no `..` that a link could lead elsewhere, no
+// letter outside ASCII. Only Windows' own variables, which name a drive.
+test("a script names a command in the user's cache by USERPROFILE or LOCALAPPDATA, and by no variable anyone may set", () => {
+  const where = (variable, value, below) => ({ cache: { dir: path.win32.join(value, ...below), variable, below, value }, below: ["pkg", "bin", "1.0.0", "commands-0123456789ab"] });
+  assert.deepEqual(cachedAt(where("USERPROFILE", "C:\\Users\\Paweł", [".cache"]), "C:\\Users\\Paweł\\.cache\\pkg\\bin\\1.0.0\\commands-0123456789ab\\tool.exe"), {
+    variable: "USERPROFILE",
+    below: ".cache\\pkg\\bin\\1.0.0\\commands-0123456789ab\\tool.exe",
+  });
+  assert.deepEqual(cachedAt(where("LOCALAPPDATA", "D:\\local", []), "x\\tool.exe"), { variable: "LOCALAPPDATA", below: "pkg\\bin\\1.0.0\\commands-0123456789ab\\tool.exe" });
+  assert.deepEqual(cachedAt(where("USERPROFILE", "\\\\server\\users\\me", [".cache"]), "tool.exe").variable, "USERPROFILE", "a share");
+  for (const variable of [CACHE_ENV, "XDG_CACHE_HOME", "HOME"]) assert.equal(cachedAt(where(variable, "C:\\Users\\me", []), "tool.exe"), undefined, variable);
+  assert.equal(cachedAt(where("USERPROFILE", "/home/me", [".cache"]), "tool.exe"), undefined, "a value that names no drive");
+  assert.equal(cachedAt(null, "tool.exe"), undefined);
+});
+
 test("on Windows a command's file is a copy of the package's binary, <command>.exe, and a second command of the same binary is another name of that copy", () => {
   const c = cached();
   try {
@@ -1580,29 +1869,39 @@ test("making a commands directory removes the others of the package that no inst
 
 // ───────────────────── Windows shims and the commands directory ──────────────
 
-test("a .bunx names a file elsewhere by a path relative to bun's directory, in full only where bun's own target is, and not at all on another drive", () => {
+test("a .bunx names a file elsewhere only by a path that goes down from bun's directory, in full only where bun's own target is; never with .. and never on another drive", () => {
   const w = path.win32;
   const base = "C:\\Users\\me\\.bun";
-  const file = "C:\\Users\\me\\.cache\\pkg\\bin\\1.0.0\\commands-0123456789ab\\tool.exe";
-  assert.equal(bunxPath(base, file, false, w), "..\\.cache\\pkg\\bin\\1.0.0\\commands-0123456789ab\\tool.exe");
-  assert.equal(bunxPath(base, "c:\\users\\ME\\.cache\\tool.exe", false, w), "..\\.cache\\tool.exe", "Windows' letters do not matter");
+  const below = "bin\\.rustify\\pkg\\bin\\1.0.0\\commands-0123456789ab\\tool.exe";
+  assert.equal(bunxPath(base, `${base}\\${below}`, false, w), below);
+  assert.equal(bunxPath(base, "c:\\users\\ME\\.BUN\\bin\\tool.exe", false, w), "bin\\tool.exe", "Windows' letters do not matter");
+  // bun's shim joins the target to its own directory as it was started, and
+  // Windows takes `..` off by the letters before it follows a link: with
+  // C:\Users\me\.bun a junction to C:\tools\bun, a path that goes up from
+  // the real directory leads to C:\Users\Users\me\.cache from the link.
+  const cache = "C:\\Users\\me\\.cache\\pkg\\bin\\1.0.0\\commands-0123456789ab\\tool.exe";
+  assert.equal(bunxPath("C:\\tools\\bun", cache, false, w), null, "a path with .. in front");
+  assert.equal(w.resolve("C:\\Users\\me\\.bun", w.relative("C:\\tools\\bun", cache)), "C:\\Users\\Users\\me\\.cache\\pkg\\bin\\1.0.0\\commands-0123456789ab\\tool.exe", "(where it would have led)");
+  assert.equal(bunxPath(base, cache, false, w), null, "not even to the user's cache beside it");
   assert.equal(bunxPath(base, "D:\\cache\\tool.exe", false, w), null, "no relative path leads to another drive");
   assert.equal(bunxPath(base, "\\\\server\\share\\cache\\tool.exe", false, w), null, "nor to a share");
-  assert.equal(bunxPath("\\\\server\\share\\bun", "\\\\server\\share\\cache\\tool.exe", false, w), "..\\cache\\tool.exe");
+  assert.equal(bunxPath("\\\\server\\share\\bun", "\\\\server\\share\\bun\\bin\\tool.exe", false, w), "bin\\tool.exe");
   assert.equal(bunxPath(base, "D:\\cache\\tool.exe", true, w), "D:\\cache\\tool.exe", "a .bunx that names its target in full can name any file so");
-  assert.equal(bunxPath(base, file, true, w), file);
+  assert.equal(bunxPath(base, cache, true, w), cache);
   assert.equal(bunxPath(base, base, false, w), null);
-  assert.equal(bunxPath("/home/me/.bun", "/home/me/.cache/tool", false, path.posix), "../.cache/tool");
+  assert.equal(bunxPath("/home/me/.bun", "/home/me/.bun/bin/.rustify/tool", false, path.posix), "bin/.rustify/tool");
+  assert.equal(bunxPath("/home/me/.bun", "/home/me/.cache/tool", false, path.posix), null);
+  assert.equal(bunxPath("/home/me/.bun", "/home/me/.bun/..x/tool", false, path.posix), "..x/tool", "a name that starts with two dots is no step up");
 });
 
-test("retargetBun points a shim that starts this launcher at a file in the commands directory, relative to bun's directory, and puts it back", () => {
+test("retargetBun points a shim that starts this launcher at a file in the commands directory beside bun's shims, relative to bun's directory, and puts it back", () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-"));
   try {
     const shimDir = path.join(home, ".bun", "bin");
     const rel = path.join("install", "global", "node_modules", "pkg", "rustify", "toy");
     const launcherPath = path.join(home, ".bun", rel);
-    const native = path.join(home, ".cache", "pkg", "bin", "1.0.0", "commands-0123456789ab", "toy.exe");
-    const expected = path.join("..", ".cache", "pkg", "bin", "1.0.0", "commands-0123456789ab", "toy.exe");
+    const expected = path.join("bin", BUN_COMMANDS, "pkg", "bin", "1.0.0", "commands-0123456789ab", "toy.exe");
+    const native = path.join(home, ".bun", expected);
     fs.mkdirSync(shimDir, { recursive: true });
     const file = path.join(shimDir, "toy.bunx");
     fs.writeFileSync(file, encode(rel, "bun"));
@@ -1611,6 +1910,9 @@ test("retargetBun points a shim that starts this launcher at a file in the comma
     assert.equal(bunShim(shimDir, "missing", launcherPath), null);
 
     const undo = [];
+    // A file the .bunx could only name by a path with .. in it: left alone.
+    assert.equal(retargetBun(shimDir, "toy", launcherPath, path.join(home, ".cache", "toy.exe"), undo), false);
+    assert.deepEqual(fs.readFileSync(file), encode(rel, "bun"));
     assert.equal(retargetBun(shimDir, "toy", path.join(home, "elsewhere", "toy"), native, undo), false);
     assert.deepEqual(fs.readFileSync(file), encode(rel, "bun"), "a foreign shim is not touched");
     assert.equal(retargetBun(shimDir, "toy", launcherPath, native, undo), true);
@@ -1687,15 +1989,17 @@ test("retargetNpmTo gives npm's three shims of this launcher the short cut to a 
     assert.equal(retargetNpmTo(prefix, "toy", launcherPath, { ...to, undo }), true);
     const cmd = fs.readFileSync(files.cmd, "utf8");
     assert.ok(cmd.startsWith("@GOTO cut_rustify\r\n") && cmd.includes("\r\n:cut_rustify\r\n@REM npm's command, with a short cut in front"), cmd);
-    // From the script's own directory: the binary outside the prefix, the package inside it. (A % is written twice in a .cmd.)
-    const [nativeAt, rootAt] = [cmdAt(prefix, native).split("100%").join("100%%"), cmdAt(prefix, to.root)];
+    // The package from the script's own directory, as npm's own script names
+    // the launcher. The binary is outside the prefix, which npm's script does
+    // not go up from: by its path in full. (A % is written twice in a .cmd.)
+    const rootAt = cmdAt(prefix, to.root);
     assert.equal(rootAt, `%~dp0${path.join("node_modules", "pkg")}`);
     const nativeFull = native.split("%").join("%%");
-    assert.ok(cmd.includes(`@IF NOT EXIST "${nativeAt}" GOTO full_rustify\r\n@IF NOT EXIST "${rootAt}\\package.json" GOTO full_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${rootAt}"\r\n@"${nativeAt}" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:full_rustify\r\n`), cmd);
-    assert.ok(cmd.includes(`:full_rustify\r\n@IF NOT EXIST "${nativeFull}" GOTO own_rustify\r\n@IF NOT EXIST "${to.root}\\package.json" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${to.root}"\r\n@"${nativeFull}" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:own_rustify\r\n`), cmd);
+    assert.ok(cmd.includes(`@IF NOT EXIST "${nativeFull}" GOTO own_rustify\r\n@IF NOT EXIST "${rootAt}\\package.json" GOTO own_rustify\r\n${cmdStart(nativeFull, rootAt)}\r\n:own_rustify\r\n`), cmd);
+    assert.ok(!cmd.includes(".."), "nothing goes up from the script's directory");
     assert.ok(cmd.endsWith(`:own_rustify\r\n${local.cmd}`), "npm's own .cmd goes on below the short cut");
     const ps1 = fs.readFileSync(files.ps1, "utf8");
-    assert.ok(ps1.includes(`$rustify_binary = ${ps1At(prefix, native)}\n$rustify_root = ${ps1At(prefix, to.root)}\n`) && ps1.endsWith(local.ps1.replace("#!/usr/bin/env pwsh\n", "")), ps1);
+    assert.ok(ps1.includes(`$rustify_binary = ${psText(native)}\n$rustify_root = ${ps1At(prefix, to.root)}\n`) && ps1.endsWith(local.ps1.replace("#!/usr/bin/env pwsh\n", "")), ps1);
     const sh = fs.readFileSync(files.sh, "utf8");
     assert.ok(sh.includes(`  exec '${forward(native)}' "$@"\nfi\n`) && sh.endsWith(local.sh.replace("#!/bin/sh\n", "")), sh);
     // npm still reads each of them as its shim for this launcher, inside the
@@ -1781,9 +2085,10 @@ test("the Windows branch, dry: under npm the copy goes to the commands directory
     assert.equal(fs.readFileSync(path.join(path.dirname(copy), RECORD), "utf8"), pkg.root);
     assert.ok(!fs.existsSync(path.join(pkg.root, "rustify", "tool.exe")), "the installed package holds no copy");
     const cmd = fs.readFileSync(shims.cmd, "utf8");
-    assert.ok(cmd.includes(`\r\n@SET "PKG_ROOT=${cmdAt(prefix, pkg.root)}"\r\n@"${cmdAt(prefix, copy)}" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:full_rustify\r\n`), cmd);
-    assert.ok(cmd.includes(`\r\n@SET "PKG_ROOT=${pkg.root}"\r\n@"${copy}" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:own_rustify\r\n${own.cmd}`), cmd);
-    assert.ok(fs.readFileSync(shims.ps1, "utf8").includes(`$rustify_binary = ${ps1At(prefix, copy)}\n`));
+    // The package as npm's script names the launcher; the copy, which is up
+    // and out of npm's prefix, in full.
+    assert.ok(cmd.includes(`\r\n@IF NOT EXIST "${copy}" GOTO own_rustify\r\n@IF NOT EXIST "${cmdAt(prefix, pkg.root)}\\package.json" GOTO own_rustify\r\n${cmdStart(copy, cmdAt(prefix, pkg.root))}\r\n:own_rustify\r\n${own.cmd}`), cmd);
+    assert.ok(fs.readFileSync(shims.ps1, "utf8").includes(`$rustify_binary = ${psText(copy)}\n$rustify_root = ${ps1At(prefix, pkg.root)}\n`));
     assert.ok(fs.readFileSync(shims.sh, "utf8").includes(`  exec '${copy}' "$@"\nfi\n`));
     // A helper that cannot read the record is no hindrance under npm: its scripts set the root variable.
     // The other command of the binary, at its own first run, is another name of the copy.
@@ -1794,7 +2099,7 @@ test("the Windows branch, dry: under npm the copy goes to the commands directory
     fs.writeFileSync(shims.cmd, own.cmd);
     const bare = w.run(pkg.launcher("tool"), {});
     assert.deepEqual([bare.status, bare.started], [0, path.join(pkg.root, "rustify", "tool.exe")], bare.stderr);
-    assert.equal(fs.readFileSync(shims.cmd, "utf8"), '@ECHO off\r\n"%~dp0node_modules/pkg/rustify/tool.exe" %*\r\n');
+    assert.equal(fs.readFileSync(shims.cmd, "utf8"), `@${CMD_LEAVE}"%~dp0node_modules/pkg/rustify/tool.exe" %*\r\n`);
   } finally {
     fs.rmSync(w.dir, { recursive: true, force: true });
   }
@@ -1813,7 +2118,11 @@ test("the Windows branch, dry: under bun the copy goes to the commands directory
       const shim = path.join(bun, "bin", "tool.bunx");
       fs.mkdirSync(path.dirname(shim));
       fs.writeFileSync(shim, encode(rel, "bun"));
-      const where = w.commands(pkg.root);
+      // Beside bun's shims, not in the user's cache: bun's .bunx can name it
+      // there by a path that goes down from bun's directory, and it lives as
+      // long as the shim does (a cleared cache would leave the .bunx naming
+      // a file that is gone, and bun has no way back to the launcher).
+      const where = commandsAt(path.join(bun, "bin", BUN_COMMANDS), pkg.root, PKG, true).dir;
       const expected = moved ? path.join(where, "tool.exe") : path.join(pkg.root, "rustify", "tool.exe");
       const label = `helper ${helper}, ${mode}`;
 
@@ -1824,6 +2133,8 @@ test("the Windows branch, dry: under bun the copy goes to the commands directory
       assert.deepEqual(fs.readFileSync(shim), encode(target.path, null), `${label}: directly, by a path from bun's directory`);
       assert.equal(fs.existsSync(path.join(pkg.root, "rustify", "tool.exe")), !moved, `${label}: a copy beside the launcher`);
       assert.equal(fs.existsSync(where), moved, `${label}: a commands directory`);
+      assert.ok(!fs.existsSync(w.commands(pkg.root)), `${label}: none in the user's cache`);
+      assert.ok(!target.path.split(path.sep).includes(".."), `${label}: the .bunx goes up nowhere`);
       if (moved) assert.equal(fs.readFileSync(path.join(where, RECORD), "utf8"), pkg.root, "with the record the binary finds its package by");
     } finally {
       fs.rmSync(w.dir, { recursive: true, force: true });
@@ -1840,10 +2151,11 @@ test("the Windows branch, dry: a copy that does not start has bun's shim put bac
     const shim = path.join(bun, "bin", "tool.bunx");
     fs.mkdirSync(path.dirname(shim));
     fs.writeFileSync(shim, encode(rel, "bun"));
-    // In the copy's place: a file of the binary's size, newer, that the system will not start.
-    const copy = path.join(w.commands(pkg.root), "tool.exe");
+    // In the copy's place: the binary's bytes, which on Windows is the copy,
+    // in a file the system will not start.
+    const copy = path.join(commandsAt(path.join(bun, "bin", BUN_COMMANDS), pkg.root, PKG, true).dir, "tool.exe");
     fs.mkdirSync(path.dirname(copy), { recursive: true });
-    fs.writeFileSync(copy, "x".repeat(fs.statSync(pkg.standIn).size), { mode: 0o644 });
+    fs.writeFileSync(copy, fs.readFileSync(pkg.standIn), { mode: 0o644 });
     for (const run of ["first", "second"]) {
       const result = w.run(pkg.launcher("tool"));
       assert.deepEqual([result.status, result.started, result.root], [0, pkg.standIn, pkg.root], `the ${run} run: ${result.stderr}`);
@@ -1854,10 +2166,55 @@ test("the Windows branch, dry: a copy that does not start has bun's shim put bac
     fs.rmSync(shim);
     fs.rmSync(copy);
     const result = w.run(pkg.launcher("tool"));
-    assert.deepEqual([result.status, result.started, result.root], [0, copy, pkg.root], result.stderr);
+    const cached = path.join(w.commands(pkg.root), "tool.exe");
+    assert.deepEqual([result.status, result.started, result.root], [0, cached, pkg.root], result.stderr);
     assert.ok(!fs.existsSync(path.join(pkg.root, "rustify", "tool.exe")));
   } finally {
     fs.rmSync(w.dir, { recursive: true, force: true });
+  }
+});
+
+// A copy that cannot be put into the commands directory this once (on
+// Windows a virus scanner holds a new .exe for a moment) must not send the
+// install to v4's layout for good: v4's shims have no way back to the
+// launcher, so no later run would move the command out of the package.
+test("the Windows branch, dry: where the copy cannot be put into a commands directory that is there, the platform package's binary runs this once, the shims stay, and the next run moves the command", { skip: DRY }, () => {
+  for (const manager of ["bun", "npm"]) {
+    const w = dryWindows();
+    try {
+      let pkg;
+      let shim;
+      let dest;
+      let before;
+      if (manager === "bun") {
+        const bun = path.join(w.dir, "bun");
+        pkg = w.install(path.join(bun, "install", "global", "node_modules"));
+        shim = path.join(bun, "bin", "tool.bunx");
+        fs.mkdirSync(path.dirname(shim));
+        before = encode(path.join("install", "global", "node_modules", "pkg", "rustify", "tool"), "bun");
+        dest = path.join(commandsAt(path.join(bun, "bin", BUN_COMMANDS), pkg.root, PKG, true).dir, "tool.exe");
+      } else {
+        const prefix = path.join(w.dir, "npm");
+        pkg = w.install(path.join(prefix, "node_modules"));
+        shim = path.join(prefix, "tool.cmd");
+        before = npmShims("node_modules/pkg/rustify/tool").cmd.split("\\node_modules\\pkg\\rustify\\tool").join("/node_modules/pkg/rustify/tool");
+        dest = path.join(w.commands(pkg.root), "tool.exe");
+      }
+      fs.writeFileSync(shim, before);
+      // Something holds the copy's name: the rename fails.
+      fs.mkdirSync(path.join(dest, "held"), { recursive: true });
+      const held = w.run(pkg.launcher("tool"));
+      assert.deepEqual([held.status, held.started, held.root], [0, pkg.standIn, pkg.root], `${manager}: ${held.stderr}`);
+      assert.deepEqual(fs.readFileSync(shim), Buffer.from(before), `${manager}: the shim is as the package manager wrote it`);
+      assert.ok(!fs.existsSync(path.join(pkg.root, "rustify", "tool.exe")), `${manager}: and no copy went into the package`);
+      assert.deepEqual(fs.readdirSync(path.dirname(dest)).sort(), [RECORD, "tool.exe"], `${manager}: and no temporary file was left`);
+      fs.rmSync(dest, { recursive: true });
+      const next = w.run(pkg.launcher("tool"));
+      assert.deepEqual([next.status, next.started], [0, dest], `${manager}, the next run: ${next.stderr}`);
+      assert.notDeepEqual(fs.readFileSync(shim), Buffer.from(before), `${manager}: the shim starts the copy now`);
+    } finally {
+      fs.rmSync(w.dir, { recursive: true, force: true });
+    }
   }
 });
 
@@ -1868,7 +2225,7 @@ test("the Windows branch, dry: a copy that does not start has bun's shim put bac
 // name is not ASCII. cmd.exe and Windows PowerShell do not read a script as
 // UTF-8, so there the scripts have to find the copy and the package by paths
 // from their own directory.
-for (const under of [null, "王 ünï"]) {
+for (const under of [null, "王 ünï łт"]) {
   test(`under npm on Windows${under ? `, below a directory named "${under}"` : ""}, the first run moves the native copy out of the package and points npm's shims at it; the next run starts it without bun; a cleared cache costs one run through the launcher`, { skip: BUN || (!isWindows && "Windows only") }, () => {
     const pkg = installed("bun", { under });
     try {
@@ -1888,15 +2245,42 @@ for (const under of [null, "王 ünï"]) {
         assert.equal(result.stdout.match(/^OWN=mine\r?$/gm)?.length, 1, `the ${which} run reached the binary, once:\n${result.stdout}`);
         assert.equal(result.stderr, "", `and cmd.exe had nothing to say after the ${which} run`);
         assert.equal(fullPath(/^PKG_ROOT=(.*?)\r?$/m.exec(result.stdout)?.[1]), pkg.root, "which is told where the package is, by the launcher and then by the script");
-        assert.equal(startedBy(shims.cmd), fold(copy), `after the ${which} run npm's .cmd starts the copy in the commands directory:\n${fs.readFileSync(shims.cmd, "utf8")}`);
+        assert.equal(startedBy(shims.cmd, env), fold(copy), `after the ${which} run npm's .cmd starts the copy in the commands directory:\n${fs.readFileSync(shims.cmd, "utf8")}`);
       }
       assert.ok(!fs.existsSync(path.join(pkg.root, "rustify", "tool.exe")), "the installed package holds no copy that could be running");
       assert.deepEqual(fs.readdirSync(path.join(pkg.root, "rustify")).sort(), ["package.json", "tool"]);
       for (const format of ["cmd", "ps1", "sh"]) {
         const text = fs.readFileSync(shims[format], "utf8");
         assert.ok(text.includes(PNPM_MARK), `the ${format} shim has the short cut`);
-        assert.equal(startedBy(shims[format]), fold(copy), `the ${format} shim starts the copy`);
+        assert.equal(startedBy(shims[format], env), fold(copy), `the ${format} shim starts the copy`);
         assert.equal(forward(npmReads[format](text) || ""), "node_modules/pkg/rustify/tool", `and npm still reads it as its shim for the package`);
+      }
+      // Neither the .cmd nor the .ps1 holds a letter outside ASCII, which
+      // cmd.exe and Windows PowerShell would read in another code page (ł is
+      // C5 82 in UTF-8, and 82 is a quote mark in code page 1252), nor a path
+      // that goes up from the script's directory.
+      for (const format of ["cmd", "ps1"]) {
+        const text = fs.readFileSync(shims[format], "utf8");
+        const front = text.slice(0, text.indexOf(format === "cmd" ? ":own_rustify" : END_MARK));
+        assert.match(front, /^[\t\r\n\x20-\x7e]+$/, `the ${format} shim's short cut is ASCII`);
+        assert.ok(!front.split(/[\\/]/).includes(".."), front);
+      }
+      // npm's prefix reached through a link (nvm-windows' node directory is
+      // one): the .cmd still starts the copy, and the package below it.
+      const link = `${pkg.top}-link`;
+      fs.symlinkSync(pkg.dir, link, "junction");
+      try {
+        const through = spawnSync(`"${path.join(link, "tool.cmd")}"`, [`"${pkg.printer}"`], { cwd: pkg.cwd, env: withoutBun(env), encoding: "utf8", shell: true });
+        assert.equal(through.status, 0, `through a link: ${through.error || ""}${through.stderr}`);
+        assert.equal(through.stdout.match(/^OWN=mine\r?$/gm)?.length, 1, through.stdout);
+        assert.equal(startedBy(path.join(link, "tool.cmd"), env), fold(copy));
+      } finally {
+        // The link alone, never what it leads to.
+        try {
+          fs.unlinkSync(link);
+        } catch {
+          fs.rmdirSync(link);
+        }
       }
       // The exit code is the binary's (the stand-in is node: it runs the code it is given).
       const seven = spawnSync(`"${shims.cmd}"`, [`"${exitsWith7(pkg.dir)}"`], { cwd: pkg.cwd, env: withoutBun(env), encoding: "utf8", shell: true });
@@ -1931,7 +2315,7 @@ for (const under of [null, "王 ünï"]) {
       fs.appendFileSync(path.join(pkg.cwd, ".env"), `${CACHE_ENV}=${path.join(pkg.dir, "from-dotenv")}\n`);
       const elsewhere = spawnSync(`"${shims.cmd}"`, [`"${pkg.printer}"`], { cwd: pkg.cwd, env: { ...env, [CACHE_ENV]: path.join(pkg.dir, "my cache") }, encoding: "utf8", shell: true });
       assert.equal(elsewhere.status, 0, `${elsewhere.error || ""}${elsewhere.stderr}`);
-      assert.ok(startedBy(shims.cmd)?.startsWith(`${fold(path.join(pkg.dir, "my cache"))}\\pkg\\bin\\1.0.0\\commands-`), startedBy(shims.cmd));
+      assert.ok(startedBy(shims.cmd, env)?.startsWith(`${fold(path.join(pkg.dir, "my cache"))}\\pkg\\bin\\1.0.0\\commands-`), startedBy(shims.cmd, env));
       assert.ok(!fs.existsSync(path.join(pkg.dir, "from-dotenv")));
     } finally {
       fs.rmSync(pkg.top, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
