@@ -5,7 +5,11 @@
 // package, from a file of its own name there; on Windows that the native
 // copy is there and the installed package holds none, or beside the launcher
 // for a command whose binary could not find its package from there under
-// bun; on Linux and macOS under bun and npm that none was made.)
+// bun; on Linux and macOS under bun and npm that none was made. It also
+// knows that launcher v5 starts a hybrid package's JavaScript where no
+// native binary is installed: an install without the platform package fails
+// here before any command runs, the files the package names for that are
+// looked for, and --no-binary tests that way on purpose.)
 //
 // Installs a packed release the way a user would (`bun i -g`, `npm i -g` or
 // `pnpm add -g`), runs a command from it, and fails unless the native binary
@@ -40,6 +44,14 @@
 //                                        such as linux-arm64); same for handback
 //                           [real-home]  this command gets your own home directory
 //   --real-home           every command under test gets your own home directory
+//   --no-binary           take the platform package away after the install, as
+//                         when its download failed or optional dependencies
+//                         were left out. For a "hybrid" package: --run and
+//                         --also then say what the package's own JavaScript
+//                         must answer, [handback] holds for a command the
+//                         launcher handed to it, and
+//                         `[1] <command> => is not installed` for one that has
+//                         no JavaScript. Nothing may be rewired.
 //
 // Installs go to a temp directory. Your real global installs are not touched.
 // pnpm gets a PNPM_HOME, store and cache of its own there, and the commands
@@ -125,10 +137,12 @@ const opts = parseArgs(process.argv.slice(2));
 if (!opts.run) {
   console.error(
     'usage: smoke.mjs --dist <dir> --run "<command> [args]" [--expect <text>] [--also "<command> [args] => <text>"]... ' +
-      "[--registry <url>] [--installer bun|npm|pnpm] [--env NAME=value]... [--real-home]",
+      "[--registry <url>] [--installer bun|npm|pnpm] [--env NAME=value]... [--real-home] [--no-binary]",
   );
   process.exit(2);
 }
+// --no-binary: the release is installed without its platform package.
+const noBinary = opts["no-binary"] !== undefined && opts["no-binary"] !== "false";
 // --env NAME=value, for the commands under test only (not for the install).
 const commandEnv = Object.fromEntries(
   opts.env.map((pair) => {
@@ -454,7 +468,41 @@ function check(installer, registry) {
     console.log(`  note  ${installer}: bun did not run an install script of a dependency (\`bun pm -g untrusted\` names it); the package behaves as it does for every bun user`);
   }
   if (!fs.existsSync(bin)) return bad(`${installer}: ${bin} was not created`);
-  ok(`${installer}: installed ${spec}`);
+  if (noBinary) {
+    // The platform package is taken away after the install, as when its
+    // download failed. (Telling the package manager to leave optional
+    // dependencies out does not do it everywhere: for a global install npm
+    // 11.19 installs them whatever --omit=optional says, and pnpm 11.7
+    // whatever --config.optional=false says; bun 1.4 leaves them out.)
+    try {
+      fs.rmSync(platformPackageOf(packageDir), { recursive: true, force: true, maxRetries: 3 });
+    } catch {}
+  }
+  ok(`${installer}: installed ${spec}${noBinary ? ", and its platform package taken away" : ""}`);
+
+  // Launcher v5 starts a hybrid package's own JavaScript where the platform
+  // package is missing. Without this check such an install would pass its
+  // first runs here, answered by the JavaScript.
+  const isNative = !plan.commands || plan.commands.includes(command);
+  const installedBinary = isNative ? binaryOf(packageDir, command) : null;
+  if (noBinary && installedBinary) {
+    return bad(`${installer}: the platform package ${plan.name}-${hostKey} is installed (${installedBinary}), though it was to be left out`);
+  }
+  if (!noBinary && isNative && !installedBinary) {
+    return bad(
+      `${installer}: the platform package ${plan.name}-${hostKey} was not installed with ${spec}, or lacks the binary of \`${command}\`: ` +
+        "no native binary can answer the command",
+    );
+  }
+  // The files the package names as the commands' own JavaScript are what the
+  // launcher starts on a platform without a build: they have to be there.
+  const jsNamed = Object.entries(manifestOf(packageDir).rustify?.js || {});
+  const jsLost = jsNamed.filter(([, entry]) => !fs.existsSync(path.join(packageDir, entry)));
+  if (jsLost.length) {
+    bad(`${installer}: the package names ${jsLost.map(([name, entry]) => `${entry} as the JavaScript of \`${name}\``).join(", ")}, and did not ship it`);
+  } else if (jsNamed.length) {
+    ok(`${installer}: the JavaScript of ${jsNamed.map(([name]) => `\`${name}\``).join(", ")} is installed, for where there is no native binary`);
+  }
 
   const first = run(bin);
   if (first.code !== runCode || !first.text.includes(expect)) {
@@ -477,6 +525,27 @@ function check(installer, registry) {
     bad(`${installer}: the first run printed everything twice: the command was started again after the launcher had rewired it. Output:\n${first.text}`);
   } else if (isWindows && /is not recognized as an internal or external command|was unexpected at this time/.test(first.stderr) && !/is not recognized as an internal or external command|was unexpected at this time/.test(second.stderr)) {
     bad(`${installer}: after the first run cmd.exe went on in the script the launcher had rewritten, and could not read it:\n${first.stderr}`);
+  }
+  const launcherFile = path.join(packageDir, plan.launcherDir || "bin", command);
+  if (noBinary) {
+    // The launcher found no binary and started the package's JavaScript, or
+    // said what is missing: either way it has to leave every file as it was.
+    const rewired = [];
+    const kept = commandFile(packageDir, command, env);
+    if (isNative && !isScript(launcherFile)) rewired.push("the launcher in the package is no longer the script");
+    if (kept && fs.existsSync(path.dirname(kept))) rewired.push(`a commands directory was made (${path.dirname(kept)})`);
+    if (installer === "bun" && isWindows) {
+      const bunx = fs.readFileSync(path.join(home, "bin", `${command}.bunx`));
+      if (!(bunx.readUInt16LE(bunx.length - 2) & 0b100)) rewired.push("bun's shim no longer starts a script");
+    } else if (installer === "pnpm" || isWindows) {
+      if (fs.readFileSync(bin, "utf8").includes(launcher.PNPM_MARK)) rewired.push(`${installer}'s command script was rewritten`);
+    } else if (!isScript(bin)) {
+      rewired.push("the command is no longer a script");
+    }
+    if (rewired.length) bad(`${installer}: with no binary to start, ${rewired.join("; ")}`);
+    else ok(`${installer}: with no binary to start, the command stays as ${installer} installed it, and no file was rewired`);
+    extras(installer, home, packageDir, userHome);
+    return removal(installer, home, bin);
   }
   // Binaries the package ships without a command must have arrived as well.
   for (const extra of (plan.extra || {})[hostKey] || []) {
@@ -502,7 +571,6 @@ function check(installer, registry) {
   // itself; under pnpm, and on Windows, in the commands directory, outside
   // the package manager's tree; on Windows beside the launcher for a command
   // whose binary could not find its package from there under bun.
-  const launcherFile = path.join(packageDir, plan.launcherDir || "bin", command);
   const fold = (s) => (isWindows ? s.toLowerCase() : s);
   let native;
   if (installer === "pnpm") {
@@ -659,11 +727,15 @@ function extras(installer, home, packageDir, userHome) {
     // what the command prints for its users, so it is taken out again.
     const handedBack = result.stderr.includes(TRACE_LINE);
     const text = result.stdout + result.stderr.split(`${TRACE_LINE}\n`).join("").split(TRACE_LINE).join("");
-    const unseen = who ? cannotTell(packageDir, name) : "";
+    // --no-binary: the launcher writes the line itself when it hands a
+    // command to the JavaScript, and no binary is there to answer one.
+    const unseen = who && !noBinary ? cannotTell(packageDir, name) : "";
     if (result.code !== code || !text.includes(wanted)) {
       bad(`${installer}: \`${line}\` exited ${result.code} and should exit ${code} and print "${wanted}". Output:\n${text}`);
     } else if (unwanted && text.includes(unwanted)) {
       bad(`${installer}: \`${line}\` must not print "${unwanted}". Output:\n${text}`);
+    } else if (who === "native" && noBinary) {
+      bad(`${installer}: \`${line}\` is marked [native], but the release was installed without its binary (--no-binary): nothing native can answer.`);
     } else if (unseen) {
       bad(`${installer}: \`${line}\` is marked [${who}], but who answered it cannot be seen: ${unseen}.`);
     } else if (who === "native" && handedBack) {

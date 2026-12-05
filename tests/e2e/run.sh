@@ -433,11 +433,13 @@ printf '%s\n' \
 # The JavaScript prints its arguments. `which-runtime`, `homedir`, `trace` and
 # `root` are answered with the runtime it runs on, the home directory it sees,
 # and the values of RUSTIFY_HANDBACK_TRACE and RUSTIFY_PACKAGE_ROOT.
+# `exit-with <n>` ends it with that exit code.
 printf '%s\n' \
   "#!/usr/bin/env $RUNTIME" \
   'import os from "node:os";' \
   'const answers = { "which-runtime": typeof Bun === "undefined" ? "node" : "bun", homedir: os.homedir(), trace: process.env.RUSTIFY_HANDBACK_TRACE ?? "unset", root: process.env.RUSTIFY_PACKAGE_ROOT ?? "unset" };' \
   'console.log("js cli:", process.argv.slice(2).map((arg) => (Object.hasOwn(answers, arg) ? answers[arg] : arg)).join(" "));' \
+  'if (process.argv[2] === "exit-with") process.exit(Number(process.argv[3]));' \
   > "$WORK/hybrid/dist/cli.js"
 chmod +x "$WORK/hybrid/dist/cli.js"
 node "$PACK" pack --package "$WORK/hybrid/package.json" --artifacts "$WORK/artifacts-1.2.4" \
@@ -592,6 +594,131 @@ if command -v pnpm >/dev/null 2>&1; then
 else
   echo "  skip  pnpm is not installed on this machine"
 fi
+
+echo "== hybrid: where there is no native binary to start, the package's own JavaScript runs"
+# The packer wrote down which file each command was before it got its
+# launcher (rustify.js, from the project's \`bin\`): \`toy\` was dist/cli.js, and
+# \`toy-alias\`, \`toy-v6\` and \`plain\` never were files. Where the platform
+# package is not installed, launcher v5 starts that file instead of ending
+# with an error; a command without one keeps the error.
+[ "$(node -p 'JSON.stringify(require(process.argv[1]).rustify.js)' "$WORK/npm-dist-hybrid/main/package.json")" = '{"toy":"dist/cli.js"}' ] \
+  && grep -q "JavaScript where no native binary is installed: toy → dist/cli.js" "$WORK/pack-hybrid.log" \
+  && pass "the packer wrote down the file \`toy\` was before it got its launcher" \
+  || die "the packed rustify block is $(node -p 'JSON.stringify(require(process.argv[1]).rustify)' "$WORK/npm-dist-hybrid/main/package.json")"
+# $1 = label, $2 = the bin directory of an install without the platform
+# package, $3 = the installed package, $4 = what the launcher says is missing.
+check_no_binary() {
+  local label="$1" bin="$2" root="$3" why="$4" out code
+  is_script "$bin/toy" || die "$label: expected a launcher"
+  out="$("$bin/toy" hello "two words" 2>&1)"
+  [ "$out" = "js cli: hello two words" ] && pass "$label: \`toy\` is answered by the package's JavaScript, and nothing else is said" \
+    || die "$label: toy printed: $out"
+  [ "$("$bin/toy" which-runtime root 2>&1)" = "js cli: $RUNTIME unset" ] \
+    && pass "$label: on the runtime its own first line names ($RUNTIME), without the root variable" \
+    || die "$label: toy which-runtime root printed: $("$bin/toy" which-runtime root 2>&1)"
+  set +e; "$bin/toy" exit-with 7 >/dev/null 2>&1; code=$?; set -e
+  [ "$code" = 7 ] && pass "$label: the JavaScript's exit code comes back" || die "$label: exit code was $code"
+  out="$(RUSTIFY_HANDBACK_TRACE=1 "$bin/toy" trace 2>&1)"
+  [ "$out" = "rustify: $why; the launcher starts $root/dist/cli.js"$'\n'"$TRACE"$'\n'"js cli: unset" ] \
+    && pass "$label: RUSTIFY_HANDBACK_TRACE=1: the launcher says why and writes the hand-back line, and the JavaScript starts without the variable" \
+    || die "$label: traced, toy printed: $out"
+  is_script "$bin/toy" && [ -z "$(find "$root/rustify" -type f ! -name toy ! -name toy-alias ! -name toy-v6 ! -name plain ! -name package.json)" ] \
+    && pass "$label: the command is still the launcher, and nothing was written beside it" \
+    || die "$label: the launcher's directory holds: $(ls -la "$root/rustify")"
+  [ "$("$bin/legacy" still here)" = "js cli: still here" ] || die "$label: the JavaScript command broke"
+}
+# bun, and the platform package taken away after the install, as when its
+# download failed.
+export BUN_INSTALL="$WORK/bun-nobinary"
+bun i -g "$HYBRID" --registry "$REGISTRY" >/dev/null 2>&1 || die "bun i -g $HYBRID failed"
+NOBIN_ROOT="$BUN_INSTALL/install/global/node_modules/$HYBRID"
+rm -rf "$BUN_INSTALL/install/global/node_modules/$HYBRID-$KEY"
+check_no_binary "bun, the platform package removed" "$BUN_INSTALL/bin" "$NOBIN_ROOT" "the binary package for $KEY is not installed"
+set +e; out="$("$BUN_INSTALL/bin/toy-alias" check 2>&1)"; code=$?; set -e
+[[ "$code" = 1 && "$out" == "$HYBRID: the binary package for $KEY is not installed."*"Reinstall $HYBRID with optional dependencies enabled." ]] \
+  && pass "a command that never was a file of the project's keeps the error that says what is missing" \
+  || die "toy-alias without a binary exited $code and printed: $out"
+# The platform package is there and its binary is gone (a virus scanner took it).
+export BUN_INSTALL="$WORK/bun-nobinary-file"
+bun i -g "$HYBRID" --registry "$REGISTRY" >/dev/null 2>&1 || die "bun i -g $HYBRID failed"
+rm "$BUN_INSTALL/install/global/node_modules/$HYBRID-$KEY/bin/toy$EXT"
+check_no_binary "bun, the binary removed" "$BUN_INSTALL/bin" "$BUN_INSTALL/install/global/node_modules/$HYBRID" \
+  "$BUN_INSTALL/install/global/node_modules/$HYBRID-$KEY/bin/toy$EXT is missing"
+[ "$("$BUN_INSTALL/bin/plain")" = "toy-helper" ] && pass "and a command whose binary is there starts it" || die "plain broke beside a missing toy"
+# The package managers told to leave optional dependencies out, which the
+# platform package is one of: bun for a global install, npm in a project
+# (npm 11 installs them for a global install whatever --omit=optional says).
+export BUN_INSTALL="$WORK/bun-nooptional"
+bun i -g "$HYBRID" --omit optional --registry "$REGISTRY" >"$WORK/bun-nooptional.log" 2>&1 \
+  || { cat "$WORK/bun-nooptional.log"; die "bun i -g --omit optional failed"; }
+if [ -e "$BUN_INSTALL/install/global/node_modules/$HYBRID-$KEY" ]; then
+  echo "  note  this bun installs the platform package whatever --omit optional says"
+else
+  check_no_binary "bun i -g --omit optional" "$BUN_INSTALL/bin" "$BUN_INSTALL/install/global/node_modules/$HYBRID" "the binary package for $KEY is not installed"
+fi
+if command -v npm >/dev/null 2>&1; then
+  mkdir -p "$WORK/npm-project"
+  printf '{ "name": "npm-project", "version": "1.0.0", "private": true }\n' > "$WORK/npm-project/package.json"
+  (cd "$WORK/npm-project" && npm i --omit=optional "$HYBRID" --registry "$REGISTRY" >"$WORK/npm-nooptional.log" 2>&1) \
+    || { cat "$WORK/npm-nooptional.log"; die "npm i --omit=optional failed"; }
+  if [ -n "$(find "$WORK/npm-project/node_modules" -maxdepth 4 -type d -name "$HYBRID-$KEY")" ]; then
+    echo "  note  this npm installs the platform package in a project whatever --omit=optional says"
+  else
+    check_no_binary "npm i --omit=optional, in a project" "$WORK/npm-project/node_modules/.bin" "$WORK/npm-project/node_modules/$HYBRID" "the binary package for $KEY is not installed"
+  fi
+else
+  echo "  skip  npm is not installed on this machine"
+fi
+# A package that has no build for this platform at all (rustify.platforms).
+NOBUILD="rustify-e2e-nobuild"
+mkdir -p "$WORK/nobuild/dist" "$WORK/nobuild-native" "$WORK/artifacts-foreign/$FOREIGN"
+echo "not for this machine" > "$WORK/artifacts-foreign/$FOREIGN/toy$FEXT"
+printf '%s\n' \
+  '{' \
+  "  \"name\": \"$NOBUILD\"," \
+  '  "version": "4.0.0",' \
+  '  "type": "module",' \
+  '  "license": "MIT",' \
+  '  "bin": { "toy": "dist/cli.js", "legacy": "dist/cli.js" },' \
+  '  "files": ["dist"],' \
+  "  \"rustify\": { \"mode\": \"hybrid\", \"bins\": { \"toy\": \"toy\", \"toy-alias\": \"toy\", \"toy-v6\": \"toy\", \"plain\": \"toy\" }, \"platforms\": [\"$FOREIGN\"], \"runtime\": \"$RUNTIME\" }" \
+  '}' > "$WORK/nobuild/package.json"
+cp "$WORK/hybrid/dist/cli.js" "$WORK/nobuild/dist/cli.js"
+printf '{ "name": "%s-native", "version": "4.0.0", "license": "MIT", "rustify": { "bins": { "toy": "toy" }, "platforms": ["%s"], "runtime": "%s" } }\n' \
+  "$NOBUILD" "$FOREIGN" "$RUNTIME" > "$WORK/nobuild-native/package.json"
+for kind in nobuild nobuild-native; do
+  node "$PACK" pack --package "$WORK/$kind/package.json" --artifacts "$WORK/artifacts-foreign" --out "$WORK/npm-dist-$kind" >/dev/null
+  node "$PACK" publish --out "$WORK/npm-dist-$kind" --registry "$REGISTRY" >/dev/null
+done
+export BUN_INSTALL="$WORK/bun-nobuild-native"
+bun i -g "$NOBUILD-native" --registry "$REGISTRY" >/dev/null 2>&1 || die "bun i -g $NOBUILD-native failed"
+set +e; out="$("$BUN_INSTALL/bin/toy" hello 2>&1)"; code=$?; set -e
+[[ "$code" = 1 && "$out" == "$NOBUILD-native: no prebuilt binary for $KEY. Available: $FOREIGN." ]] \
+  && pass "a native package without a build for $KEY keeps the error: it has no JavaScript" \
+  || die "the native package without a build exited $code and printed: $out"
+export BUN_INSTALL="$WORK/bun-nobuild"
+bun i -g "$NOBUILD" --registry "$REGISTRY" >/dev/null 2>&1 || die "bun i -g $NOBUILD failed"
+[ ! -e "$BUN_INSTALL/install/global/node_modules/$NOBUILD-$FOREIGN" ] || die "bun installed the build for $FOREIGN"
+check_no_binary "a hybrid package without a build for $KEY" "$BUN_INSTALL/bin" "$BUN_INSTALL/install/global/node_modules/$NOBUILD" "no build for $KEY"
+set +e; out="$("$BUN_INSTALL/bin/toy-alias" check 2>&1)"; code=$?; set -e
+[[ "$code" = 1 && "$out" == "$NOBUILD: no prebuilt binary for $KEY. Available: $FOREIGN." ]] \
+  && pass "and its command that never was a file keeps the error" || die "toy-alias without a build exited $code and printed: $out"
+# The check CI runs for this (smoke.mjs --no-binary), with bun, npm and pnpm:
+# the lines say what the JavaScript answers, and what has none.
+node "$SMOKE" --dist "$WORK/npm-dist-hybrid" --no-binary --run "toy hello" --expect "js cli: hello" \
+  --also "[handback] toy js handed back => js cli: js handed back" \
+  --also "toy trace root => js cli: unset unset" \
+  --also "[7] toy exit-with 7 => js cli: exit-with 7" \
+  --also "legacy hello => js cli: hello" \
+  --also "[1] toy-alias check => is not installed" \
+  --also "[1] plain => is not installed" \
+  | sed 's/^/  /' || die "smoke.mjs --no-binary failed on the hybrid package"
+set +e
+out="$(node "$SMOKE" --dist "$WORK/npm-dist-hybrid" --no-binary --installer bun --run "toy hello" --expect "js cli: hello" \
+  --also "[native] toy hello => js cli: hello" 2>&1)"; code=$?
+set -e
+[[ "$code" = 1 && "$out" == *"is marked [native], but the release was installed without its binary"* && "$out" == *"1 check(s) failed"* ]] \
+  && pass "smoke.mjs --no-binary refuses a line marked [native]" || die "smoke.mjs --no-binary exited $code and printed: $out"
 
 echo "== panic = \"abort\": nothing can be handed back"
 cargo build --release --quiet --manifest-path "$HERE/toy/Cargo.toml" --target-dir "$WORK/target-abort" \
