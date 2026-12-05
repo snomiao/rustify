@@ -66,7 +66,10 @@ jobs:
     uses: ./.github/workflows/rust-npm-build.yml
     with:
       manifest: tests/e2e/toy/Cargo.toml
-      bins: toy
+      # `toy-v6` is the toy with the hand-back helper as ported projects carry
+      # it today (v6). It cannot find its package from the commands directory
+      # of launcher v5, and has to keep working wherever the launcher puts it.
+      bins: toy toy-v6
       smoke: toy --version
       # A release passes its version in; do the same, so stamping it into
       # Cargo.toml and package.json is exercised on every platform.
@@ -81,6 +84,16 @@ jobs:
       # JavaScript does not get the trace variable (`toy js trace`). A panic
       # after commit() ends the command with Rust's exit code 101.
       #
+      # `toy-alias` is the binary `toy` under another name, and `node-path`
+      # is answered by the binary only where NODE_PATH is not set. pnpm's own
+      # command scripts set it, so that line holds under pnpm only once the
+      # launcher has given pnpm's script for a command named otherwise than
+      # its binary the short cut to that command's file.
+      #
+      # `toy-v6` (helper v6) answers and hands back as `toy` does, on every
+      # system and under every package manager: by its place in the package,
+      # or by the root variable that the scripts of npm and pnpm set.
+      #
       # `toy where` shows which variables point into the home directory the
       # test hands out: every one that is set, on every system. The JavaScript
       # sees the same directory, whether the binary or the package manager's
@@ -91,6 +104,9 @@ jobs:
         [handback] toy js handed back => js cli: js handed back
         [native] toy check => args=["check"]
         [native] toy-alias answer => toy answers natively
+        [native] toy-alias node-path => toy answers without NODE_PATH
+        [native] toy-v6 check => args=["check"]
+        [handback] toy-v6 js handed back => js cli: js handed back
         [native:linux,darwin,win32] toy answer => toy answers natively
         [handback] toy decline politely => js cli: decline politely
         [handback] toy js trace => js cli: js unset
@@ -191,7 +207,161 @@ jobs:
             --also "toy-alias check => toy-alias" \
             --also "legacy hello => js cli: hello" \
             --also "[handback] toy js handed back => js cli: js handed back" \
-            --also "[native] toy answer => toy answers natively"
+            --also "[native] toy answer => toy answers natively" \
+            --also "[native] toy-alias node-path => toy answers without NODE_PATH"
+
+  # Every ported project carries hand-back helper v5 or v6 today, and gets
+  # launcher v5 without changing anything. Such a binary cannot read the record
+  # of the commands directory, so the launcher may start it from there only
+  # behind a script that sets the root variable (npm, pnpm). bun's shim on
+  # Windows sets nothing: there the copy has to stay beside the launcher, as
+  # in v4. Here the release is installed with `toy-v6` as the command that
+  # is started first, and on Windows the test's own words are held to that.
+  old-helper:
+    name: smoke with helper v6 on ${{ matrix.os }}
+    needs: pipeline
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - name: Install pnpm
+        shell: bash
+        run: npm install -g pnpm@latest && pnpm --version
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist
+      - name: Restore executable bits
+        if: runner.os != 'Windows'
+        run: chmod +x npm-dist/*/bin/*
+      - name: The packer saw the helpers
+        shell: bash
+        run: |
+          node -p 'JSON.stringify(require("./npm-dist/main/package.json").rustify)'
+          test "$(node -p 'const r = require("./npm-dist/main/package.json").rustify; [r.launcher, r.mode, r.helper.toy, r.helper["toy-v6"]].join(" ")')" = "5 hybrid 7 5"
+      - name: Install and run, toy-v6 first
+        shell: bash
+        run: |
+          node templates/npm/smoke.mjs --dist npm-dist --run "toy-v6 --version" \
+            --also "[native] toy-v6 answer => toy answers natively" \
+            --also "[handback] toy-v6 js handed back => js cli: js handed back" \
+            --also "[handback] toy-v6 decline politely => js cli: decline politely" \
+            --also "[native] toy answer => toy answers natively" \
+            --also "[handback] toy js handed back => js cli: js handed back" | tee smoke.log
+      - name: Under bun on Windows the copy stayed beside the launcher; under npm it went to the commands directory
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          grep -F "bun: native copy is in place beside the launcher" smoke.log
+          grep -F "npm: native copy is in the commands directory, and the installed package holds none" smoke.log
+          grep -F "pnpm: pnpm's commands (toy, toy-alias, toy-v6) start the binary directly" smoke.log
+
+  # Launcher v5 starts a hybrid package's own JavaScript where there is no
+  # native binary: a platform the project has no build for, or an install
+  # that left the platform package out. Here the packed release is installed
+  # with bun, npm and pnpm, its platform package is taken away, and the
+  # commands are held to what the JavaScript answers, through each package
+  # manager's real shim. `toy` was dist/cli.js before it got its launcher, so
+  # the JavaScript answers it; `toy-alias` and `toy-v6` never were files, and
+  # keep the error that says what is missing.
+  no-binary:
+    name: smoke without the platform package on ${{ matrix.os }}
+    needs: pipeline
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - name: Install pnpm
+        shell: bash
+        run: npm install -g pnpm@latest && pnpm --version
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist
+      - name: Restore executable bits
+        if: runner.os != 'Windows'
+        run: chmod +x npm-dist/*/bin/*
+      - name: The packer wrote down the JavaScript of each command that has one
+        shell: bash
+        run: |
+          node -p 'JSON.stringify(require("./npm-dist/main/package.json").rustify)'
+          test "$(node -p 'JSON.stringify(require("./npm-dist/main/package.json").rustify.js)')" = '{"toy":"dist/cli.js"}'
+      - name: Install, take the platform package away, and run
+        shell: bash
+        run: |
+          node templates/npm/smoke.mjs --dist npm-dist --no-binary --run "toy hello" --expect "js cli: hello" \
+            --also "[handback] toy js handed back => js cli: js handed back" \
+            --also "toy trace root => js cli: unset unset" \
+            --also "toy homedir => rustify-smoke-" \
+            --also "legacy hello => js cli: hello" \
+            --also "[1] toy-alias check => is not installed" \
+            --also "[1] toy-v6 check => is not installed"
+
+  # An upgrade made while a command of the package is running. Windows cannot
+  # delete a running file, and launcher v4 kept the native copy inside the
+  # installed package there: the agent-yes project recorded that npm then
+  # leaves the old package directory behind, and that bun, with its cache
+  # cleared, does not come back until the old command has ended. The
+  # rehearsal installs with bun, bun with its cache cleared, npm and pnpm,
+  # upgrades while a command runs, and fails when the upgrade takes longer
+  # than a minute or leaves more of the old version behind than the same
+  # upgrade does with no command running. The second step lays the commands
+  # out as v4 did (the launcher does that where it has no cache), to show on
+  # this very machine whether the faults are real and that the rehearsal
+  # catches them; its result is reported, not required.
+  upgrade:
+    name: upgrade while the command runs on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest, windows-11-arm]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - name: Install pnpm
+        shell: bash
+        run: npm install -g pnpm@latest && pnpm --version
+      - name: Versions
+        shell: bash
+        run: cargo --version && bun --version && npm --version && pnpm --version
+      - name: Upgrade while the command runs
+        shell: bash
+        run: node tests/e2e/upgrade.mjs
+      - name: The same with the commands laid out as launcher v4 laid them out (reported, not required)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          set +e
+          node tests/e2e/upgrade.mjs --layout v4 | tee upgrade-v4.log
+          code=${PIPESTATUS[0]}
+          set -e
+          faults="$(grep -c '^  FAULT ' upgrade-v4.log || true)"
+          if [ "$code" = 0 ]; then
+            echo "::notice::In v4's layout a running command was in the way of no upgrade on this machine."
+          else
+            echo "::warning::In v4's layout the upgrade rehearsal fails on this machine (exit $code, $faults fault(s)); see the step's log."
+          fi
 
   # The publish action, run for real against a throwaway registry on this
   # runner: publish what the pipeline packed, publish it again, then install

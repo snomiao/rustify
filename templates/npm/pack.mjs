@@ -1,5 +1,13 @@
 #!/usr/bin/env node
-// rustify npm packer v4 — zero dependencies, runs on node or bun.
+// rustify npm packer v5 — zero dependencies, runs on node or bun.
+// (v5: the packed package.json says, for the binary behind each command, which
+// hand-back helper it carries, read from the binaries themselves (helper.mjs),
+// and whether the package is "native" or "hybrid". Launcher v5 goes by both
+// when bun's shim on Windows is to start a command from the commands
+// directory: see "the commands directory" in launcher.cjs. For a "hybrid"
+// package it also says which file of the project's own each command was
+// until now (`rustify.js`, from the project's `bin`), and keeps that file in
+// the package: launcher v5 starts it where no native binary is to be had.)
 //
 // Turns prebuilt native binaries into npm packages that install with
 // `bun i -g <name>` or `npm i -g <name>` on any supported machine:
@@ -58,6 +66,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { DEFAULT_REGISTRY, awaitRegistry, describe, packedVersions } from "./await-registry.mjs";
+import { helperIn, helperName, leastHelper } from "./helper.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -155,6 +164,25 @@ function inside(root, dir) {
   return !rel || outside ? "" : rel.split(path.sep).join("/");
 }
 
+// The file inside the package that the `bin` target `target` names, with
+// forward slashes and without "./" in front; "" when it names none there.
+function jsEntryOf(target) {
+  if (typeof target !== "string" || !target) return "";
+  const entry = path.posix.normalize(target.split("\\").join("/"));
+  const outside = entry === "." || entry === ".." || entry.startsWith("../") || entry.startsWith("/") || /^[A-Za-z]:/.test(entry);
+  return outside || entry.endsWith("/") ? "" : entry;
+}
+
+// Whether the `files` list of a package.json names the file `entry` itself or
+// a directory it lies in. A pattern is not read: a file that only a pattern
+// names is taken for one the list leaves out, and named once more.
+function listed(files, entry) {
+  return files.some((item) => {
+    const named = path.posix.normalize(String(item).split("\\").join("/")).replace(/\/+$/, "");
+    return named === "." || named === entry || entry.startsWith(`${named}/`);
+  });
+}
+
 function pack(opts) {
   const pkgPath = path.resolve(opts.package || "package.json");
   const projectDir = path.dirname(pkgPath);
@@ -188,6 +216,10 @@ function pack(opts) {
   const optionalDependencies = {};
   const missing = [];
 
+  // The hand-back helper found in each build of the binaries behind commands.
+  const commandBins = [...new Set(Object.values(cfg.bins))];
+  const helpers = Object.fromEntries(commandBins.map((bin) => [bin, []]));
+
   const wanted = cfg.platforms || Object.keys(PLATFORMS);
   const unknown = wanted.filter((key) => !PLATFORMS[key]);
   if (unknown.length) fail(`rustify.platforms names unknown platforms: ${unknown.join(", ")}. Known: ${Object.keys(PLATFORMS).join(", ")}`);
@@ -210,6 +242,7 @@ function pack(opts) {
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(from, to);
       fs.chmodSync(to, 0o755);
+      if (helpers[bin]) helpers[bin].push(helperIn(fs.readFileSync(from), cfg.rootEnv));
     }
     const manifest = { name: project.name, version: `${version}-${key}` };
     for (const f of SHARED_FIELDS) if (project[f] !== undefined) manifest[f] = project[f];
@@ -237,6 +270,11 @@ function pack(opts) {
   // many files that kept out of the package.
   let crate = "";
   let crateFiles = 0;
+  // Per command that gets a launcher: the file of the project's own that
+  // was the command until now, when the package ships it (hybrid mode); and
+  // the ones the project's `bin` names without shipping them.
+  const js = {};
+  const jsAbsent = [];
   if (mode === "hybrid") {
     // Ship what the project ships today and swap the listed commands for
     // native launchers. The project must already be built (its dist exists).
@@ -283,6 +321,23 @@ function pack(opts) {
     if (Object.keys(cfg.bins).length && Array.isArray(manifest.files) && !manifest.files.includes(LAUNCHER_DIR)) {
       manifest.files = [...manifest.files, LAUNCHER_DIR];
     }
+    // The file each command was until now, which the launcher takes its
+    // place below. Launcher v5 starts it where there is no native binary to
+    // start: no build for the platform, or the platform package not
+    // installed. (npm names a command by the last part of its `bin` key.)
+    const ownTargets = Object.fromEntries(Object.entries(manifest.bin).map(([key, target]) => [key.split("/").pop(), target]));
+    for (const npmBin of Object.keys(cfg.bins)) {
+      const entry = jsEntryOf(ownTargets[npmBin]);
+      if (!entry) continue;
+      if (!fs.existsSync(path.join(main, entry))) {
+        jsAbsent.push(`${npmBin} (${entry})`);
+        continue;
+      }
+      js[npmBin] = entry;
+      // npm ships the files `bin` names whatever `files` says. This one is no
+      // longer named there, so a `files` list has to name it.
+      if (Array.isArray(manifest.files) && !listed(manifest.files, entry)) manifest.files = [...manifest.files, entry];
+    }
     manifest.optionalDependencies = { ...(project.optionalDependencies || {}), ...optionalDependencies };
   } else if (mode === "native") {
     if (!Object.keys(cfg.bins).length) fail(`"native" mode needs commands in rustify.bins; a package that only ships binaries beside its JavaScript is "hybrid".`);
@@ -296,7 +351,13 @@ function pack(opts) {
     fail(`unknown rustify.mode "${mode}" (use "native" or "hybrid")`);
   }
   manifest.version = version;
-  manifest.rustify = { bins: cfg.bins, extra: cfg.extra, launcher: 4 };
+  // `helper`: per binary behind a command, the hand-back helper its builds
+  // carry (see helper.mjs: 7 reads the record of a commands directory, 0 is
+  // none). `mode`: a "native" package holds no JavaScript to hand back to.
+  const helper = Object.fromEntries(commandBins.map((bin) => [bin, leastHelper(helpers[bin])]));
+  manifest.rustify = { bins: cfg.bins, extra: cfg.extra, launcher: 5, mode, helper };
+  // `js`: per command, the file of the project's own that it was until now.
+  if (Object.keys(js).length) manifest.rustify.js = js;
   if (Object.keys(cfg.extraPlatforms).length) manifest.rustify.extraPlatforms = cfg.extraPlatforms;
   if (cfg.rootEnv) manifest.rustify.rootEnv = cfg.rootEnv;
 
@@ -331,6 +392,34 @@ function pack(opts) {
   console.log(`packed ${project.name}@${version} (${mode}) → ${out}`);
   for (const p of publish) console.log(`  ${p.dir.padEnd(13)} dist-tag ${p.tag}`);
   if (missing.length) console.log(`  not included: ${missing.join(", ")}`);
+  if (commandBins.length) console.log(`  hand-back helper: ${commandBins.map((bin) => `${bin} ${helperName(helper[bin])}`).join("; ")}`);
+  // Under bun on Windows these keep their native copy inside the package,
+  // where a running one is in the way of an upgrade (see launcher.cjs).
+  const older = commandBins.filter((bin) => helper[bin] > 0 && helper[bin] < 7);
+  const bare = mode === "native" ? [] : commandBins.filter((bin) => helper[bin] === 0);
+  if (older.length) {
+    console.log(
+      `  note: under bun on Windows, ${older.join(", ")} will run from inside the package: its helper cannot find the package ` +
+        `from the commands directory. Copy the current templates/rust/js_fallback.rs (v7) into the crate to move it out.`,
+    );
+  }
+  if (bare.length) {
+    console.log(
+      `  note: under bun on Windows, ${bare.join(", ")} will run from inside the package: a binary without the helper is ` +
+        `moved to the commands directory only in a "native" package, which has nothing for it to look for.`,
+    );
+  }
+  // Where no native binary is installed (no build for the platform, optional
+  // dependencies left out), the launcher starts these instead of failing.
+  if (Object.keys(js).length) {
+    console.log(`  JavaScript where no native binary is installed: ${Object.entries(js).map(([npmBin, entry]) => `${npmBin} → ${entry}`).join("; ")}`);
+  }
+  if (jsAbsent.length) {
+    console.log(
+      `  note: "bin" names a file the package does not ship for ${jsAbsent.join(", ")}: ` +
+        `where no native binary is installed, that command ends with an error. Build the JavaScript before packing.`,
+    );
+  }
   if (crate) console.log(`  left out: ${crate}/ (the crate, ${crateFiles} file${crateFiles === 1 ? "" : "s"})`);
 }
 

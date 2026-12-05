@@ -4,10 +4,10 @@
   "description": "Fixture for rustify's own pipeline test. It is only ever published to a throwaway local registry.",
   "license": "MIT",
   "type": "module",
-  "bin": { "legacy": "dist/cli.js" },
+  "bin": { "toy": "dist/cli.js", "legacy": "dist/cli.js" },
   "files": ["dist"],
   "rustify": {
     "mode": "hybrid",
-    "bins": { "toy": "toy", "toy-alias": "toy" }
+    "bins": { "toy": "toy", "toy-alias": "toy", "toy-v6": "toy-v6" }
   }
 }
