@@ -1,5 +1,10 @@
 #!/usr/bin/env node
-// rustify npm packer v4 — zero dependencies, runs on node or bun.
+// rustify npm packer v5 — zero dependencies, runs on node or bun.
+// (v5: the packed package.json says, for the binary behind each command, which
+// hand-back helper it carries, read from the binaries themselves (helper.mjs),
+// and whether the package is "native" or "hybrid". Launcher v5 goes by both
+// when bun's shim on Windows is to start a command from the commands
+// directory: see "the commands directory" in launcher.cjs.)
 //
 // Turns prebuilt native binaries into npm packages that install with
 // `bun i -g <name>` or `npm i -g <name>` on any supported machine:
@@ -48,6 +53,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { helperIn, helperName, leastHelper } from "./helper.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -178,6 +184,10 @@ function pack(opts) {
   const optionalDependencies = {};
   const missing = [];
 
+  // The hand-back helper found in each build of the binaries behind commands.
+  const commandBins = [...new Set(Object.values(cfg.bins))];
+  const helpers = Object.fromEntries(commandBins.map((bin) => [bin, []]));
+
   const wanted = cfg.platforms || Object.keys(PLATFORMS);
   const unknown = wanted.filter((key) => !PLATFORMS[key]);
   if (unknown.length) fail(`rustify.platforms names unknown platforms: ${unknown.join(", ")}. Known: ${Object.keys(PLATFORMS).join(", ")}`);
@@ -200,6 +210,7 @@ function pack(opts) {
       fs.mkdirSync(path.dirname(to), { recursive: true });
       fs.copyFileSync(from, to);
       fs.chmodSync(to, 0o755);
+      if (helpers[bin]) helpers[bin].push(helperIn(fs.readFileSync(from), cfg.rootEnv));
     }
     const manifest = { name: project.name, version: `${version}-${key}` };
     for (const f of SHARED_FIELDS) if (project[f] !== undefined) manifest[f] = project[f];
@@ -286,7 +297,11 @@ function pack(opts) {
     fail(`unknown rustify.mode "${mode}" (use "native" or "hybrid")`);
   }
   manifest.version = version;
-  manifest.rustify = { bins: cfg.bins, extra: cfg.extra, launcher: 4 };
+  // `helper`: per binary behind a command, the hand-back helper its builds
+  // carry (see helper.mjs: 7 reads the record of a commands directory, 0 is
+  // none). `mode`: a "native" package holds no JavaScript to hand back to.
+  const helper = Object.fromEntries(commandBins.map((bin) => [bin, leastHelper(helpers[bin])]));
+  manifest.rustify = { bins: cfg.bins, extra: cfg.extra, launcher: 5, mode, helper };
   if (Object.keys(cfg.extraPlatforms).length) manifest.rustify.extraPlatforms = cfg.extraPlatforms;
   if (cfg.rootEnv) manifest.rustify.rootEnv = cfg.rootEnv;
 
@@ -321,6 +336,23 @@ function pack(opts) {
   console.log(`packed ${project.name}@${version} (${mode}) → ${out}`);
   for (const p of publish) console.log(`  ${p.dir.padEnd(13)} dist-tag ${p.tag}`);
   if (missing.length) console.log(`  not included: ${missing.join(", ")}`);
+  if (commandBins.length) console.log(`  hand-back helper: ${commandBins.map((bin) => `${bin} ${helperName(helper[bin])}`).join("; ")}`);
+  // Under bun on Windows these keep their native copy inside the package,
+  // where a running one is in the way of an upgrade (see launcher.cjs).
+  const older = commandBins.filter((bin) => helper[bin] > 0 && helper[bin] < 7);
+  const bare = mode === "native" ? [] : commandBins.filter((bin) => helper[bin] === 0);
+  if (older.length) {
+    console.log(
+      `  note: under bun on Windows, ${older.join(", ")} will run from inside the package: its helper cannot find the package ` +
+        `from the commands directory. Copy the current templates/rust/js_fallback.rs (v7) into the crate to move it out.`,
+    );
+  }
+  if (bare.length) {
+    console.log(
+      `  note: under bun on Windows, ${bare.join(", ")} will run from inside the package: a binary without the helper is ` +
+        `moved to the commands directory only in a "native" package, which has nothing for it to look for.`,
+    );
+  }
   if (crate) console.log(`  left out: ${crate}/ (the crate, ${crateFiles} file${crateFiles === 1 ? "" : "s"})`);
 }
 
