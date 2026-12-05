@@ -157,7 +157,11 @@ const INSTALLERS = { bun: "bun", "bun-cleared": "bun", npm: "npm", pnpm: "pnpm" 
 const [V1, V2] = ["1.9.9", "1.10.10"];
 // By its real path: macOS hands out temp directories behind a link, and pnpm
 // 9 and 10 then refuse to work in a store they made themselves.
-const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rustify-upgrade-")));
+// A short name: pnpm 11's store paths are long, and on Windows a program
+// whose path is longer than 259 characters cannot be started (the platform
+// binary of the binaries-only package under pnpm on win32-arm64 at 1.10.10
+// came to 260 below "rustify-upgrade-XXXXXX").
+const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rsu-")));
 // Launcher v5 keeps the native copy of a command in the user's cache where
 // it has to: for everything started here, a cache of this test's own. For
 // --layout v4 the cache is a place no directory can be made in (a file), and
@@ -414,7 +418,7 @@ function cacheCleared(title, at, bin, fault) {
   const first = run(bin, ["check"], at.env);
   if (works(first)) {
     const next = run(bin, ["check"], at.env);
-    line("with the cache cleared, the command", `works, and its file is back (next run: ${exeOf(next.text) || said(next)})`);
+    line("with the cache cleared, the command", `works (the next run starts ${exeOf(next.text) || said(next)})`);
     if (!works(next)) fault("with the cache cleared the command works once and then fails");
     return "works";
   }
