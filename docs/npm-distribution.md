@@ -135,7 +135,10 @@ to:
   `$HOME/.cache` and, on Windows, `%USERPROFILE%\.cache` and `%LOCALAPPDATA%`
   that is set to an absolute path. That is where agent-yes keeps the Rust
   binaries it downloads, and the layout is the one its own launcher uses
-  (agent-yes#627), so the project can move to this one without moving files.
+  (agent-yes#627), so the project can move to this launcher and keep its
+  layout. (Its `gcOldBinaryDirs` removes whole directories of lower versions
+  there, which would also take a commands directory that another install of
+  an older version still uses; this launcher removes by use, see below.)
   The variables are read from the environment the command was started with,
   never from a `.env` file of the working directory.
 - `<hash>` is the first 12 hex digits of the SHA-256 of the package
@@ -833,13 +836,33 @@ macOS arm64 and Windows x64, in the `pnpm-versions` job):
 - pack → publish to a local registry → `bun i -g`, `npm i -g` and
   `pnpm add -g`
 - first run works through the launcher; afterwards the command is native
-  (hard link on Linux and macOS, repointed shim on Windows, with bun's real
-  shim and npm's real shims; under pnpm its real scripts, sh and on Windows
-  `.cmd` and `.ps1`, start the platform package's binary, and nothing in
-  pnpm's store was written)
+  (hard link on Linux and macOS, where no commands directory is made; on
+  Windows the copy in the commands directory, with bun's real shim and npm's
+  real shims pointed at it, and none in the installed package; under pnpm
+  its real scripts, sh and on Windows `.cmd` and `.ps1`, start each
+  command's file in the commands directory, and nothing in pnpm's store was
+  written)
 - installing the same version again leaves a working command
 - `pnpm remove -g` takes a rewritten command away
-- a second command name for the same binary works
+- a second command name for the same binary works, and under pnpm it is
+  native too: the `[native]` line holds for `toy-alias node-path`, which the
+  binary hands back wherever `NODE_PATH` is set, as pnpm's own script sets it
+- a binary that carries hand-back helper v6, as every ported project does
+  today (`toy-v6`), answers and hands back on every system and under every
+  package manager, also when it is the command started first (the
+  `old-helper` job, on Linux, macOS, Windows x64 and arm64): under bun on
+  Windows its copy stays beside the launcher, under npm and pnpm it runs
+  from the commands directory behind a script that sets the root variable
+- with the platform package taken away, a hybrid package's command runs the
+  JavaScript it was, through bun's, npm's and pnpm's real shims, with the
+  hand-back line where the trace is on and the test's home directory; a
+  command that never was a file ends with the error; nothing is rewired
+  (the `no-binary` job, on Linux, macOS, Windows x64 and arm64)
+- an upgrade made while a command of the package runs, with bun, bun after
+  its cache was cleared, npm and pnpm (the `upgrade` job, on Linux x64,
+  macOS arm64, Windows x64 and arm64): it ends as fast as with no command
+  running and leaves no more of the old version behind; see "Upgrading
+  while a command runs" below
 - `hybrid` mode: a command that is still JavaScript keeps working, and a
   command the binary hands back to JavaScript works
 - the smoke commands see a home directory of their own (HOME and
@@ -866,11 +889,31 @@ Verified additionally on Linux x64 by `tests/e2e/run.sh`:
 - exit codes pass through
 - an upgrade runs the new binary, not a stale link
 - under pnpm (when it is installed; CI's `tool` job has the latest, and pnpm
-  9, 10, 11 and 12 were run by hand): a global install turns native, an alias keeps
-  the launcher and its name, nothing in pnpm's store is written, an upgrade
-  runs the new binary and turns native again, a project's
-  `node_modules/.bin` command turns native, and `pnpm remove -g` takes the
-  rewritten command away
+  9, 10, 11 and 12 were run by hand with v4, 10, 11 and 12 with v5): a
+  global install turns native, an alias too and under its own name, each
+  from a hard link in the commands directory beside the record of the
+  package; nothing in pnpm's store is written; with the cache cleared the
+  command works and its file is back; an upgrade runs the new binary and
+  turns native again; a project's `node_modules/.bin` command turns native,
+  with its commands in the user's own cache; the commands directory of an
+  install that is gone is removed when the next one is made; and
+  `pnpm remove -g` takes the rewritten command away
+- a hybrid package under pnpm: a command named otherwise than its cargo bin
+  is handed back on its first run behind pnpm's own script (where that sets
+  `NODE_PATH`) and answered by the binary from then on; the command's file
+  started with nothing set finds its package by the record (helper v7), and
+  a binary with helper v6 finds it by the root variable the script sets and
+  not without
+- where there is no native binary, a hybrid package's command runs the
+  JavaScript it was: with the platform package removed, with its binary
+  removed, installed by `bun i -g --omit optional` and by
+  `npm i --omit=optional` in a project, and in a package with no build for
+  this platform; on the runtime its first line names, without the root
+  variable, with its exit code, and with the trace on the launcher says
+  why. A command that never was a file, and a native package, keep the
+  error. (For a global install npm 11.19 installs optional dependencies
+  whatever `--omit=optional` says, and pnpm 11.7 whatever
+  `--config.optional=false` says.)
 - publishing the same release twice is harmless
 - the hand-back also works while the launcher is still in the path
 - a ported command run through `js_fallback::attempt` that declines, or
@@ -899,9 +942,46 @@ Two bugs the six-platform run caught that Linux alone could not:
 - slack-hub's Rust had never compiled for Windows (a Unix-only `libc` call).
   Fixed in its PR.
 
-Verified on real machines (not CI runners) with `tests/e2e/upgrade.mjs`, on
-Windows 11 x64 with bun 1.4.2 and npm, on a Mac (arm64) that has bun and no
-npm, and on Linux x64 — upgrading while a command of the package is running:
+**Upgrading while a command runs.** Windows cannot delete a file that is
+running. Launcher v4 kept the native copy inside the installed package
+there, and agent-yes recorded two faults from that: npm leaves the old
+package directory behind, and bun, when the running file has no other name
+(its cache cleared), swaps the files and then spins a CPU core until every
+old process has ended. `tests/e2e/upgrade.mjs` installs with bun, with bun
+after its cache was cleared, with npm and with pnpm, upgrades while a
+long-running command runs, and fails when the upgrade does not end within a
+bound, or leaves more of the old version in the package manager's
+directories than the same upgrade does with no command running.
+`--layout v4` lays the commands out as v4 did, to show on the same machine
+whether the faults are real. What CI's `upgrade` job showed (run 47532664372
+of 2026-12-05, Windows Server 2025 x64 and Windows 11 arm64, bun 1.4.5, npm
+11.19.1, pnpm 12.26.0; the same on both machines):
+
+| Windows | v4's layout: the copy inside the package | v5's layout: the commands directory |
+|---|---|---|
+| bun | nothing left: the running file has another name in bun's cache | nothing left |
+| bun, its cache cleared | the old platform package is left as `node_modules\.old-<hex>`, with its `package.json` and the binary, also after the old command has ended; the upgrade ended as fast as with no command running (60 and 43 ms) | nothing left |
+| npm | the old binary is left in the directory npm moved the old package to (`node_modules\.<name>-<random>\node_modules\<name>-<platform>\bin\`), also after the old command has ended | nothing left |
+| pnpm 12 | as with no command running: pnpm keeps the old version in its store by itself | the same |
+
+So npm's leftover is real, and bun's too once its cache is gone, and v5's
+layout has neither. The wait that agent-yes recorded for bun did not show
+with bun 1.4.5: every upgrade ended in the time it takes with no command
+running (bun 55 to 76 ms, npm 0.6 to 0.9 s, pnpm 0.13 to 0.19 s in v5's
+layout). In v5's layout the old version's commands directory is still in
+the cache after the old command has ended; it goes when the next one is
+made. A binary with helper v5 or v6 under bun keeps v4's layout (see
+[The commands directory](#the-commands-directory)), and a package whose
+JavaScript starts the binary in the platform package has the running file
+there in either layout: the job shows v4's faults for it under npm and under
+bun with its cache cleared, and reports them without failing. On Linux x64
+and macOS arm64 no upgrade left more behind with a command running than
+without, and none took longer.
+
+Before that, `tests/e2e/upgrade.mjs` was run by hand on real machines, with
+v4 and without those checks: on Windows 11 x64 with bun 1.4.2 and npm, on a
+Mac (arm64) that has bun and no npm, and on Linux x64. Upgrading while a
+command of the package is running:
 
 - the package manager's upgrade succeeds
 - the running command keeps running the old version
@@ -919,8 +999,9 @@ The Mac also ran `tests/e2e/run.sh` in full. A machine with bun and no npm is
 supported throughout: the launcher's shebang is bun, and the packer falls back
 to `bun publish` and `bun pm pack`.
 
-The upgrade test covers both places a running binary can sit: hard-linked into
-the main package (a command that is the binary) and in the platform package
+The upgrade test covers the places a running binary can sit: hard-linked into
+the main package (a command that is the binary, on Linux and macOS), in the
+commands directory (on Windows and under pnpm), and in the platform package
 only (a JavaScript command that starts it).
 
 Not verified:
@@ -928,10 +1009,24 @@ Not verified:
 - `npm publish` against the real registry with a suffixed version, a dist-tag
   and trusted publishing (codex does this in production; rustify has only
   published to the local test registry)
-- under pnpm on Windows, upgrading while the binary runs from pnpm's store
-  (pnpm 11 and 12 keep an old version's directory until `pnpm store prune`; pnpm 10
-  and before remove it on upgrade, which a running `.exe` may block, as it
-  could the launcher's copy before v4)
+- under pnpm 9, 10 or 11 on Windows, upgrading while a command runs (the
+  `upgrade` job has the latest pnpm; pnpm 10 and before remove an old
+  version's directory on upgrade, which a running `.exe` there could block
+  with v4, and with v5 the binary no longer runs from pnpm's store)
+- a bun older than 1.4.5 on Windows with a `.bunx` that names a file in the
+  commands directory (a path with `..` from bun's directory), and what bun's
+  shim says when that file was deleted
+- the commands directory on a console code page with two-byte characters,
+  and a command script reached through a link (the node directory of
+  nvm-windows): both are handled by the two ways a rewritten `.cmd` and
+  `.ps1` look for the binary, by reasoning only
+- on macOS, a commands directory on another volume than pnpm's store (a
+  copy in place of a hard link)
+- Ctrl+C in a command started through a rewritten `.cmd`: it runs in batch
+  mode, as v4's rewritten `.cmd` and pnpm's own do, so cmd.exe may ask
+  `Terminate batch job (Y/N)?` afterwards, which npm's own shim avoids
+- a real project's JavaScript started by the launcher where there is no
+  binary: the toy's is
 - pnpm's `prefer-symlinked-executables` and `node-linker=hoisted` (the
   launcher stays; see "Under pnpm")
 - yarn, which is not supported (see "yarn")
@@ -968,13 +1063,18 @@ Not verified:
   project today), or with none in a hybrid package, keeps v4's copy inside
   the installed package: bun's shim sets no variable, and such a binary
   cannot find its package from the commands directory. A command of it that
-  is running is then inside the package during an upgrade, as with v4.
+  is running is then inside the package during an upgrade, as with v4: with
+  bun's cache in place nothing comes of it, and with the cache cleared bun
+  leaves the old platform package behind as `node_modules\.old-<hex>` (see
+  "Upgrading while a command runs").
   Copying `templates/rust/js_fallback.rs` v7 into the crate moves it out.
 - A package whose commands stay JavaScript and start a binary themselves
   (`"bins": {}`) runs that binary where the package manager put it, the
   platform package. No launcher is involved, so on Windows a running one is
-  inside the package manager's tree during an upgrade; the JavaScript can
-  copy it out before starting it, as agent-yes does.
+  inside the package manager's tree during an upgrade, and npm, and bun with
+  its cache cleared, leave the old platform package behind (see "Upgrading
+  while a command runs"); the JavaScript can copy the binary out before
+  starting it, as agent-yes does.
 - After a package is uninstalled, its last commands directory stays in the
   cache: nothing of the package runs any more to remove it. An old version's
   directory goes when the next one is made, unless a command in it is still

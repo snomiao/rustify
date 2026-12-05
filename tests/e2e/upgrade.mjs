@@ -32,6 +32,34 @@
 // package manager's tree (see templates/npm/launcher.cjs), so that the
 // installed package holds no running file.
 //
+// What it showed on GitHub's runners (this repository's CI, run 47532664372
+// of 2026-12-05: Windows Server 2025 x64 and Windows 11 arm64, with bun
+// 1.4.5, npm 11.19.1 and pnpm 12.26.0; the same on both):
+//
+//   - In v4's layout npm leaves the old binary behind, in the directory it
+//     moved the old package to before installing the new one
+//     (node_modules\.<name>-<random>\node_modules\<name>-<platform>\bin\),
+//     and it is still there after the old command has ended.
+//   - In v4's layout bun, with its cache cleared, leaves the old platform
+//     package behind as node_modules\.old-<hex> (its package.json and the
+//     binary), also after the old command has ended. The upgrade itself
+//     ended as fast as with no command running (60 and 43 ms, against 70
+//     and 42 ms): bun 1.4.5 did not wait for the old process. With its cache
+//     in place bun leaves nothing: the running file has another name there.
+//   - pnpm 12 keeps the old version in its store whether a command runs or
+//     not, so a running one changes nothing.
+//   - In v5's layout bun, bun with its cache cleared, and npm leave nothing
+//     behind, and every upgrade took as long as with no command running
+//     (bun 55 to 76 ms, npm 0.6 to 0.9 s, pnpm 0.13 to 0.19 s). The old
+//     version's commands directory stays in the cache after the old command
+//     has ended, until the next one is made.
+//   - The package whose JavaScript starts the binary in the platform package
+//     shows v4's faults under npm and under bun with its cache cleared: no
+//     launcher is involved there.
+//
+// On Linux x64 and macOS arm64 (the same run) no upgrade left more behind
+// with a command running than without one, and none took longer.
+//
 // Two packages, for the two places a running binary can sit:
 //   command        the command is the native binary: on Linux and macOS
 //                  hard-linked into the main package, on Windows and under
@@ -169,13 +197,19 @@ function inside(dirs, file) {
 }
 
 // The files that are binaries of the first version: by size, then by content.
+// A binary that is the same in both versions (toy-helper, which says no
+// version) is not one of them: the second version ships it too.
 const oldBinaries = new Map();
 function rememberOldBinaries() {
+  const sha = (file) => crypto.createHash("sha256").update(fs.readFileSync(file)).digest("hex");
   const dir = path.join(work, `native-${V1}`, key);
   for (const file of fs.readdirSync(dir)) {
-    const bytes = fs.readFileSync(path.join(dir, file));
-    if (!oldBinaries.has(bytes.length)) oldBinaries.set(bytes.length, new Set());
-    oldBinaries.get(bytes.length).add(crypto.createHash("sha256").update(bytes).digest("hex"));
+    const hash = sha(path.join(dir, file));
+    const next = path.join(work, `native-${V2}`, key, file);
+    if (fs.existsSync(next) && sha(next) === hash) continue;
+    const size = fs.statSync(path.join(dir, file)).size;
+    if (!oldBinaries.has(size)) oldBinaries.set(size, new Set());
+    oldBinaries.get(size).add(hash);
   }
 }
 

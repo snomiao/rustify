@@ -2540,25 +2540,33 @@ test("on Windows the JavaScript is started with the runtime its #! line names: a
     fs.writeFileSync(path.join(bin, "rt.cmd"), `@ECHO off\r\n"${process.execPath}" %*\r\n`);
     return bin;
   };
-  let h = hybridPackage({ runtime: "node", head: "#!/usr/bin/env rt" });
-  try {
-    const env = jsUser(h, { PATH: `${rtCmd(h)};${system}` });
-    const args = ["plain", "two words", "", "100%", "%PATH%", 'a"b', '"', "&", "^", "|", "<>", "a&b|c<d>e^f", "!x!", "(x)", "日本é", "trailing\\", "C:\\dir with space\\"];
-    const run = runHybrid(h, { runtime: "node", env, args });
-    assert.equal(run.status, 0, run.stderr);
-    assert.deepEqual(run.js?.args, args, `the arguments arrive as they were given:\n${run.stdout}${run.stderr}`);
-    assert.equal(fullPath(run.js.script), fullPath(h.script));
-    assert.equal(run.stderr, "");
-    assert.equal(runHybrid(h, { runtime: "node", env, args: ["exit", "7"] }).status, 7, "the exit code comes back through the batch file");
-    const refused = runHybrid(h, { runtime: "node", env, args: ["two\nlines"] });
-    assert.deepEqual([refused.status, refused.stdout], [127, ""]);
-    assert.match(refused.stderr, /^pkg: cannot run .*cli\.js: .*rt\.cmd is a batch file, and Windows cannot hand it an argument with a line break unchanged/);
-    // With no such runtime in PATH: said, with exit code 1, as npm's shim ends from a command prompt.
-    const missing = runHybrid(h, { runtime: "node", env: jsUser(h, { PATH: system }) });
-    assert.deepEqual([missing.status, missing.stdout], [1, ""]);
-    assert.match(missing.stderr, /^pkg: cannot run .*cli\.js: its #! line names rt; rt was not found in PATH\r?\n$/);
-  } finally {
-    removeAll(h.dir);
+  // The launcher on node, and on bun where there is one: each starts cmd.exe its own way.
+  const bunFile = BUN ? null : spawnSync("bun", ["-e", "console.log(process.execPath)"], { encoding: "utf8" }).stdout.trim();
+  let h;
+  for (const runtime of BUN ? ["node"] : ["node", "bun"]) {
+    h = hybridPackage({ runtime, head: "#!/usr/bin/env rt" });
+    try {
+      // Started by its file: the PATH of these runs holds no bun and no node.
+      const started = (env, args) => jsRun(spawnSync(runtime === "bun" ? bunFile : process.execPath, [h.launcher(), ...args], { cwd: h.cwd, env, encoding: "utf8" }));
+      const env = jsUser(h, { PATH: `${rtCmd(h)};${system}` });
+      const args = ["plain", "two words", "", "100%", "%PATH%", 'a"b', '"', "&", "^", "|", "<>", "a&b|c<d>e^f", "!x!", "(x)", "日本é", "trailing\\", "C:\\dir with space\\"];
+      const run = started(env, args);
+      assert.equal(run.status, 0, `${runtime}: ${run.stderr}`);
+      assert.deepEqual(run.js?.args, args, `${runtime}: the arguments arrive as they were given:\n${run.stdout}${run.stderr}`);
+      assert.equal(run.js.runtime, "node", "by the runtime the batch file starts");
+      assert.equal(fullPath(run.js.script), fullPath(h.script));
+      assert.equal(run.stderr, "");
+      assert.equal(started(env, ["exit", "7"]).status, 7, `${runtime}: the exit code comes back through the batch file`);
+      const refused = started(env, ["two\nlines"]);
+      assert.deepEqual([refused.status, refused.stdout], [127, ""], runtime);
+      assert.match(refused.stderr, /^pkg: cannot run .*cli\.js: .*rt\.cmd is a batch file, and Windows cannot hand it an argument with a line break unchanged/);
+      // With no such runtime in PATH: said, with exit code 1, as npm's shim ends from a command prompt.
+      const missing = started(jsUser(h, { PATH: system }), ["one"]);
+      assert.deepEqual([missing.status, missing.stdout], [1, ""], runtime);
+      assert.match(missing.stderr, /^pkg: cannot run .*cli\.js: its #! line names rt; rt was not found in PATH\r?\n$/);
+    } finally {
+      removeAll(h.dir);
+    }
   }
   if (BUN) return;
   // The launcher under node, the JavaScript's line naming bun: bun.exe from PATH.
@@ -2571,10 +2579,9 @@ test("on Windows the JavaScript is started with the runtime its #! line names: a
   }
   // The launcher under bun, the JavaScript's line naming node: node.exe from
   // PATH; and with no node there, bun, as bun's own shim does it.
-  const bun = spawnSync("bun", ["-e", "console.log(process.execPath)"], { encoding: "utf8" }).stdout.trim();
   h = hybridPackage({ runtime: "bun", head: "#!/usr/bin/env node" });
   try {
-    const started = (env) => jsRun(spawnSync(bun, [h.launcher(), "one"], { cwd: h.cwd, env, encoding: "utf8" }));
+    const started = (env) => jsRun(spawnSync(bunFile, [h.launcher(), "one"], { cwd: h.cwd, env, encoding: "utf8" }));
     const withNode = started(jsUser(h, { PATH: `${path.dirname(process.execPath)};${system}` }));
     assert.deepEqual([withNode.status, withNode.js?.runtime, withNode.js?.args], [0, "node", ["one"]], withNode.stderr);
     const without = started(jsUser(h, { PATH: system }));
