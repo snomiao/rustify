@@ -54,6 +54,7 @@ and their ledgers stay as a record (2026-11-27):
 ## Where things are
 
 - [Latest status](status.md) — written by `rustify audit --write`
+- [Release log](release-log.md) — what each native release showed about the pipeline
 - [Porting a project, command by command](porting.md) — the procedure
 - [Delivering Rust through npm](npm-distribution.md) — design and what is verified
 - [全平台原生速度方案](native-speed.zh.md) — Windows plan and the public-repo layout (Chinese)

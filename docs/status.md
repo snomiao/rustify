@@ -8,9 +8,9 @@
 | otoji | started, not measured | JavaScript | write the parity ledger |
 | codehost | 7 verified, 0 ported, 15 partial, 178 missing of 200 | JavaScript | port the missing features |
 | fbi-proxy | started, not measured | JavaScript | write the parity ledger |
-| onenote-cli | 6 verified, 0 ported, 3 partial, 49 missing of 58 | JavaScript | port the missing features |
-| dotenvdotenc | 22 verified, 0 ported, 1 partial, 13 missing of 36 | JavaScript | port the missing features |
-| qqdocs | 20 verified, 1 ported, 2 partial, 28 missing of 51 | JavaScript | port the missing features |
+| onenote-cli | 6 verified, 0 ported, 3 partial, 49 missing of 58 | native binary, all platforms | port the missing features |
+| dotenvdotenc | 22 verified, 0 ported, 1 partial, 13 missing of 36 | native binary, all platforms | port the missing features |
+| qqdocs | 20 verified, 1 ported, 2 partial, 28 missing of 51 | native binary, all platforms | port the missing features |
 | winrpc | 4 verified, 0 ported, 6 partial, 35 missing of 45 | native binary, all platforms | port the missing features |
 | chatwork-cli | not started | nothing (not on npm) | write the parity ledger |
 | genvx | 18 verified, 1 ported, 4 partial, 4 missing of 27 | JavaScript | port the missing features |
@@ -80,7 +80,7 @@
 - `todo` no workflow uses the shared build pipeline (`snomiao/rustify/.github/workflows/rust-npm-build.yml`)
 - `todo` `package.json` has no `rustify.bins` (which npm command runs which cargo bin)
 - `info` crate `agent-yes` is not on crates.io (the name is free)
-- `info` npm has `agent-yes` 1.319.1
+- `info` npm has `agent-yes` 1.320.1
 - `warn` the newest release tag in this checkout is `v1.303.1-beta.794.1` — it is behind npm; fetch before trusting the code counts
 - `info` Cargo.toml says 1.303.1 and package.json says 1.303.1; at release the workflow stamps one version into the binary and the package
 - `todo` `bun i -g agent-yes` installs JavaScript, not the Rust binary (`agent-yes` → `dist/agent-yes.js`, `amp-yes` → `dist/amp-yes.js`, `auggie-yes` → `dist/auggie-yes.js`, … (21 commands))
@@ -89,7 +89,7 @@
 
 **Checkout**
 
-- `info` `/tmp/slack-hub-dec4-shipped` on `HEAD` at `1e0a142`
+- `info` `/code/snomiao/slack-hub/tree/main` on `main` at `1e0a142`
 
 **Code**
 
@@ -113,7 +113,8 @@
 - `ok  ` publishing goes through the shared pipeline
 - `ok  ` 1 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `slack-hub` is not on crates.io (the name is free)
-- `info` npm has `slack-hub` 1.58.1
+- `info` npm has `slack-hub` 1.58.2
+- `warn` the newest release tag in this checkout is `v1.58.1` — it is behind npm; fetch before trusting the code counts
 - `info` Cargo.toml says 0.2.0 and package.json says 1.8.0; at release the workflow stamps one version into the binary and the package
 - `ok  ` `bun i -g slack-hub` installs the native binary on all 6 platforms
 
@@ -361,7 +362,7 @@
 **Delivery**
 
 - `warn` `rs/Cargo.toml` is missing or unreadable
-- `info` npm has `rechrome` 1.51.4
+- `info` npm has `rechrome` 1.55.1
 - `warn` the newest release tag in this checkout is `v1.50.0` — it is behind npm; fetch before trusting the code counts
 - `todo` `bun i -g rechrome` installs JavaScript, not the Rust binary (`rech` → `rechrome.ts`, `rechrome` → `rechrome.ts`)
 
@@ -459,7 +460,7 @@
 
 **Checkout**
 
-- `info` `/code/snomiao/onenote-cli/tree/main` on `main` at `64bdff8`
+- `info` `/code/snomiao/onenote-cli/tree/main` on `main` at `25aff21`
 
 **Code**
 
@@ -481,15 +482,15 @@
 - `ok  ` publishing goes through the shared pipeline
 - `ok  ` 2 npm command(s) mapped to cargo bins, mode `hybrid`
 - `warn` `onenote-cli` on crates.io belongs to another project (https://github.com/rvben/onenote-cli) — pick a different crate name
-- `info` npm has `onenote-cli` 0.2.0
-- `info` Cargo.toml says 0.0.0 and package.json says 0.2.0; at release the workflow stamps one version into the binary and the package
-- `todo` `bun i -g onenote-cli` installs JavaScript, not the Rust binary (`onenote` → `src/index.ts`, `onenote-cli` → `src/index.ts`)
+- `info` npm has `onenote-cli` 0.2.1
+- `info` Cargo.toml says 0.0.0 and package.json says 0.2.1; at release the workflow stamps one version into the binary and the package
+- `ok  ` `bun i -g onenote-cli` installs the native binary on all 6 platforms
 
 ## dotenvdotenc
 
 **Checkout**
 
-- `info` `/code/snomiao/dotenvdotenc/tree/main` on `main` at `871032e`
+- `info` `/code/snomiao/dotenvdotenc/tree/main` on `main` at `5d51260`
 
 **Code**
 
@@ -511,15 +512,15 @@
 - `ok  ` publishing goes through the shared pipeline
 - `ok  ` 1 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `dotenvdotenc` is not on crates.io (the name is free)
-- `info` npm has `dotenvdotenc` 0.4.0
+- `info` npm has `dotenvdotenc` 0.4.1
 - `info` Cargo.toml says 0.0.0 and package.json says 0.2.0; at release the workflow stamps one version into the binary and the package
-- `todo` `bun i -g dotenvdotenc` installs JavaScript, not the Rust binary (`dede` → `dede.ts`)
+- `ok  ` `bun i -g dotenvdotenc` installs the native binary on all 6 platforms
 
 ## qqdocs
 
 **Checkout**
 
-- `info` `/code/snomiao/qqdocs/tree/main` on `main` at `ef97bcd`
+- `info` `/code/snomiao/qqdocs/tree/main` on `main` at `a5067d8`
 
 **Code**
 
@@ -541,9 +542,9 @@
 - `ok  ` publishing goes through the shared pipeline
 - `ok  ` 2 npm command(s) mapped to cargo bins, mode `hybrid`
 - `info` crate `qqdocs` is not on crates.io (the name is free)
-- `info` npm has `qqdocs` 1.26.0
-- `info` Cargo.toml says 0.0.0 and package.json says 1.26.0; at release the workflow stamps one version into the binary and the package
-- `todo` `bun i -g qqdocs` installs JavaScript, not the Rust binary (`qqdoc` → `bin/qqdocs.ts`, `qqdocs` → `bin/qqdocs.ts`)
+- `info` npm has `qqdocs` 1.26.1
+- `info` Cargo.toml says 0.0.0 and package.json says 1.26.1; at release the workflow stamps one version into the binary and the package
+- `ok  ` `bun i -g qqdocs` installs the native binary on all 6 platforms
 
 ## winrpc
 

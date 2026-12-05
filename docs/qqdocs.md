@@ -9,6 +9,11 @@ document cache under `~/.qqdocs`.
 
 ## State
 
+- **Released natively: 1.26.1, 2026-12-05** (snomiao/qqdocs PR #5, run
+  47524387163, first attempt). `bun add -g qqdocs` gives the binary on all six
+  platforms; the install test against npm passed on each. Installed by hand
+  on Linux x64 with `TZ=UTC` and no terminal: `qqdocs usage` takes 14 ms and
+  is answered by the binary; `--help` is handed back and works.
 - Native: every command that only reads — `tools`, `ls`, `search`, `read`,
   `info`, `usage`, `usage calibrate`, `perm get`, `space list`, `space ls`,
   `canvas read`, `canvas find`, `sync`, and `raw` for the tools the
