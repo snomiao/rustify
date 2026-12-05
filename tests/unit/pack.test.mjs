@@ -183,3 +183,57 @@ test("a native package says so, and two commands of one binary share its helper"
   assert.match(native.log, /hand-back helper: toy none/);
   assert.doesNotMatch(native.log, /note: under bun on Windows/, "a native package's binary without the helper goes to the commands directory");
 });
+
+// ───────────────── the JavaScript a command was until now ────────────────────
+
+// Launcher v5 starts it where no native binary is installed. The packer
+// writes down which file that is, from the project's own `bin`, and keeps the
+// file in the package.
+const hybridBins = { mode: "hybrid", bins: { toy: "toy", "toy-alias": "toy" } };
+
+test("a hybrid package names, for each command that was a file of the project's own, that file; a command that never was one has none", () => {
+  const { manifest, list, log } = packed({ fields: { bin: { toy: "./src/cli.js", legacy: "src/cli.js" }, rustify: hybridBins } });
+  assert.deepEqual(manifest.rustify.js, { toy: "src/cli.js" });
+  assert.deepEqual(manifest.bin, { toy: "rustify/toy", legacy: "src/cli.js", "toy-alias": "rustify/toy-alias" }, "the launcher takes the command's place");
+  assert.ok(list.includes("src/cli.js"));
+  assert.match(log, /JavaScript where no native binary is installed: toy → src\/cli\.js\n/);
+  // A package whose commands were never files of its own says nothing.
+  const none = packed({ fields: { rustify: hybridBins } });
+  assert.equal(none.manifest.rustify.js, undefined);
+  assert.doesNotMatch(none.log, /JavaScript where no native binary/);
+});
+
+test("`bin` as one file names the command after the package, without its scope", () => {
+  const plain = packed({ fields: { bin: "src/cli.js", rustify: { mode: "hybrid", bins: { "rustify-unit-pack": "toy" } } } });
+  assert.deepEqual(plain.manifest.rustify.js, { "rustify-unit-pack": "src/cli.js" });
+  const scoped = packed({ fields: { name: "@rustify-unit/pack", bin: "src/cli.js", rustify: { mode: "hybrid", bins: { pack: "toy" } } } });
+  assert.deepEqual(scoped.manifest.rustify.js, { pack: "src/cli.js" });
+});
+
+test("a `files` list that left the command's file to npm's rule for `bin` gets it by name, so that it is still shipped", () => {
+  // npm ships what `bin` names whatever `files` says, and the launcher is what `bin` names now.
+  const left = packed({ fields: { bin: { toy: "src/cli.js" }, files: ["lib"], rustify: hybridBins }, extraFiles: { "lib/index.js": "\n" } });
+  assert.deepEqual(left.manifest.rustify.js, { toy: "src/cli.js" });
+  assert.deepEqual(left.manifest.files, ["lib", "rustify", "src/cli.js"]);
+  assert.ok(left.list.includes("src/cli.js"));
+  // A list that names the file, or a directory it lies in, stays as it is.
+  for (const files of [["src"], ["./src/"], ["src/cli.js"], ["."]]) {
+    const { manifest } = packed({ fields: { bin: { toy: "src/cli.js" }, files, rustify: hybridBins } });
+    assert.deepEqual(manifest.files, [...files, "rustify"], JSON.stringify(files));
+    assert.deepEqual(manifest.rustify.js, { toy: "src/cli.js" });
+  }
+  // A pattern is not read: the file is named once more.
+  const pattern = packed({ fields: { bin: { toy: "src/cli.js" }, files: ["src/*.js"], rustify: hybridBins } });
+  assert.deepEqual(pattern.manifest.files, ["src/*.js", "rustify", "src/cli.js"]);
+});
+
+test("a `bin` that names a file the package does not ship, or none inside it, gives the command no JavaScript, and the packer says so", () => {
+  const absent = packed({ fields: { bin: { toy: "dist/cli.js", legacy: "src/cli.js" }, rustify: hybridBins } });
+  assert.equal(absent.manifest.rustify.js, undefined);
+  assert.match(absent.log, /note: "bin" names a file the package does not ship for toy \(dist\/cli\.js\)/);
+  for (const target of ["../outside.js", "/abs/cli.js", "C:\\abs\\cli.js", "", "src/"]) {
+    const { manifest, log } = packed({ fields: { bin: { toy: target, legacy: "src/cli.js" }, rustify: hybridBins } });
+    assert.equal(manifest.rustify.js, undefined, JSON.stringify(target));
+    assert.doesNotMatch(log, /JavaScript where no native binary/);
+  }
+});

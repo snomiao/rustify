@@ -4,7 +4,10 @@
 // the native copy goes there instead of into the installed package, so that a
 // command that is running is not in the way of an upgrade; under pnpm every
 // command gets a file of its own name there, so that one named otherwise than
-// its binary becomes native too. See "The commands directory" below.
+// its binary becomes native too. See "The commands directory" below. Also
+// v5: where there is no native binary to start, a package that still ships
+// its JavaScript runs that instead of ending with an error. See "The
+// package's own JavaScript" below.
 // v4: under pnpm the command becomes native too. pnpm's command scripts that
 // start this file are rewritten to start the binary, and
 // nothing in pnpm's store is written: no hard link and, on Windows, no copy.
@@ -131,6 +134,47 @@
 //      record and its directory, without a word, until the next time. A
 //      version's directory is removed once it is empty. Nothing else in the
 //      cache is touched.
+//
+// The package's own JavaScript
+//
+//   A package that still ships its JavaScript (rustify.mode "hybrid") says in
+//   package.json's rustify.js, for each command that was a file of the
+//   project's own before the packer gave it this launcher, which file that
+//   was (the packer writes it from the project's `bin`).
+//
+//   1. When it runs. Where there is no native binary to start: the package
+//      has no build for this platform, or the platform package is not
+//      installed (optional dependencies left out, a download that failed),
+//      or its binary is gone. The launcher then starts the command's file,
+//      and the command works as it did before the native release. Nothing is
+//      rewired and no file is written: the launcher stays in front, so every
+//      start pays for it.
+//   2. When it does not. A "native" package has no JavaScript, and a command
+//      that only the binary ever was has no file: both end with the error
+//      that says what is missing, as before v5. So does a command whose file
+//      is not in the installed package.
+//   3. How it is started: as the package manager's shim started it when it
+//      was the command, by the rules of the hand-back helper
+//      (templates/rust/js_fallback.rs v6). On Linux and macOS, with the
+//      interpreter of its #! line and that line's argument, read as each
+//      system reads them; a file without such a line goes to bun, then to
+//      node unless it is TypeScript. On Windows, with the runtime the line
+//      names and no other, but bun after node: the runtime that runs this
+//      launcher where it has that name (the shim chose it by that name), any
+//      other from PATH with the extensions of PATHEXT that a program can be
+//      started from, a batch file through cmd.exe with every argument quoted
+//      for it.
+//   4. With what. The arguments, and the environment the command was started
+//      with (see "the binary's environment" below; the runtime loads the
+//      working directory's .env files itself, as it did). The root variable
+//      is not set: no binary asks.
+//   5. What shows. Nothing, unless RUSTIFY_HANDBACK_TRACE is set: then the
+//      launcher writes why there is no binary and the helper's line,
+//      `rustify: handed back to the JavaScript`, to stderr, and the
+//      JavaScript starts without that variable, as from the helper.
+//   6. When it cannot be started: the launcher says which runtime is missing
+//      and ends with 127 on Linux and macOS (126 when the interpreter is
+//      there and may not be run) and with 1 on Windows, as the helper does.
 //
 // Every step is checked first and skipped when anything looks unfamiliar; the
 // command then keeps working through this launcher, only slower.
@@ -327,15 +371,14 @@ function environmentOf(entries, windows) {
 // child_process.fork gave it. Left out here too, as v2 left it out.
 const TAKEN = ["NODE_CHANNEL_FD", "NODE_CHANNEL_SERIALIZATION_MODE", "NODE_UNIQUE_ID"];
 
-// The environment the binary starts with: the one this process was started
-// with (see startEntries), as it was read, else process.env; and `rootName`
-// naming the package's directory. What was read is not compared with
+// The environment this process was started with (see startEntries), as it
+// was read, else process.env. What was read is not compared with
 // process.env: it may hold names process.env lacks (a preload deleted them;
 // on Windows bun leaves some names outside ASCII out of process.env, "aß",
 // "éa", bun 1.4.2), and it may be empty (`env -i`) where process.env holds
 // the .env files. `report.read` says afterwards whether what was read is in
 // it, or process.env took its place.
-function binaryEnvironment(entries, rootName, root, windows, report) {
+function startedEnvironment(entries, windows, report) {
   let env = null;
   try {
     if (entries) env = environmentOf(entries, windows);
@@ -356,6 +399,14 @@ function binaryEnvironment(entries, rootName, root, windows, report) {
     }
   }
   if (!env) env = Object.assign({}, process.env);
+  return env;
+}
+
+// The environment the binary starts with: the one this process was started
+// with (see startedEnvironment), and `rootName` naming the package's
+// directory.
+function binaryEnvironment(entries, rootName, root, windows, report) {
+  const env = startedEnvironment(entries, windows, report);
   // On Windows a variable is one in any letter case (see windowsKey).
   if (windows) for (const name of Object.keys(env)) if (name !== rootName && windowsKey(name) === windowsKey(rootName)) delete env[name];
   env[rootName] = root;
@@ -1151,6 +1202,287 @@ function sweepCommands({ base, name, keep, windows }) {
   }
 }
 
+// ──────────────────────── the package's own JavaScript ───────────────────────
+
+// See "The package's own JavaScript" at the top of this file for the rules.
+// How a file is started follows the hand-back helper, function by function
+// (templates/rust/js_fallback.rs: shebang, interpreter, runtimes,
+// find_program, missing_runtime), so that a command behaves the same whether
+// the binary hands it back or there is no binary at all.
+
+// The variable that makes a hand-back visible, and the line that says it: the
+// helper's own (TRACE_ENV and TRACE_LINE in js_fallback.rs), which the install
+// smoke test reads.
+const TRACE_ENV = "RUSTIFY_HANDBACK_TRACE";
+const TRACE_LINE = "rustify: handed back to the JavaScript";
+
+// The most of a file that Linux (256 bytes) or macOS (512) reads for its #!
+// line.
+const SHEBANG_MAX = 512;
+
+// The file that was the command `command` before the packer gave it this
+// launcher, in the package in `root` whose rustify block is `cfg`; or null:
+// the package says none for it (a "native" package holds no JavaScript, and
+// a command that only the binary ever was has none), or what it names is not
+// a file inside the package.
+function jsEntry(root, cfg, command) {
+  const named = cfg && cfg.mode === "hybrid" && cfg.js && Object.prototype.hasOwnProperty.call(cfg.js, command) ? cfg.js[command] : null;
+  if (typeof named !== "string" || !named) return null;
+  const file = path.resolve(root, named);
+  const inside = path.relative(root, file);
+  if (!inside || inside === ".." || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside)) return null;
+  try {
+    return fs.statSync(file).isFile() ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+// The first bytes of `script`: as many as a system reads for a #! line.
+function readHead(script) {
+  let fd;
+  try {
+    fd = fs.openSync(script, "r");
+    const head = Buffer.alloc(SHEBANG_MAX);
+    return head.subarray(0, fs.readSync(fd, head, 0, SHEBANG_MAX, 0));
+  } catch {
+    return Buffer.alloc(0);
+  } finally {
+    if (fd !== undefined) {
+      try {
+        fs.closeSync(fd);
+      } catch {}
+    }
+  }
+}
+
+// The interpreter and its arguments that the system takes from a script's
+// first bytes `head`, read as the kernel reads them: Linux passes everything
+// after the interpreter as one argument; macOS (`split`) splits it at blanks
+// and also ends the line at a "#". Blanks are spaces and tabs only, so a
+// carriage return stays part of the line ("bun\r"), and a NUL ends what is
+// read; a NUL right after a blank leaves an empty argument, which both
+// kernels pass on. null when there is no #! at the very start, and when the
+// system refuses the line: one without an interpreter, on macOS one that does
+// not end within 512 bytes, on Linux one whose interpreter's name goes past
+// 256. Such a file is started as one without the line. (Bytes that are not
+// UTF-8 do not come through: the name then finds no file.)
+function shebang(head, split) {
+  const blank = (c) => c === 0x20 || c === 0x09;
+  if (head.length < 2 || head[0] !== 0x23 || head[1] !== 0x21) return null;
+  const text = (words) => words.map((word) => word.toString("utf8"));
+  if (split) {
+    // XNU: the line ends at "\n" or "#", within the first 512 bytes.
+    const data = Buffer.alloc(512);
+    head.copy(data, 0, 0, Math.min(head.length, 512));
+    const eol = (c) => c === 0x0a || c === 0x23;
+    let start = 2;
+    while (start < 512 && blank(data[start])) start++;
+    if (start === 512 || eol(data[start])) return null;
+    let end = start;
+    while (end < 512 && !eol(data[end])) end++;
+    if (end === 512) return null;
+    while (eol(data[end]) || blank(data[end])) end--;
+    // Read as a C string, and split as the kernel splits it: a word ends at a
+    // blank, and the blanks after it are skipped, so a NUL right after a
+    // blank leaves one empty word at the end.
+    let rest = data.subarray(start, end + 1);
+    if (rest.indexOf(0) >= 0) rest = rest.subarray(0, rest.indexOf(0));
+    const words = [];
+    for (;;) {
+      let at = 0;
+      while (at < rest.length && !blank(rest[at])) at++;
+      words.push(rest.subarray(0, at));
+      if (at === rest.length) break;
+      rest = rest.subarray(at + 1);
+      let skip = 0;
+      while (skip < rest.length && blank(rest[skip])) skip++;
+      rest = rest.subarray(skip);
+    }
+    // A NUL first: the interpreter's name is empty, and no kernel starts that.
+    return words[0].length ? text(words) : null;
+  }
+  // Linux: a buffer of 256 bytes, padded with NULs.
+  const buf = Buffer.alloc(256);
+  head.copy(buf, 0, 0, Math.min(head.length, 256));
+  let end = buf.indexOf(0x0a);
+  if (end < 0) {
+    // No line end: the interpreter's name has to end within the buffer (its
+    // last byte included), and the line is cut off before that last byte.
+    let start = 2;
+    while (start <= 255 && blank(buf[start])) start++;
+    if (start > 255) return null;
+    let ends = false;
+    for (let i = start; i <= 255 && !ends; i++) ends = blank(buf[i]) || buf[i] === 0;
+    if (!ends) return null;
+    end = 255;
+  }
+  let line = buf.subarray(2, end);
+  let stop = line.length;
+  while (stop > 0 && blank(line[stop - 1])) stop--;
+  let begin = 0;
+  while (begin < stop && blank(line[begin])) begin++;
+  line = line.subarray(begin, stop);
+  let nameEnd = 0;
+  while (nameEnd < line.length && !blank(line[nameEnd]) && line[nameEnd] !== 0) nameEnd++;
+  // No name, or a NUL first.
+  if (nameEnd === 0) return null;
+  const words = [line.subarray(0, nameEnd)];
+  if (nameEnd < line.length && line[nameEnd] !== 0) {
+    // The trailing blanks are gone, so something follows the blanks here; up
+    // to a NUL, which can leave it empty, and the kernel passes that too.
+    let rest = line.subarray(nameEnd);
+    let skip = 0;
+    while (skip < rest.length && blank(rest[skip])) skip++;
+    rest = rest.subarray(skip);
+    words.push(rest.indexOf(0) >= 0 ? rest.subarray(0, rest.indexOf(0)) : rest);
+  }
+  return text(words);
+}
+
+// The runtimes for a file without a #! line: bun, and node too unless the
+// file is TypeScript, which node cannot be relied on to run.
+function fallbacks(script) {
+  return /\.(?:ts|mts|cts|tsx)$/.test(script) ? ["bun"] : ["bun", "node"];
+}
+
+// The first line of a file's first bytes, as text.
+function firstLine(head) {
+  return head.subarray(0, SHEBANG_MAX).toString("utf8").split("\n")[0].replace(/\r$/, "");
+}
+
+// The command a #! line asks for, without its directory, as the package
+// managers' shims on Windows read it: "#!/usr/bin/env node" is ["node"],
+// "#!/usr/bin/env -S npx tsx" is ["npx", "tsx"], and a line that is not a #!
+// line is null.
+function interpreter(line) {
+  if (!line.startsWith("#!")) return null;
+  const words = line.slice(2).split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  const first = words[0].split(/[\\/]/).pop();
+  if (first !== "env") return [first, ...words.slice(1)];
+  // Skip env's own flags (-S) and VAR=value settings.
+  let at = 1;
+  while (at < words.length && (words[at].startsWith("-") || words[at].includes("="))) at++;
+  return at < words.length ? words.slice(at) : null;
+}
+
+// The commands to try for running `script` on Windows, in order, as the
+// package managers' shims run it: what its #! line names (`line`, see
+// interpreter) and nothing else, except that bun's shim starts bun where the
+// line names node and node is missing. So a line naming bun gets bun only,
+// never node. Without a #! line: bun, then node unless it is TypeScript.
+function runtimes(script, line) {
+  if (!line) return fallbacks(script).map((name) => [name]);
+  return line[0] === "node" ? [line, ["bun"]] : [line];
+}
+
+// What Windows takes for PATHEXT when it is not set.
+const DEFAULT_PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC";
+// The extensions a program can be started from.
+const STARTABLE = [".com", ".exe", ".bat", ".cmd"];
+
+// The first `<dir>\<name><ext>` that is a file, for the directories `dirs` of
+// PATH in order and, in each, the extensions of `pathext` in order, as a
+// command prompt looks for a command, except that a command prompt looks in
+// the working directory first and this does not. Only the extensions a
+// program can be started from count, in small letters, as the files are
+// named. A name that already ends in one of those is looked for as it is.
+function findProgram(name, dirs, pathext, isFile, p = path) {
+  const lower = name.toLowerCase();
+  const complete = STARTABLE.some((ext) => lower.length > ext.length && lower.endsWith(ext));
+  const extensions = complete ? [""] : String(pathext).split(";").map((ext) => ext.toLowerCase()).filter((ext) => STARTABLE.includes(ext));
+  for (const dir of dirs) {
+    if (!dir) continue;
+    for (const ext of extensions) {
+      const file = p.join(dir, name + ext);
+      if (isFile(file)) return file;
+    }
+  }
+  return null;
+}
+
+// Whether Windows starts `program` through cmd.exe: a .bat or a .cmd file.
+function isBatchFile(program) {
+  return /\.(?:bat|cmd)$/i.test(program);
+}
+
+// What cmd.exe is to be given after `/c` so that it starts the batch file
+// `program` with `args`, each handed over unchanged: as Rust's standard
+// library writes it for the hand-back helper (since Rust 1.77.2). Whatever
+// is not a letter, a digit or one of #$*+-./:?@\_ puts the argument in
+// quotes; a quote is doubled, with the backslashes before it; and a "%"
+// gets a variable in front that expands to nothing, so that cmd.exe does not
+// take what follows for the name of one. null when there is no such line: an
+// argument with a line break or a NUL, which a batch file cannot be handed.
+function batchCommandLine(program, args) {
+  if (program.includes('"') || program.endsWith("\\")) return null;
+  let line = `"${program}"`;
+  for (const arg of args) {
+    if (/[\r\n\0]/.test(arg)) return null;
+    // (Text outside ASCII needs no quotes, the controls up to U+009F do.)
+    const quote = arg === "" || arg.endsWith("\\") || /[^A-Za-z0-9#$*+\-.\/:?@\\_ -￿]/.test(arg);
+    let out = "";
+    let backslashes = 0;
+    for (const unit of arg.split("")) {
+      if (unit === "\\") {
+        backslashes++;
+      } else {
+        if (unit === '"') out += `${"\\".repeat(backslashes)}"`;
+        else if (unit === "%") out += "%%cd:~,";
+        backslashes = 0;
+      }
+      out += unit;
+    }
+    line += quote ? ` "${out}${"\\".repeat(backslashes)}"` : ` ${out}`;
+  }
+  return `"${line}"`;
+}
+
+// What the launcher says on Windows when no runtime for `script` could be
+// started: `named` when its #! line names the first of them, and for each one
+// tried, [its name, the error that kept it from starting or null where it
+// was not on PATH]. In the helper's words (missing_runtime in js_fallback.rs).
+function missingRuntime(script, named, outcomes) {
+  const names = outcomes.map(([name]) => name);
+  const onlyBun = names.length === 1 && names[0] === "bun";
+  const what = named && names.length ? `its #! line names ${names[0]}; ` : onlyBun ? "it needs bun; " : "";
+  let reasons;
+  if (outcomes.every(([, error]) => !error)) {
+    reasons =
+      names.length === 1
+        ? `${names[0]} was not found in PATH`
+        : names.length === 2
+          ? `neither ${names[0]} nor ${names[1]} was found in PATH`
+          : `none of ${names.join(", ")} was found in PATH`;
+  } else {
+    reasons = outcomes.map(([name, error]) => (error ? `${name} could not be started (${error.message})` : `${name} was not found in PATH`)).join(", and ");
+  }
+  return `cannot run ${script}: ${what}${reasons}${onlyBun ? ". See https://bun.sh" : ""}`;
+}
+
+// What the launcher says on Linux and macOS when none of `tried` could be
+// started for a file without a #! line; `reason` is the last error.
+function notStarted(script, tried, reason) {
+  return tried.length === 1 && tried[0] === "bun"
+    ? `cannot run ${script}: it needs bun, which could not be started (${reason}). See https://bun.sh`
+    : `cannot run ${script}: none of ${tried.join(", ")} could be started (${reason})`;
+}
+
+// On Linux and macOS: the file a program named `name` is in the directories
+// of `value` (PATH), the first that may be run, as execvp finds it; or null.
+function onPath(name, value) {
+  for (const dir of String(value === undefined ? "/usr/bin:/bin" : value).split(":")) {
+    const file = path.join(dir || ".", name);
+    try {
+      if (!fs.statSync(file).isFile()) continue;
+      fs.accessSync(file, fs.constants.X_OK);
+      return file;
+    } catch {}
+  }
+  return null;
+}
+
 // ─────────────────────────────── launcher ────────────────────────────────
 
 function main() {
@@ -1173,26 +1505,35 @@ function main() {
   const key = `${os}-${process.arch}`;
   const dep = `${pkg.name}-${key}`;
 
-  function platformDir() {
+  const nativePath = (dir, npmBin) => path.join(dir, "bin", bins[npmBin] + exe);
+
+  // The platform package's directory, where it holds this command's binary:
+  // { dir }. Else { missing, why }: what to tell the user, and the same in a
+  // few words.
+  function platformPackage() {
     if (!(pkg.optionalDependencies || {})[dep]) {
       const have = Object.keys(pkg.optionalDependencies || {})
         .filter((d) => d.startsWith(`${pkg.name}-`))
         .map((d) => d.slice(pkg.name.length + 1));
-      die(`no prebuilt binary for ${key}. Available: ${have.join(", ") || "none"}.`);
+      return { why: `no build for ${key}`, missing: `no prebuilt binary for ${key}. Available: ${have.join(", ") || "none"}.` };
     }
+    let dir;
     try {
-      return path.dirname(require.resolve(`${dep}/package.json`, { paths: [root] }));
+      dir = path.dirname(require.resolve(`${dep}/package.json`, { paths: [root] }));
     } catch {
-      die(
-        `the binary package for ${key} is not installed.\n` +
+      return {
+        why: `the binary package for ${key} is not installed`,
+        missing:
+          `the binary package for ${key} is not installed.\n` +
           `It is an optional dependency, so this happens when optional dependencies ` +
           `are skipped (--omit=optional, --no-optional) or the download failed.\n` +
           `Reinstall ${pkg.name} with optional dependencies enabled.`,
-      );
+      };
     }
+    const file = nativePath(dir, name);
+    if (!fs.existsSync(file)) return { why: `${file} is missing`, missing: `${file} is missing. Reinstall ${pkg.name}.` };
+    return { dir };
   }
-
-  const nativePath = (dir, npmBin) => path.join(dir, "bin", bins[npmBin] + exe);
 
   // Whether a bin directory of npm's or bun's (global, or node_modules/.bin)
   // holds the command as a symbolic link to this file.
@@ -1237,9 +1578,6 @@ function main() {
   // directory.
   function prepare(dir, env, cacheEnv, undo) {
     const fallback = nativePath(dir, name);
-    if (!fs.existsSync(fallback)) {
-      die(`${fallback} is missing. Reinstall ${pkg.name}.`);
-    }
     const linkable =
       !process.env.RUSTIFY_NO_LINK && !process.versions.pnp && !self.includes(".zip");
     if (!linkable) return fallback;
@@ -1325,15 +1663,13 @@ function main() {
   // from the platform package instead of from this package's bin directory.
   const rootName = cfg.rootEnv || "RUSTIFY_PACKAGE_ROOT";
   const report = {};
-  const env = binaryEnvironment(startEntries(), rootName, root, isWindows, report);
+  const entries = startEntries();
+  const env = binaryEnvironment(entries, rootName, root, isWindows, report);
   // What may say where the commands directory is: the environment the
   // command was started with. bun's process.env also holds the .env files of
   // the working directory, and a file there must not decide where a command
   // is kept and started from; node's holds none.
   const cacheEnv = report.read || !process.versions.bun ? env : null;
-  const dir = platformDir();
-  const undo = [];
-  const binary = prepare(dir, env, cacheEnv, undo);
   const args = process.argv.slice(2);
 
   let child = null;
@@ -1346,25 +1682,36 @@ function main() {
     } catch {}
   }
 
-  // Starts `file` in place of this process where the runtime can do that,
-  // else as a child. `otherwise`, when given, is what to do when the file
-  // could not be started at all.
-  function start(file, otherwise) {
-    const failed = (err) => (otherwise ? otherwise() : die(`cannot start ${file}: ${err.message}`));
-    if (!isWindows && typeof process.execve === "function") {
+  // Starts `file` with the arguments `words` and the environment `given`, as
+  // `argv0`: in place of this process where the runtime can do that, else as
+  // a child. `otherwise` is called with the error when the file could not be
+  // started at all. `options` are more of spawn's, for Windows.
+  function launch(file, argv0, words, given, otherwise, options) {
+    if (!isWindows) {
+      // On Linux and macOS, only a file that may be run is handed to the
+      // system. (node ends the whole process when process.execve fails, with
+      // no way back; node 24.)
       try {
-        process.execve(file, [name, ...args], env);
-      } catch {}
+        if (!fs.statSync(file).isFile()) throw Object.assign(new Error(`${file} is not a file`), { code: "EACCES" });
+        fs.accessSync(file, fs.constants.X_OK);
+      } catch (err) {
+        return otherwise(err);
+      }
+      if (typeof process.execve === "function") {
+        try {
+          process.execve(file, [argv0, ...words], given);
+        } catch {}
+      }
     }
     let started;
     try {
-      started = require("child_process").spawn(file, args, { stdio: "inherit", env, argv0: name });
+      started = require("child_process").spawn(file, words, { stdio: "inherit", env: given, ...(argv0 === undefined ? {} : { argv0 }), ...options });
     } catch (err) {
       // (bun throws for a file the system refuses to run.)
-      return failed(err);
+      return otherwise(err);
     }
     child = started;
-    started.on("error", (err) => (started.pid ? die(`cannot start ${file}: ${err.message}`) : failed(err)));
+    started.on("error", (err) => (started.pid ? die(`cannot start ${file}: ${err.message}`) : otherwise(err)));
     started.on("exit", (code, signal) => {
       if (signal) {
         process.removeAllListeners(signal);
@@ -1375,21 +1722,122 @@ function main() {
     });
   }
 
+  // Starts `script`, the command's own JavaScript, as the package manager's
+  // shim started it when it was the command (see "The package's own
+  // JavaScript" at the top); `why` says why no binary is started instead.
+  function startJs(script, why) {
+    // The environment the command was started with, and nothing of the
+    // launcher's in it.
+    const given = startedEnvironment(entries, isWindows);
+    const traced = envValue(given, TRACE_ENV, isWindows);
+    for (const key of Object.keys(given)) if ((isWindows ? key.toUpperCase() : key) === TRACE_ENV) delete given[key];
+    if (traced) {
+      // At once, and not by way of the stream: this process may be replaced
+      // before a stream has written. A stderr that is closed is no hindrance.
+      try {
+        fs.writeSync(2, `rustify: ${why}; the launcher starts ${script}\n${TRACE_LINE}\n`);
+      } catch {}
+    }
+    const end = (message, code) => {
+      console.error(`${pkg.name}: ${message}`);
+      process.exit(code);
+    };
+    const reason = (err) => (err && err.message) || "it could not be started";
+    const head = readHead(script);
+    if (!isWindows) {
+      const words = shebang(head, process.platform === "darwin");
+      if (words) {
+        // As the system does it: argv[0] is the interpreter as the line
+        // writes it, and one without a slash is found in the working
+        // directory, not on PATH.
+        const written = words[0];
+        const program = written.includes("/") ? written : `./${written}`;
+        return launch(program, written, [...words.slice(1), script, ...args], given, (err) =>
+          end(`cannot run ${script}: its #! line names ${written}, which could not be started (${reason(err)})`, err && err.code === "ENOENT" ? 127 : 126),
+        );
+      }
+      const tried = fallbacks(script);
+      const next = (at, last) => {
+        if (at === tried.length) return end(notStarted(script, tried, last), 127);
+        const file = onPath(tried[at], given.PATH);
+        if (!file) return next(at + 1, last || "not found in PATH");
+        launch(file, tried[at], [script, ...args], given, (err) => next(at + 1, reason(err)));
+      };
+      return next(0, "");
+    }
+    const line = interpreter(firstLine(head));
+    const candidates = runtimes(script, line);
+    // The runtime that runs this launcher is the one the shim started by
+    // that name: a file whose line names it gets the same one.
+    const own = path.basename(process.execPath).replace(/\.exe$/i, "").toLowerCase();
+    const dirs = String(envValue(given, "PATH", true) || "").split(";");
+    const pathext = envValue(given, "PATHEXT", true) || DEFAULT_PATHEXT;
+    const isFile = (file) => {
+      try {
+        return fs.statSync(file).isFile();
+      } catch {
+        return false;
+      }
+    };
+    const outcomes = [];
+    const next = (at) => {
+      if (at === candidates.length) return end(missingRuntime(script, Boolean(line), outcomes), 1);
+      const [runtime, ...words] = candidates[at];
+      const failed = (err) => {
+        outcomes.push([runtime, err || null]);
+        next(at + 1);
+      };
+      const program = runtime.toLowerCase() === own ? process.execPath : findProgram(runtime, dirs, pathext, isFile);
+      if (!program) return failed(null);
+      const rest = [...words, script, ...args];
+      if (!isBatchFile(program)) return launch(program, runtime, rest, given, failed);
+      const commandLine = batchCommandLine(program, rest);
+      if (commandLine === null) {
+        return end(
+          `cannot run ${script}: ${program} is a batch file, and Windows cannot hand it an argument with a line break ` +
+            `unchanged; a runtime installed as an .exe, ahead of it on PATH, takes such arguments`,
+          127,
+        );
+      }
+      // The system's own cmd.exe, not one that PATH or the working directory offers.
+      const system = envValue(given, "SYSTEMROOT", true) || envValue(given, "WINDIR", true);
+      const cmd = system ? path.join(system, "System32", "cmd.exe") : "cmd.exe";
+      launch(cmd, undefined, ["/e:ON", "/v:OFF", "/d", "/c", commandLine], given, failed, { windowsVerbatimArguments: true });
+    };
+    next(0);
+  }
+
+  // Where there is no native binary to start, a package that still ships its
+  // JavaScript runs that (see "The package's own JavaScript" at the top).
+  const platform = platformPackage();
+  if (platform.missing) {
+    const script = jsEntry(root, cfg, name);
+    if (!script) die(platform.missing);
+    return startJs(script, platform.why);
+  }
+  const dir = platform.dir;
+  const undo = [];
+  const binary = prepare(dir, env, cacheEnv, undo);
+
   // Where the file this run pointed the shims and scripts at does not start
   // (rule 5 at the top), they are put back, and the platform package's
   // binary runs, as it did before the first run of any launcher.
   const fallback = nativePath(dir, name);
-  start(
+  const cannot = (file) => (err) => die(`cannot start ${file}: ${(err && err.message) || "it could not be started"}`);
+  launch(
     binary,
+    name,
+    args,
+    env,
     binary === fallback
-      ? null
+      ? cannot(binary)
       : () => {
           for (const back of undo.reverse()) {
             try {
               back();
             } catch {}
           }
-          start(fallback, null);
+          launch(fallback, name, args, env, cannot(fallback));
         },
   );
 }
@@ -1398,7 +1846,9 @@ if (require.main === module) main();
 else {
   module.exports = {
     BUNX_VERSION, directBunx, bunxTarget, bunxPath, bunShim, retargetBun, retargetNpm, retargetNpmTo,
-    startEntries, environmentOf, binaryEnvironment, windowsKey,
+    startEntries, environmentOf, startedEnvironment, binaryEnvironment, windowsKey,
+    TRACE_ENV, TRACE_LINE, DEFAULT_PATHEXT, jsEntry, readHead, shebang, fallbacks, firstLine, interpreter, runtimes,
+    findProgram, isBatchFile, batchCommandLine, missingRuntime, notStarted, onPath,
     PNPM_MARK, scriptMark, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm,
     CACHE_ENV, RECORD, cacheRoot, commandsDir, readsRecord, ensureCommands, commandsInUse, sweepCommands,
   };

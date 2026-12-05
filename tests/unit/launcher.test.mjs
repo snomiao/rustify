@@ -1938,3 +1938,648 @@ for (const under of [null, "王 ünï"]) {
     }
   });
 }
+
+// ──────────────────────── the package's own JavaScript ───────────────────────
+
+// Where there is no native binary to start, the launcher of a package that
+// still ships its JavaScript starts the file the command was before (see
+// "The package's own JavaScript" in launcher.cjs). First the reading of that
+// file's #! line and the search for a runtime, which follow the hand-back
+// helper (templates/rust/js_fallback.rs) case by case; then whole runs.
+
+const { TRACE_ENV, TRACE_LINE, DEFAULT_PATHEXT, jsEntry, shebang, fallbacks, firstLine, interpreter, runtimes, findProgram, isBatchFile, batchCommandLine, missingRuntime, notStarted, onPath } = launcher;
+
+test("the launcher, the smoke test and the Rust helper agree on the variable and the line that show a hand-back", async () => {
+  const smoke = await import("../../templates/npm/smoke-command.mjs");
+  assert.deepEqual([TRACE_ENV, TRACE_LINE], [smoke.TRACE_ENV, smoke.TRACE_LINE]);
+  const helper = fs.readFileSync(new URL("../../templates/rust/js_fallback.rs", import.meta.url), "utf8");
+  assert.ok(helper.includes(`pub const TRACE_ENV: &str = "${TRACE_ENV}";`) && helper.includes(`pub const TRACE_LINE: &str = "${TRACE_LINE}";`));
+});
+
+// The cases of the helper's own test, `the_shebang_is_read_as_each_kernel_reads_it`.
+test("a #! line is read as each kernel reads it: Linux passes what follows the interpreter as one argument, macOS splits it and ends it at a #", () => {
+  const both = (head, linux, macos) => {
+    assert.deepEqual(shebang(Buffer.from(head, "latin1"), false), linux, `Linux, ${JSON.stringify(head.slice(0, 60))}`);
+    assert.deepEqual(shebang(Buffer.from(head, "latin1"), true), macos, `macOS, ${JSON.stringify(head.slice(0, 60))}`);
+  };
+  both("#!/usr/bin/env bun\nimport x", ["/usr/bin/env", "bun"], ["/usr/bin/env", "bun"]);
+  both("#! \t/usr/bin/env  bun \t\n", ["/usr/bin/env", "bun"], ["/usr/bin/env", "bun"]);
+  both("#!/usr/bin/env -S bun --flag\n", ["/usr/bin/env", "-S bun --flag"], ["/usr/bin/env", "-S", "bun", "--flag"]);
+  // A carriage return is part of the line for both.
+  both("#!/usr/bin/env bun\r\n", ["/usr/bin/env", "bun\r"], ["/usr/bin/env", "bun\r"]);
+  // macOS ends the line at a `#` as well.
+  both("#!/bin/sh one # two\n", ["/bin/sh", "one # two"], ["/bin/sh", "one"]);
+  // A relative interpreter is as written; the system finds it from the working directory.
+  both("#!node --flag\n", ["node", "--flag"], ["node", "--flag"]);
+  // A NUL ends what is read.
+  both("#!/bin/sh one\0two\n", ["/bin/sh", "one"], ["/bin/sh", "one"]);
+  both("#!/bin/sh\0 one\n", ["/bin/sh"], ["/bin/sh"]);
+  // Right after a blank, it leaves an empty argument, which both kernels pass.
+  both("#!/bin/sh \0two\n", ["/bin/sh", ""], ["/bin/sh", ""]);
+  both("#!/bin/sh\t\0two\n", ["/bin/sh", ""], ["/bin/sh", ""]);
+  both("#!/bin/sh one \0two\n", ["/bin/sh", "one "], ["/bin/sh", "one", ""]);
+  // First, it leaves no interpreter: refused, as the kernels cannot start one.
+  both("#!\0/usr/bin/env node\n", null, null);
+  both("#!  \0/usr/bin/env node\n", null, null);
+  both("#!\t\0", null, null);
+  // Linux reads 256 bytes and cuts a longer line off; macOS reads 512 and refuses a longer one.
+  both(`#!/usr/bin/env ${"a".repeat(300)}\n`, ["/usr/bin/env", "a".repeat(240)], ["/usr/bin/env", "a".repeat(300)]);
+  both(`#!/usr/bin/env ${"a".repeat(600)}\n`, ["/usr/bin/env", "a".repeat(240)], null);
+  both(`#!/${"x".repeat(300)}\n`, null, [`/${"x".repeat(300)}`]);
+  // Linux: a name that a blank at the buffer's last byte ends is taken, and cut off before that byte.
+  both(`#!/${"x".repeat(252)} y${"z".repeat(50)}\n`, [`/${"x".repeat(252)}`], [`/${"x".repeat(252)}`, `y${"z".repeat(50)}`]);
+  // No line end at all: Linux takes the file as the line; macOS finds no end.
+  both("#!/bin/sh one", ["/bin/sh", "one"], null);
+  both("#!\n", null, null);
+  both("#!  \t\n", null, null);
+  both("#!", null, null);
+  // A byte-order mark first, or no #! at all.
+  both("\xef\xbb\xbf#!/bin/sh\n", null, null);
+  both("console.log(1)\n", null, null);
+  both("", null, null);
+});
+
+test("on Windows the #! line names the runtime as the package managers' shims read it, and the runtimes tried are the line's and no other, but bun after node", () => {
+  assert.deepEqual(interpreter("#!/usr/bin/env node"), ["node"]);
+  assert.deepEqual(interpreter("#!/usr/bin/env bun"), ["bun"]);
+  assert.deepEqual(interpreter("#!/usr/local/bin/node --no-warnings"), ["node", "--no-warnings"]);
+  assert.deepEqual(interpreter("#!/usr/bin/env -S npx tsx"), ["npx", "tsx"]);
+  assert.deepEqual(interpreter("#!/usr/bin/env npx tsx"), ["npx", "tsx"]);
+  assert.deepEqual(interpreter("#! /usr/bin/env  FOO=1 node"), ["node"]);
+  assert.deepEqual(interpreter("#!C:\\tools\\bun.exe run"), ["bun.exe", "run"]);
+  assert.equal(interpreter('import x from "y";'), null);
+  assert.equal(interpreter("#!/usr/bin/env"), null);
+  assert.equal(interpreter("#!"), null);
+  assert.equal(interpreter(""), null);
+  // The first line of what was read, without its line end.
+  assert.equal(firstLine(Buffer.from("#!/usr/bin/env bun\r\nimport x;\r\n")), "#!/usr/bin/env bun");
+  assert.equal(firstLine(Buffer.from("no line end")), "no line end");
+  assert.equal(firstLine(Buffer.alloc(0)), "");
+  const names = (script, text) => runtimes(script, interpreter(firstLine(Buffer.from(text)))).map((command) => command.join(" "));
+  assert.deepEqual(names("a.js", "#!/usr/bin/env node\nx"), ["node", "bun"]);
+  // A line naming bun never goes to node, whatever the file is.
+  assert.deepEqual(names("b.js", "#!/usr/bin/env bun\nx"), ["bun"]);
+  assert.deepEqual(names("b.mjs", '#!/usr/bin/env bun\r\nimport x from "./src/server";\r\n'), ["bun"]);
+  assert.deepEqual(names("b2.js", "#!/usr/bin/env -S bun --smol\nx"), ["bun --smol"]);
+  assert.deepEqual(names("c.js", "console.log(1)"), ["bun", "node"]);
+  assert.deepEqual(names("d.ts", "#!/usr/bin/env bun\nx"), ["bun"]);
+  assert.deepEqual(names("e.ts", "#!/usr/bin/env npx tsx\nx"), ["npx tsx"]);
+  assert.deepEqual(names("e.js", "#!/usr/bin/env tsx\nx"), ["tsx"]);
+  assert.deepEqual(names("f.ts", "#!/usr/bin/env node\nx"), ["node", "bun"]);
+  // Without a #! line, everywhere: bun, then node unless it is TypeScript.
+  assert.deepEqual(fallbacks("g.js"), ["bun", "node"]);
+  assert.deepEqual(["h.ts", "h.mts", "h.cts", "h.tsx"].map(fallbacks), [["bun"], ["bun"], ["bun"], ["bun"]]);
+  assert.deepEqual(names("i.mts", "export {}"), ["bun"]);
+});
+
+test("on Windows a runtime is found as a command prompt finds it: the directories of PATH in order, the extensions of PATHEXT a program can be started from", () => {
+  const files = ["c:/npm/bun.cmd", "c:/npm/bun.ps1", "c:/npm/bun", "c:/bun/bun.exe", "c:/js/bun.js", "c:/npm/npx.cmd", "c:/bat/bun.bat"];
+  // Windows finds a file whatever the letter case of its name.
+  const spelt = (file) => file.split("\\").join("/").toLowerCase();
+  const isFile = (file) => files.includes(spelt(file));
+  const find = (name, dirs, pathext) => {
+    const found = findProgram(name, dirs, pathext, isFile, path.win32);
+    return found === null ? null : spelt(found);
+  };
+  // The first directory of PATH that has it, whatever the extension.
+  assert.equal(find("bun", ["C:/npm", "C:/bun"], DEFAULT_PATHEXT), "c:/npm/bun.cmd");
+  assert.equal(find("bun", ["C:/bun", "C:/npm"], DEFAULT_PATHEXT), "c:/bun/bun.exe");
+  assert.equal(find("bun", ["", "C:/none", "C:/bun"], ".exe;.CMD"), "c:/bun/bun.exe");
+  // In one directory, in the order of PATHEXT.
+  assert.equal(find("bun", ["C:/bat"], ".CMD;.BAT"), "c:/bat/bun.bat");
+  // Only what a program can be started from: not a .ps1, a sh script or a .js.
+  assert.equal(find("bun", ["C:/js", "C:/npm"], ".JS;.PS1;.CMD"), "c:/npm/bun.cmd");
+  assert.equal(find("bun", ["C:/npm"], ".EXE"), null);
+  assert.equal(find("bun", [], DEFAULT_PATHEXT), null);
+  // npx, as a `#!/usr/bin/env -S npx tsx` line names it.
+  assert.equal(find("npx", ["C:/bun", "C:/npm"], DEFAULT_PATHEXT), "c:/npm/npx.cmd");
+  // A name with its extension is looked for as it is.
+  assert.equal(find("bun.exe", ["C:/npm", "C:/bun"], ".CMD"), "c:/bun/bun.exe");
+  // The file as it is named, not in PATHEXT's capitals.
+  assert.equal(path.win32.basename(findProgram("bun", ["C:/npm"], ".COM;.EXE;.BAT;.CMD", isFile, path.win32)), "bun.cmd");
+  assert.ok(isBatchFile("C:/npm/bun.CMD") && isBatchFile("x.bat"));
+  assert.ok(!isBatchFile("C:/bun/bun.exe") && !isBatchFile("C:/bun/cmd"));
+});
+
+test("a batch file gets its arguments on a line that cmd.exe hands over unchanged, as Rust writes it; a line break or a NUL has no such line", () => {
+  const line = (...args) => batchCommandLine("C:\\npm\\bun.cmd", args);
+  assert.equal(line(), '""C:\\npm\\bun.cmd""');
+  // What needs no quotes: letters, digits and #$*+-./:?@\_ , and text outside ASCII.
+  assert.equal(line("plain", "C:\\dir\\file.js", "a#$*+-./:?@_z", "日本é"), '""C:\\npm\\bun.cmd" plain C:\\dir\\file.js a#$*+-./:?@_z 日本é"');
+  // Anything else puts the argument in quotes: a space, cmd.exe's own characters, an empty argument.
+  assert.equal(line("two words", "", "&", "^", "|", "<>", "a&b|c<d>e^f", "!x!", "(x)", "a=b", "a,b;c"), '""C:\\npm\\bun.cmd" "two words" "" "&" "^" "|" "<>" "a&b|c<d>e^f" "!x!" "(x)" "a=b" "a,b;c""');
+  // A quote is doubled, with the backslashes before it; so are those before the closing quote.
+  assert.equal(line('a"b', '"', 'a\\"b', "trailing\\", "C:\\dir with space\\"), '""C:\\npm\\bun.cmd" "a""b" """" "a\\\\""b" "trailing\\\\" "C:\\dir with space\\\\""');
+  // A % gets a variable in front that expands to nothing.
+  assert.equal(line("100%", "%PATH%"), '""C:\\npm\\bun.cmd" "100%%cd:~,%" "%%cd:~,%PATH%%cd:~,%""');
+  // A control character, also one outside ASCII.
+  assert.equal(line("tab\there", "nel\u0085"), '""C:\\npm\\bun.cmd" "tab\there" "nel\u0085""');
+  for (const arg of ["two\nlines", "cr\rhere", "nul\0here"]) assert.equal(line("fine", arg), null, JSON.stringify(arg));
+  // No file is named with a quote, or ends in a backslash.
+  assert.equal(batchCommandLine('C:\\n"pm\\bun.cmd', []), null);
+  assert.equal(batchCommandLine("C:\\npm\\", []), null);
+});
+
+test("what cannot be started is named, in the helper's words", () => {
+  const script = "C:\\pkg\\wtx.mjs";
+  const missing = (...names) => names.map((name) => [name, null]);
+  assert.equal(missingRuntime(script, true, missing("bun")), "cannot run C:\\pkg\\wtx.mjs: its #! line names bun; bun was not found in PATH. See https://bun.sh");
+  assert.equal(missingRuntime(script, true, missing("node", "bun")), "cannot run C:\\pkg\\wtx.mjs: its #! line names node; neither node nor bun was found in PATH");
+  assert.equal(missingRuntime(script, true, missing("npx")), "cannot run C:\\pkg\\wtx.mjs: its #! line names npx; npx was not found in PATH");
+  assert.equal(missingRuntime(script, false, missing("bun", "node")), "cannot run C:\\pkg\\wtx.mjs: neither bun nor node was found in PATH");
+  assert.equal(missingRuntime(script, false, missing("bun")), "cannot run C:\\pkg\\wtx.mjs: it needs bun; bun was not found in PATH. See https://bun.sh");
+  assert.equal(
+    missingRuntime(script, true, [["node", new Error("access is denied")], ["bun", null]]),
+    "cannot run C:\\pkg\\wtx.mjs: its #! line names node; node could not be started (access is denied), and bun was not found in PATH",
+  );
+  // Linux and macOS, for a file without a #! line.
+  assert.equal(notStarted("/pkg/cli.js", ["bun", "node"], "not found in PATH"), "cannot run /pkg/cli.js: none of bun, node could be started (not found in PATH)");
+  assert.equal(notStarted("/pkg/cli.ts", ["bun"], "not found in PATH"), "cannot run /pkg/cli.ts: it needs bun, which could not be started (not found in PATH). See https://bun.sh");
+});
+
+test("on Linux and macOS a runtime without a path is the first file in PATH that may be run", { skip: isWindows && "execvp's way: Linux and macOS" }, () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-"));
+  try {
+    for (const name of ["a", "b", "c"]) fs.mkdirSync(path.join(dir, name));
+    fs.writeFileSync(path.join(dir, "a", "rt"), "not to be run\n", { mode: 0o644 });
+    fs.mkdirSync(path.join(dir, "b", "rt"));
+    fs.writeFileSync(path.join(dir, "c", "rt"), "#!/bin/sh\n", { mode: 0o755 });
+    const join = (...names) => names.map((name) => path.join(dir, name)).join(":");
+    assert.equal(onPath("rt", join("a", "b", "c")), path.join(dir, "c", "rt"), "not a file without the permission, and not a directory");
+    assert.equal(onPath("rt", join("a", "b")), null);
+    assert.equal(onPath("rt", ""), null);
+    assert.equal(onPath("rustify-unit-no-such-program", undefined), null, "without PATH, where the system looks");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the command's own JavaScript is the file a hybrid package names for it, inside the package; a native package and a command that never was a file have none", () => {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-")));
+  try {
+    const root = path.join(dir, "pkg");
+    fs.mkdirSync(path.join(root, "dist", "sub"), { recursive: true });
+    fs.writeFileSync(path.join(root, "dist", "cli.js"), "");
+    fs.writeFileSync(path.join(dir, "outside.js"), "");
+    const cfg = (js, mode = "hybrid") => ({ bins: BINS, mode, js });
+    assert.equal(jsEntry(root, cfg({ tool: "dist/cli.js" }), "tool"), path.join(root, "dist", "cli.js"));
+    assert.equal(jsEntry(root, cfg({ tool: "./dist/sub/../cli.js" }), "tool"), path.join(root, "dist", "cli.js"));
+    assert.equal(jsEntry(root, cfg({ tool: "dist/cli.js" }), "tool-alias"), null, "a command the package names no file for");
+    assert.equal(jsEntry(root, cfg({ tool: "dist/cli.js" }, "native"), "tool"), null, "a native package holds no JavaScript");
+    assert.equal(jsEntry(root, { bins: BINS, js: { tool: "dist/cli.js" } }, "tool"), null, "a package that does not say it is hybrid");
+    assert.equal(jsEntry(root, { bins: BINS, mode: "hybrid" }, "tool"), null, "no file named at all");
+    assert.equal(jsEntry(root, cfg({ tool: "dist/gone.js" }), "tool"), null, "a file that is not there");
+    assert.equal(jsEntry(root, cfg({ tool: "dist" }), "tool"), null, "a directory");
+    assert.equal(jsEntry(root, cfg({ tool: "../outside.js" }), "tool"), null, "a file outside the package");
+    assert.equal(jsEntry(root, cfg({ tool: path.join(dir, "outside.js") }), "tool"), null, "also by its path in full");
+    assert.equal(jsEntry(root, cfg({ tool: "" }), "tool"), null);
+    assert.equal(jsEntry(root, cfg({ tool: 7 }), "tool"), null);
+    assert.equal(jsEntry(root, cfg({ tool: "dist/cli.js" }), "toString"), null, "a name every object has is no command");
+    assert.equal(jsEntry(root, undefined, "tool"), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// What the command's own JavaScript prints in these tests: what it was
+// started with, on one line.
+const JS_ENTRY = [
+  "const seen = {",
+  "  args: process.argv.slice(2),",
+  '  runtime: typeof Bun === "undefined" ? "node" : "bun",',
+  "  argv0: process.argv0,",
+  "  execArgv: process.execArgv,",
+  "  script: process.argv[1],",
+  "  env: Object.entries(process.env).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),",
+  "};",
+  'console.log("JS " + JSON.stringify(seen));',
+  'if (seen.args[0] === "exit") process.exit(Number(seen.args[1]));',
+  "",
+].join("\n");
+
+// A package that still ships its JavaScript, installed so that there is no
+// native binary to start. `tool` was `entry` before it got its launcher, and
+// `tool-alias` never was a file. `platform` says what is missing:
+//   "absent"     the platform package is not installed
+//   "no-build"   the package has no build for this platform
+//   "no-binary"  the platform package is there and holds no binary
+//   "installed"  nothing: a stand-in binary that prints BINARY (a script)
+// `head` is the first line of the JavaScript; `windows`: the platform package
+// under Windows' name, for the launcher's Windows branch run dry.
+function hybridPackage({ runtime = "bun", platform = "absent", mode = "hybrid", entry = "dist/cli.js", head = `#!/usr/bin/env ${runtime}`, js = { tool: entry }, windows = isWindows } = {}) {
+  const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-")));
+  const key = `${windows ? "win32" : process.platform === "android" ? "linux" : process.platform}-${process.arch}`;
+  const other = key === "linux-x64" ? "darwin-arm64" : "linux-x64";
+  const modules = path.join(dir, "node_modules");
+  const root = path.join(modules, "pkg");
+  fs.mkdirSync(path.join(root, "rustify"), { recursive: true });
+  fs.writeFileSync(path.join(root, "package.json"), JSON.stringify({
+    ...PKG,
+    optionalDependencies: Object.fromEntries((platform === "no-build" ? [other] : [key, other]).map((k) => [`pkg-${k}`, `npm:pkg@1.0.0-${k}`])),
+    rustify: { bins: BINS, rootEnv: "PKG_ROOT", launcher: 5, mode, helper: { tool: 7 }, ...(js ? { js } : {}) },
+  }));
+  fs.writeFileSync(path.join(root, "rustify", "package.json"), JSON.stringify({ type: "commonjs" }));
+  const template = fs.readFileSync(new URL("../../templates/npm/launcher.cjs", import.meta.url), "utf8").replace("__RUNTIME__", runtime);
+  for (const command of Object.keys(BINS)) fs.writeFileSync(path.join(root, "rustify", command), template, { mode: 0o755 });
+  const binary = path.join(modules, `pkg-${key}`, "bin", windows ? "tool.exe" : "tool");
+  if (platform === "installed" || platform === "no-binary") {
+    fs.mkdirSync(path.dirname(binary), { recursive: true });
+    fs.writeFileSync(path.join(modules, `pkg-${key}`, "package.json"), JSON.stringify({ name: "pkg", version: `1.0.0-${key}` }));
+    if (platform === "installed") fs.writeFileSync(binary, "#!/bin/sh\necho BINARY\n", { mode: 0o755 });
+  }
+  // Without the permission to run: a package manager gives that to the files
+  // `bin` names, which this one no longer is.
+  const script = path.join(root, ...entry.split("/"));
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  fs.writeFileSync(script, `${head ? `${head}\n` : ""}${JS_ENTRY}`, { mode: 0o644 });
+  // The user's working directory, with what bun loads from it.
+  const cwd = path.join(dir, "work");
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(cwd, ".env"), "FROM_DOTENV=yes\nSHARED=from-dotenv\nNODE_ENV=production\n");
+  fs.writeFileSync(path.join(cwd, ".env.production"), "FROM_PRODUCTION=yes\n");
+  fs.writeFileSync(path.join(cwd, ".env.development"), "FROM_DEVELOPMENT=yes\n");
+  const home = path.join(dir, "home");
+  fs.mkdirSync(home);
+  return { dir, root, script, cwd, home, key, other, binary, launcher: (command = "tool") => path.join(root, "rustify", command) };
+}
+
+// The file a runtime is started by in these tests: this node, or the bun in PATH.
+const runtimeFile = (runtime) => (runtime === "node" ? process.execPath : "bun");
+// What a run printed: its exit code, both streams, and what the JavaScript said of itself.
+function jsRun(result) {
+  const said = /^JS (.*)$/m.exec(result.stdout || "");
+  return { status: result.status, stdout: result.stdout, stderr: `${result.error || ""}${result.stderr}`, js: said ? JSON.parse(said[1]) : null };
+}
+// The launcher of `command`, started as a package manager's shim starts it.
+function runHybrid(h, { runtime, env, args = ["one", "two words"], command = "tool", flags = [] }) {
+  return jsRun(spawnSync(runtimeFile(runtime), [...flags, h.launcher(command), ...args], { cwd: h.cwd, env, encoding: "utf8" }));
+}
+// The user of the install `h`. On Linux and macOS the node of these tests is
+// the first in PATH, where `#!/usr/bin/env node` finds it.
+function jsUser(h, extra = {}) {
+  const env = userEnvironment({ home: h.home });
+  // Without the trace, and on Windows without a variable that `extra` names
+  // in other letters (Path, PATH).
+  const given = Object.keys(extra).map((name) => name.toUpperCase());
+  for (const name of Object.keys(env)) {
+    if (name.toUpperCase() === TRACE_ENV || (isWindows && given.includes(name.toUpperCase()))) delete env[name];
+  }
+  Object.assign(env, extra);
+  if (!isWindows && !("PATH" in extra)) env.PATH = `${path.dirname(process.execPath)}:${env.PATH}`;
+  return env;
+}
+const removeAll = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+// What the launcher says is missing, by the way it is missing.
+const MISSING = {
+  absent: (h) => `the binary package for ${h.key} is not installed`,
+  "no-build": (h) => `no build for ${h.key}`,
+  "no-binary": () => `${path.join("bin", isWindows ? "tool.exe" : "tool")} is missing`,
+};
+
+for (const runtime of ["bun", "node"]) {
+  test(`under ${runtime}, where there is no native binary to start, the launcher of a hybrid package starts the command's own JavaScript as it was started before: with its arguments and the environment the command was started with, and its exit code comes back; no file is written`, { skip: runtime === "bun" && BUN }, () => {
+    for (const platform of Object.keys(MISSING)) {
+      const h = hybridPackage({ runtime, platform });
+      try {
+        const env = jsUser(h);
+        const before = snapshot(h.root);
+        const run = runHybrid(h, { runtime, env });
+        assert.equal(run.status, 0, `${platform}: ${run.stderr}`);
+        assert.ok(run.js, `${platform}: the JavaScript ran:\n${run.stdout}${run.stderr}`);
+        assert.equal(run.stderr, "", `${platform}: and nothing else was said`);
+        assert.deepEqual(run.js.args, ["one", "two words"]);
+        assert.equal(run.js.runtime, runtime, "on the runtime its #! line names");
+        assert.equal(fullPath(run.js.script), fullPath(h.script));
+        // The file started without the launcher, by the same runtime, sees the same.
+        const direct = jsRun(spawnSync(runtimeFile(runtime), [h.script, "one", "two words"], { cwd: h.cwd, env, encoding: "utf8" }));
+        assert.deepEqual(run.js.env, direct.js.env, `${platform}: the environment is the one the file has when it is started itself`);
+        const seen = Object.fromEntries(run.js.env);
+        assert.equal(seen.PKG_ROOT, undefined, "the root variable is not set: no binary asks for it");
+        assert.equal(seen.OWN, "mine");
+        if (runtime === "bun") {
+          // bun loads the working directory's .env files for the JavaScript,
+          // as it always did. What the launcher's bun loaded is not handed
+          // on: with NODE_ENV=production from .env in its environment, the
+          // JavaScript's bun would read .env.production.
+          assert.equal(seen.FROM_DOTENV, "yes");
+          assert.equal(seen.FROM_DEVELOPMENT, "yes");
+          assert.equal(seen.FROM_PRODUCTION, undefined);
+        }
+        assert.equal(runHybrid(h, { runtime, env, args: ["exit", "7"] }).status, 7, "the exit code is the JavaScript's");
+        assert.deepEqual(snapshot(h.root), before, "the package is as it was");
+        assert.ok(!fs.existsSync(path.join(h.home, ".cache")), "and no commands directory was made");
+      } finally {
+        removeAll(h.dir);
+      }
+    }
+  });
+
+  test(`under ${runtime}, with RUSTIFY_HANDBACK_TRACE set, the launcher says why there is no binary and writes the helper's line before it starts the JavaScript, which does not get the variable`, { skip: runtime === "bun" && BUN }, () => {
+    for (const platform of Object.keys(MISSING)) {
+      const h = hybridPackage({ runtime, platform });
+      try {
+        const run = runHybrid(h, { runtime, env: jsUser(h, { [TRACE_ENV]: "1" }) });
+        assert.equal(run.status, 0, `${platform}: ${run.stderr}`);
+        const said = /^rustify: (.*); the launcher starts (.*)\n(.*)\n$/.exec(run.stderr);
+        assert.ok(said, `${platform}: ${JSON.stringify(run.stderr)}`);
+        assert.ok(said[1].endsWith(MISSING[platform](h)), `${platform}: ${said[1]}`);
+        assert.equal(fullPath(said[2]), fullPath(h.script));
+        assert.equal(said[3], TRACE_LINE);
+        assert.deepEqual(run.js.args, ["one", "two words"]);
+        assert.equal(Object.fromEntries(run.js.env)[TRACE_ENV], undefined, "the JavaScript starts without the variable");
+        // An empty value switches nothing on, as for the helper.
+        assert.equal(runHybrid(h, { runtime, env: jsUser(h, { [TRACE_ENV]: "" }) }).stderr, "");
+      } finally {
+        removeAll(h.dir);
+      }
+    }
+  });
+}
+
+test("a native package, a command that never was a file, and a file that is not in the package keep the error that says what is missing", () => {
+  const notInstalled = (h) =>
+    `pkg: the binary package for ${h.key} is not installed.\nIt is an optional dependency, so this happens when optional dependencies are skipped ` +
+    `(--omit=optional, --no-optional) or the download failed.\nReinstall pkg with optional dependencies enabled.\n`;
+  // [what the package is like, the command, what the launcher says].
+  const cases = [
+    [{ mode: "native" }, "tool", notInstalled],
+    [{}, "tool-alias", notInstalled],
+    [{ js: null }, "tool", notInstalled],
+    [{ js: { tool: "../outside.js" } }, "tool", notInstalled],
+    [{ js: { tool: "dist/not-there.js" } }, "tool", notInstalled],
+    [{ platform: "no-build" }, "tool-alias", (h) => `pkg: no prebuilt binary for ${h.key}. Available: ${h.other}.\n`],
+    [{ platform: "no-build", mode: "native" }, "tool", (h) => `pkg: no prebuilt binary for ${h.key}. Available: ${h.other}.\n`],
+    [{ platform: "no-binary" }, "tool-alias", (h) => `pkg: ${h.binary} is missing. Reinstall pkg.\n`],
+  ];
+  for (const [options, command, expected] of cases) {
+    const h = hybridPackage({ runtime: "node", ...options });
+    try {
+      fs.writeFileSync(path.join(h.dir, "node_modules", "outside.js"), JS_ENTRY);
+      const run = runHybrid(h, { runtime: "node", env: jsUser(h, { [TRACE_ENV]: "1" }), command });
+      const label = `${JSON.stringify(options)}, ${command}`;
+      assert.equal(run.status, 1, `${label}: ${run.stdout}${run.stderr}`);
+      assert.equal(run.stdout, "", `${label}: nothing was started`);
+      assert.equal(run.stderr, expected(h), label);
+    } finally {
+      removeAll(h.dir);
+    }
+  }
+});
+
+test("where the platform package holds the binary, the binary runs and the JavaScript does not", { skip: isWindows && "the stand-in binary is a script: Linux and macOS" }, () => {
+  const h = hybridPackage({ runtime: "node", platform: "installed" });
+  try {
+    const run = runHybrid(h, { runtime: "node", env: jsUser(h, { RUSTIFY_NO_LINK: "1", [TRACE_ENV]: "1" }) });
+    assert.deepEqual([run.status, run.stdout, run.stderr], [0, "BINARY\n", ""]);
+  } finally {
+    removeAll(h.dir);
+  }
+});
+
+const UNIX_JS = isWindows && "the #! line as the kernel reads it: Linux and macOS";
+
+for (const runtime of ["bun", "node"]) {
+  test(`under ${runtime} on Linux and macOS, the JavaScript is started with the interpreter of its #! line and that line's argument; an interpreter that is not there, or may not be run, is named`, { skip: UNIX_JS || (runtime === "bun" && BUN) }, () => {
+    // The interpreter by its path, with an argument: as the line writes them.
+    const node = process.execPath;
+    let h = hybridPackage({ runtime, head: `#!${node} --no-warnings` });
+    try {
+      const run = runHybrid(h, { runtime, env: jsUser(h) });
+      assert.equal(run.status, 0, run.stderr);
+      assert.deepEqual([run.js.runtime, run.js.argv0, run.js.execArgv, run.js.args], ["node", node, ["--no-warnings"], ["one", "two words"]]);
+    } finally {
+      removeAll(h.dir);
+    }
+    // An interpreter without a slash is found in the working directory, as the kernel finds it, not in PATH.
+    h = hybridPackage({ runtime, head: "#!rustify-unit-here" });
+    try {
+      fs.symlinkSync(node, path.join(h.cwd, "rustify-unit-here"));
+      const run = runHybrid(h, { runtime, env: jsUser(h) });
+      assert.equal(run.status, 0, run.stderr);
+      assert.deepEqual([run.js.runtime, run.js.argv0], ["node", "rustify-unit-here"]);
+      fs.rmSync(path.join(h.cwd, "rustify-unit-here"));
+      const gone = runHybrid(h, { runtime, env: jsUser(h, { PATH: `${h.cwd}:${process.env.PATH}` }) });
+      assert.equal(gone.status, 127, gone.stderr);
+      assert.match(gone.stderr, /^pkg: cannot run .*cli\.js: its #! line names rustify-unit-here, which could not be started \(.+\)\n$/);
+    } finally {
+      removeAll(h.dir);
+    }
+    // One that is not there: 127, as a shell says it. One that may not be run: 126.
+    h = hybridPackage({ runtime, head: "#!/nonexistent/rustify-unit" });
+    try {
+      const run = runHybrid(h, { runtime, env: jsUser(h) });
+      assert.equal(run.status, 127, run.stderr);
+      assert.equal(run.stdout, "");
+      assert.match(run.stderr, /^pkg: cannot run .*cli\.js: its #! line names \/nonexistent\/rustify-unit, which could not be started \(.+\)\n$/);
+    } finally {
+      removeAll(h.dir);
+    }
+    h = hybridPackage({ runtime });
+    try {
+      const barred = path.join(h.dir, "barred");
+      fs.writeFileSync(barred, "#!/bin/sh\n", { mode: 0o644 });
+      fs.writeFileSync(h.script, `#!${barred}\n${JS_ENTRY}`);
+      const run = runHybrid(h, { runtime, env: jsUser(h) });
+      assert.equal(run.status, 126, run.stderr);
+      assert.ok(run.stderr.startsWith(`pkg: cannot run ${h.script}: its #! line names ${barred}, which could not be started (`), run.stderr);
+    } finally {
+      removeAll(h.dir);
+    }
+  });
+
+  test(`under ${runtime} on Linux and macOS, JavaScript without a #! line goes to bun, then to node unless it is TypeScript`, { skip: UNIX_JS || BUN }, () => {
+    // A PATH of this test's own: a directory with the runtimes it names.
+    const bun = spawnSync("bun", ["-e", "console.log(process.execPath)"], { encoding: "utf8" }).stdout.trim();
+    const withRuntimes = (h, ...names) => {
+      const bin = path.join(h.dir, `bin-${names.join("-") || "none"}`);
+      fs.mkdirSync(bin);
+      for (const name of names) fs.symlinkSync(name === "bun" ? bun : process.execPath, path.join(bin, name));
+      return jsUser(h, { PATH: bin });
+    };
+    const started = (h, env) => jsRun(spawnSync(runtime === "bun" ? bun : process.execPath, [h.launcher(), "one"], { cwd: h.cwd, env, encoding: "utf8" }));
+    let h = hybridPackage({ runtime, head: "" });
+    try {
+      const both = started(h, withRuntimes(h, "bun", "node"));
+      assert.deepEqual([both.status, both.js?.runtime, both.js?.args], [0, "bun", ["one"]], both.stderr);
+      const onlyNode = started(h, withRuntimes(h, "node"));
+      assert.deepEqual([onlyNode.status, onlyNode.js?.runtime], [0, "node"], onlyNode.stderr);
+      const neither = started(h, withRuntimes(h));
+      assert.deepEqual([neither.status, neither.stdout], [127, ""]);
+      assert.equal(neither.stderr, `pkg: cannot run ${h.script}: none of bun, node could be started (not found in PATH)\n`);
+    } finally {
+      removeAll(h.dir);
+    }
+    // A line the system refuses (no interpreter) is no line.
+    h = hybridPackage({ runtime, head: "#!" });
+    try {
+      const run = started(h, withRuntimes(h, "node"));
+      assert.deepEqual([run.status, run.js?.runtime], [0, "node"], run.stderr);
+    } finally {
+      removeAll(h.dir);
+    }
+    // TypeScript is offered to bun only.
+    h = hybridPackage({ runtime, head: "", entry: "src/cli.ts" });
+    try {
+      const withBun = started(h, withRuntimes(h, "bun", "node"));
+      assert.deepEqual([withBun.status, withBun.js?.runtime], [0, "bun"], withBun.stderr);
+      const without = started(h, withRuntimes(h, "node"));
+      assert.deepEqual([without.status, without.stdout], [127, ""]);
+      assert.equal(without.stderr, `pkg: cannot run ${h.script}: it needs bun, which could not be started (not found in PATH). See https://bun.sh\n`);
+    } finally {
+      removeAll(h.dir);
+    }
+  });
+}
+
+// The launcher's Windows way of starting the JavaScript, run dry on Linux and
+// macOS as dryWindows runs its Windows branch: under node, with
+// process.platform saying "win32". Programs are scripts named `<name>.exe`
+// and PATH is split at ";". It shows which runtime the launcher chooses and
+// what it hands cmd.exe for a batch file, not what Windows makes of it: that
+// is for the test on Windows below.
+function dryJs(options = {}) {
+  const h = hybridPackage({ runtime: "node", windows: true, ...options });
+  const fake = path.join(h.dir, "say-win32.cjs");
+  fs.writeFileSync(fake, 'Object.defineProperty(process, "platform", { value: "win32" });\n');
+  // A program that says how it was started.
+  const program = (dir, name) => {
+    fs.mkdirSync(path.join(h.dir, dir), { recursive: true });
+    const file = path.join(h.dir, dir, name);
+    fs.writeFileSync(file, `#!/bin/sh\nprintf 'PROGRAM=%s\\n' "$0"\nprintf 'ARG=%s\\n' "$@"\n`, { mode: 0o755 });
+    return file;
+  };
+  const run = (env, args = ["one", "two words"]) => {
+    const result = spawnSync(process.execPath, ["--require", fake, h.launcher(), ...args], { cwd: h.cwd, encoding: "utf8", env: { HOME: h.home, ...env } });
+    const run = jsRun(result);
+    return { ...run, program: /^PROGRAM=(.*)$/m.exec(result.stdout)?.[1], given: [...result.stdout.matchAll(/^ARG=(.*)$/gm)].map((m) => m[1]) };
+  };
+  return { ...h, program, run, at: (...dirs) => dirs.map((dir) => path.join(h.dir, dir)).join(";") };
+}
+
+test("starting the JavaScript on Windows, dry: the runtime that runs the launcher where the #! line names it, any other from PATH with PATHEXT; a batch file through the system's cmd.exe; what is missing is named", { skip: isWindows && "Windows runs this for real: see the test below" }, () => {
+  // The line names node, and node runs the launcher: the same node, PATH or no PATH.
+  let d = dryJs();
+  try {
+    const run = d.run({ PATH: "" });
+    assert.deepEqual([run.status, run.js?.runtime, run.js?.args], [0, "node", ["one", "two words"]], run.stderr);
+    assert.equal(run.stderr, "");
+  } finally {
+    removeAll(d.dir);
+  }
+  // Another program: the first in PATH that a program can be started from, with the line's words.
+  d = dryJs({ head: "#!/usr/bin/env -S rt --flag" });
+  try {
+    d.program("first", "rt.ps1");
+    const exe = d.program("second", "rt.exe");
+    d.program("third", "rt.cmd");
+    const run = d.run({ PATH: d.at("none", "first", "second", "third") });
+    assert.deepEqual([run.status, run.program, run.given], [0, exe, ["--flag", d.script, "one", "two words"]], run.stderr);
+    // PATHEXT says what counts, and in which order.
+    const none = d.run({ PATH: d.at("second"), PATHEXT: ".CMD;.BAT" });
+    assert.deepEqual([none.status, none.stdout], [1, ""]);
+    assert.equal(none.stderr, `pkg: cannot run ${d.script}: its #! line names rt; rt was not found in PATH\n`);
+  } finally {
+    removeAll(d.dir);
+  }
+  // A batch file: the system's cmd.exe gets the line that hands every argument over unchanged.
+  d = dryJs({ head: "#!/usr/bin/env rt" });
+  try {
+    const batch = d.program("npm", "rt.cmd");
+    const cmd = d.program(path.join("windows", "System32"), "cmd.exe");
+    d.program("npm", "cmd.exe");
+    const env = { PATH: d.at("npm"), SystemRoot: path.join(d.dir, "windows") };
+    const run = d.run(env, ["two words", "100%", 'a"b']);
+    assert.deepEqual([run.status, run.program], [0, cmd], run.stderr);
+    assert.deepEqual(run.given, ["/e:ON", "/v:OFF", "/d", "/c", `""${batch}" ${d.script} "two words" "100%%cd:~,%" "a""b""`]);
+    // An argument with a line break cannot be handed to a batch file.
+    const refused = d.run(env, ["two\nlines"]);
+    assert.deepEqual([refused.status, refused.stdout], [127, ""]);
+    assert.equal(refused.stderr, `pkg: cannot run ${d.script}: ${batch} is a batch file, and Windows cannot hand it an argument with a line break unchanged; a runtime installed as an .exe, ahead of it on PATH, takes such arguments\n`);
+  } finally {
+    removeAll(d.dir);
+  }
+  // A line that names bun never goes to node; one without a line goes to bun, then node.
+  d = dryJs({ head: "#!/usr/bin/env bun" });
+  try {
+    const run = d.run({ PATH: d.at("none") });
+    assert.deepEqual([run.status, run.stdout], [1, ""]);
+    assert.equal(run.stderr, `pkg: cannot run ${d.script}: its #! line names bun; bun was not found in PATH. See https://bun.sh\n`);
+    const bun = d.program("bun", "bun.exe");
+    const found = d.run({ PATH: d.at("bun") });
+    assert.deepEqual([found.status, found.program, found.given], [0, bun, [d.script, "one", "two words"]], found.stderr);
+  } finally {
+    removeAll(d.dir);
+  }
+  d = dryJs({ head: "" });
+  try {
+    const run = d.run({ PATH: d.at("none") });
+    assert.deepEqual([run.status, run.js?.runtime], [0, "node"], run.stderr);
+  } finally {
+    removeAll(d.dir);
+  }
+  // TypeScript without a line needs bun.
+  d = dryJs({ head: "", entry: "src/cli.ts" });
+  try {
+    const run = d.run({ PATH: d.at("none") });
+    assert.deepEqual([run.status, run.stdout], [1, ""]);
+    assert.equal(run.stderr, `pkg: cannot run ${d.script}: it needs bun; bun was not found in PATH. See https://bun.sh\n`);
+  } finally {
+    removeAll(d.dir);
+  }
+});
+
+// On Windows itself. `rt.cmd` stands for a runtime that is installed as a
+// batch file, as `npm i -g bun` installs bun and npm installs npx and tsx: it
+// starts this node. The arguments are those of the helper's own test
+// (tests/e2e/toy/tests/handback.rs).
+test("on Windows the JavaScript is started with the runtime its #! line names: an .exe from PATH, a batch file through cmd.exe with every argument unchanged, and bun where the line names node and node is missing", { skip: !isWindows && "Windows only" }, () => {
+  const system = path.join(process.env.SystemRoot || process.env.windir || "C:\\Windows", "System32");
+  const rtCmd = (h) => {
+    const bin = path.join(h.dir, "rt bin");
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin, "rt.cmd"), `@ECHO off\r\n"${process.execPath}" %*\r\n`);
+    return bin;
+  };
+  let h = hybridPackage({ runtime: "node", head: "#!/usr/bin/env rt" });
+  try {
+    const env = jsUser(h, { PATH: `${rtCmd(h)};${system}` });
+    const args = ["plain", "two words", "", "100%", "%PATH%", 'a"b', '"', "&", "^", "|", "<>", "a&b|c<d>e^f", "!x!", "(x)", "日本é", "trailing\\", "C:\\dir with space\\"];
+    const run = runHybrid(h, { runtime: "node", env, args });
+    assert.equal(run.status, 0, run.stderr);
+    assert.deepEqual(run.js?.args, args, `the arguments arrive as they were given:\n${run.stdout}${run.stderr}`);
+    assert.equal(fullPath(run.js.script), fullPath(h.script));
+    assert.equal(run.stderr, "");
+    assert.equal(runHybrid(h, { runtime: "node", env, args: ["exit", "7"] }).status, 7, "the exit code comes back through the batch file");
+    const refused = runHybrid(h, { runtime: "node", env, args: ["two\nlines"] });
+    assert.deepEqual([refused.status, refused.stdout], [127, ""]);
+    assert.match(refused.stderr, /^pkg: cannot run .*cli\.js: .*rt\.cmd is a batch file, and Windows cannot hand it an argument with a line break unchanged/);
+    // With no such runtime in PATH: said, with exit code 1, as npm's shim ends from a command prompt.
+    const missing = runHybrid(h, { runtime: "node", env: jsUser(h, { PATH: system }) });
+    assert.deepEqual([missing.status, missing.stdout], [1, ""]);
+    assert.match(missing.stderr, /^pkg: cannot run .*cli\.js: its #! line names rt; rt was not found in PATH\r?\n$/);
+  } finally {
+    removeAll(h.dir);
+  }
+  if (BUN) return;
+  // The launcher under node, the JavaScript's line naming bun: bun.exe from PATH.
+  h = hybridPackage({ runtime: "node", head: "#!/usr/bin/env bun" });
+  try {
+    const run = runHybrid(h, { runtime: "node", env: jsUser(h) });
+    assert.deepEqual([run.status, run.js?.runtime, run.js?.args], [0, "bun", ["one", "two words"]], run.stderr);
+  } finally {
+    removeAll(h.dir);
+  }
+  // The launcher under bun, the JavaScript's line naming node: node.exe from
+  // PATH; and with no node there, bun, as bun's own shim does it.
+  const bun = spawnSync("bun", ["-e", "console.log(process.execPath)"], { encoding: "utf8" }).stdout.trim();
+  h = hybridPackage({ runtime: "bun", head: "#!/usr/bin/env node" });
+  try {
+    const started = (env) => jsRun(spawnSync(bun, [h.launcher(), "one"], { cwd: h.cwd, env, encoding: "utf8" }));
+    const withNode = started(jsUser(h, { PATH: `${path.dirname(process.execPath)};${system}` }));
+    assert.deepEqual([withNode.status, withNode.js?.runtime, withNode.js?.args], [0, "node", ["one"]], withNode.stderr);
+    const without = started(jsUser(h, { PATH: system }));
+    assert.deepEqual([without.status, without.js?.runtime, without.js?.args], [0, "bun", ["one"]], without.stderr);
+  } finally {
+    removeAll(h.dir);
+  }
+});
