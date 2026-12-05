@@ -14,7 +14,12 @@
 //     directories afterwards: its package.json, and the files that are its
 //     binaries;
 //   - that the running command kept running the old version, and which
-//     version the command starts afterwards.
+//     version the command starts afterwards;
+//   - where the command runs from the commands directory: whether it still
+//     works once the cache was cleared. Behind the scripts of npm and pnpm it
+//     has to (they start the launcher again, which puts the file back).
+//     bun's .bunx on Windows names the file and nothing else, so there the
+//     command is expected to fail until the package is installed again.
 //
 // Every upgrade is made a second time with no command running. What the
 // package manager leaves behind there is its own way (pnpm keeps an old
@@ -76,7 +81,9 @@
 //   - more of the first version is left behind than without a running
 //     command;
 //   - on Windows, the running file was inside the package manager's
-//     directories in the first place.
+//     directories in the first place;
+//   - with the cache cleared the command does not work (under bun on
+//     Windows: does not work after the package was installed again).
 //
 //   node tests/e2e/upgrade.mjs               needs cargo, and bun, npm or pnpm
 //   node tests/e2e/upgrade.mjs --layout v4   the same with the commands laid
@@ -369,6 +376,36 @@ function setup(installer, registry, name, label) {
   };
 }
 
+// The commands directory is in the user's cache, and a cache gets cleared.
+// The scripts of npm and pnpm then start the launcher once more, which puts
+// the command's file back. bun's .bunx on Windows names the file and nothing
+// else: there the command is expected to fail until the package is installed
+// again, and this says what it takes. Returns what was seen, for the summary.
+function cacheCleared(title, at, bin, fault) {
+  fs.rmSync(cache, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  const works = (result) => result.code === 0 && versionOf(result.text) === V2;
+  const said = (result) => `exit ${result.code}: ${result.text.split("\n")[0].slice(0, 200)}`;
+  const first = run(bin, ["check"], at.env);
+  if (works(first)) {
+    const next = run(bin, ["check"], at.env);
+    line("with the cache cleared, the command", `works, and its file is back (next run: ${exeOf(next.text) || said(next)})`);
+    if (!works(next)) fault("with the cache cleared the command works once and then fails");
+    return "works";
+  }
+  line("with the cache cleared, the command", `FAILS (${said(first)})`);
+  // Under bun on Windows that is the limit of a .bunx. Anywhere else the
+  // package manager's own script is still there, and has to start the launcher.
+  if (!(isWindows && at.tool === "bun")) fault("with the cache cleared the command does not work");
+  for (const [how, extra] of [["installing the same version again", []], ["installing it again with --force", ["--force"]]]) {
+    const again = spawnSync(at.tool, [...at.install(V2), ...extra], { encoding: "utf8", env: at.env, shell: isWindows });
+    const fixed = [run(bin, ["check"], at.env), run(bin, ["check"], at.env)].pop();
+    line(`  after ${how}`, `${again.status === 0 ? "" : `(the install failed, exit ${again.status}) `}${works(fixed) ? "it works" : `it still fails (${said(fixed)})`}`);
+    if (works(fixed)) return `fails until the package is installed again${extra.length ? " with --force" : ""}`;
+  }
+  broken.push([title, "with the cache cleared the command fails, also after the package was installed again"]);
+  return "fails, also after installing it again";
+}
+
 // The upgrade with no command running: how long it takes here, and what the
 // package manager leaves of the first version by itself.
 async function baseline(installer, registry, { kind, name, command }) {
@@ -507,6 +544,8 @@ async function scenario(installer, registry, { kind, name, command, checked }) {
       line("installing the new version once more", `${retry.status === 0 ? "succeeded" : "FAILED"}, command is ${fixed}`);
       if (fixed !== V2) broken.push([title, `after the upgrade the command is ${fixed}`]);
     }
+    // Only an install whose command runs from the cache has anything there.
+    const cleared = status === 0 && layout === "v5" && kind === "command" && running && !inTree ? cacheCleared(title, at, bin, fault) : "";
     summary.push({
       title,
       checked,
@@ -514,6 +553,7 @@ async function scenario(installer, registry, { kind, name, command, checked }) {
       idle: idle.ok ? seconds(idle.ms) : "failed",
       upgrade: upgrade.ended ? `${seconds(upgrade.ms)}${status === 0 ? "" : ` (exit ${status})`}` : `not ended after ${seconds(upgrade.ms)}`,
       left: `${describe(left)}${more ? " (more)" : ""}`,
+      cleared,
     });
   } finally {
     await endLong();
@@ -579,13 +619,16 @@ try {
 
 console.log(`\n== summary, on ${key} (layout ${layout}; an upgrade may take ${seconds(BOUND_MS)})`);
 for (const row of summary) {
-  console.log(`  ${row.title.padEnd(34)} upgrade ${row.upgrade.padEnd(24)} (idle: ${row.idle}); left: ${row.left}; running file ${row.inTree ? "inside" : "outside"} the tree${row.checked ? "" : "; reported only"}`);
+  console.log(
+    `  ${row.title.padEnd(34)} upgrade ${row.upgrade.padEnd(24)} (idle: ${row.idle}); left: ${row.left}; running file ${row.inTree ? "inside" : "outside"} the tree` +
+      `${row.cleared ? `; cache cleared: ${row.cleared}` : ""}${row.checked ? "" : "; reported only"}`,
+  );
 }
 if (process.env.GITHUB_STEP_SUMMARY && summary.length) {
-  const rows = summary.map((row) => `| ${key} | ${layout} | ${row.title} | ${row.inTree ? "inside" : "outside"} | ${row.upgrade} | ${row.idle} | ${row.left} |`);
+  const rows = summary.map((row) => `| ${key} | ${layout} | ${row.title} | ${row.inTree ? "inside" : "outside"} | ${row.upgrade} | ${row.idle} | ${row.left} | ${row.cleared || "nothing kept there"} |`);
   fs.appendFileSync(
     process.env.GITHUB_STEP_SUMMARY,
-    `| Platform | Layout | Upgrade with | Running file, package manager's directories | Upgrade while it runs | With no command running | Left of the old version |\n|---|---|---|---|---|---|---|\n${rows.join("\n")}\n`,
+    `| Platform | Layout | Upgrade with | Running file, package manager's directories | Upgrade while it runs | With no command running | Left of the old version | With the cache cleared |\n|---|---|---|---|---|---|---|---|\n${rows.join("\n")}\n`,
   );
 }
 for (const [title, what] of faults) console.log(`  FAULT   ${title}: ${what}`);

@@ -321,10 +321,13 @@ jobs:
   # rehearsal installs with bun, bun with its cache cleared, npm and pnpm,
   # upgrades while a command runs, and fails when the upgrade takes longer
   # than a minute or leaves more of the old version behind than the same
-  # upgrade does with no command running. The second step lays the commands
-  # out as v4 did (the launcher does that where it has no cache), to show on
-  # this very machine whether the faults are real and that the rehearsal
-  # catches them; its result is reported, not required.
+  # upgrade does with no command running. Afterwards it clears the cache the
+  # commands directory is in: behind npm's and pnpm's scripts the command has
+  # to work again by itself, and under bun on Windows, whose .bunx has no way
+  # back, once the package was installed again. The second step lays the
+  # commands out as v4 did (the launcher does that where it has no cache), to
+  # show on this very machine whether the faults are real and that the
+  # rehearsal catches them; its result is reported, not required.
   upgrade:
     name: upgrade while the command runs on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
