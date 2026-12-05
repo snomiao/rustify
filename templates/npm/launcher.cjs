@@ -95,7 +95,15 @@
 //      rewritten while a cmd.exe is in the middle of it, and cmd.exe opens a
 //      batch file anew for every command, at the place it had reached: so
 //      the new file holds only a jump and empty lines up to the length of
-//      the old one, then an end, and the short cut after that. A script
+//      the old one, then an end, and the short cut after that. A .cmd and a
+//      .ps1 look for the binary and the package from the script's own
+//      directory first, where there is such a path, then by the path in
+//      full, and take the short cut by the first way that finds the binary
+//      and the package's package.json. Neither is read as UTF-8, so a path
+//      in full is another one to them below a directory with a name outside
+//      ASCII; and a path from the script leads elsewhere when the script is
+//      reached through a link. Where neither way finds both, the launcher
+//      starts, and no binary is told a wrong place. A script
 //      keeps the short cut it was given until the package manager writes
 //      the script again: where the cache is in another place by then and the
 //      old one is gone for good, the command runs through this launcher
@@ -591,6 +599,13 @@ function pnpmScriptTarget(text, dir, format) {
 const shQuote = (s) => `'${String(s).split("'").join(`'\\''`)}'`;
 const psQuote = (s) => `'${String(s).split("'").join("''")}'`;
 const cmdText = (s) => String(s).split("%").join("%%");
+// `s` in printable ASCII, with \u{…} for everything else.
+const ascii = (s) => String(s).replace(/[^\x20-\x7e]/gu, (c) => `\\u{${c.codePointAt(0).toString(16)}}`);
+
+// The line by which the launcher knows a script that it rewrote for
+// `launcher`. In ASCII: cmd.exe reads a .cmd in the console's code page and
+// Windows PowerShell a .ps1 in the system's, neither as UTF-8.
+const scriptMark = (launcher) => `${PNPM_MARK}${ascii(forward(launcher))}`;
 
 // What a rewritten script says of itself, for whoever opens it.
 const scriptNote = (manager) => [
@@ -617,10 +632,45 @@ function scriptRest(format, original) {
 // a cache that was cleared, costs a start through the launcher, which puts it
 // back, and never the command. Without an `original` to go on with, the
 // script says what is missing.
-function pnpmScript(format, { binary, rootName, root, launcher, original, manager = "pnpm" }) {
+//
+// A .cmd and a .ps1 look for the binary and the package in two ways, and take
+// the short cut by the first that finds both the binary and the package's
+// package.json:
+//
+//   from the script's own directory, `scriptDir`, where there is such a path
+//   (the same drive), as npm's and pnpm's own scripts name their targets.
+//   cmd.exe reads a .cmd in the console's code page and Windows PowerShell a
+//   .ps1 in the system's, not as UTF-8, so a path written out in full is
+//   another path to them below a directory with a name outside ASCII (a
+//   user's own, on many machines);
+//
+//   by the path in full. A path from the script's directory leads elsewhere
+//   when that directory is reached through a link (the node directory of
+//   nvm-windows is one).
+//
+// A path that was read wrongly, or that leads elsewhere, finds no package:
+// then the launcher starts, and never a binary that is told a wrong place.
+function pnpmScript(format, { binary, rootName, root, launcher, original, manager = "pnpm", scriptDir }) {
   const note = scriptNote(manager);
   const rest = scriptRest(format, original);
   const missing = `${binary} is missing. Install the package again.`;
+  // `file` from the script's directory, or null where no such path is. Both
+  // by the system's own spelling: one of them may have come in 8.3 short
+  // names (a TEMP on Windows), and the path between two spellings would lead
+  // up to where they part and down again by name.
+  const real = (p) => {
+    try {
+      return (fs.realpathSync.native || fs.realpathSync)(p);
+    } catch {
+      return p;
+    }
+  };
+  const fromScript = (file) => {
+    const relative = scriptDir ? path.relative(real(scriptDir), real(file)) : "";
+    return relative && !path.isAbsolute(relative) ? relative : null;
+  };
+  // The binary and the package from the script's directory, or null.
+  const near = fromScript(binary) !== null && fromScript(root) !== null ? [fromScript(binary), fromScript(root)] : null;
   if (format === "sh") {
     // Git Bash starts a Windows path written with forward slashes.
     const file = shQuote(forward(binary));
@@ -628,7 +678,7 @@ function pnpmScript(format, { binary, rootName, root, launcher, original, manage
       [
         "#!/bin/sh",
         ...note.map((l) => `# ${l}`),
-        `# ${PNPM_MARK}${forward(launcher)}`,
+        `# ${scriptMark(launcher)}`,
         `if [ -x ${file} ]; then`,
         `  ${rootName}=${shQuote(root)}`,
         `  export ${rootName}`,
@@ -652,20 +702,27 @@ function pnpmScript(format, { binary, rootName, root, launcher, original, manage
     // whatever the command's was (Windows Server 2025, seen in this
     // repository's CI). cmd.exe reads the name when it reaches the line.
     const end = "@EXIT /B %ERRORLEVEL%";
-    // Each line with its own @: the echo setting stays as it is for the
-    // script below. %* stays outside any parentheses, where an argument with
-    // one would end them.
+    // One way of taking the short cut: with the binary at `file` and the
+    // package at `pkg`, or on to the label `otherwise`. Each line with its
+    // own @: the echo setting stays as it is for the script below. %* stays
+    // outside any parentheses, where an argument with one would end them.
+    const way = (file, pkg, otherwise) => [
+      `@IF NOT EXIST "${file}" GOTO ${otherwise}`,
+      `@IF NOT EXIST "${pkg}\\package.json" GOTO ${otherwise}`,
+      "@SETLOCAL",
+      `@SET "${rootName}=${pkg}"`,
+      `@"${file}" %*`,
+      end,
+    ];
     return (
       [
         `${head}${" ".repeat(space % 2)}${"\r\n".repeat(space >> 1)}${end}`,
         ":cut_rustify",
         ...note.map((l) => `@REM ${l}`),
-        `@REM ${PNPM_MARK}${cmdText(forward(launcher))}`,
-        `@IF NOT EXIST "${cmdText(binary)}" GOTO own_rustify`,
-        "@SETLOCAL",
-        `@SET "${rootName}=${cmdText(root)}"`,
-        `@"${cmdText(binary)}" %*`,
-        end,
+        `@REM ${cmdText(scriptMark(launcher))}`,
+        // %~dp0 is the script's directory, with the separator after it.
+        ...(near ? [...way(`%~dp0${cmdText(near[0])}`, `%~dp0${cmdText(near[1])}`, "full_rustify"), ":full_rustify"] : []),
+        ...way(cmdText(binary), cmdText(root), "own_rustify"),
         ":own_rustify",
         "",
       ].join("\r\n") + (rest.trim() ? rest : `@ECHO ${cmdText(missing)} 1>&2\r\n@EXIT /B 127\r\n`)
@@ -673,20 +730,24 @@ function pnpmScript(format, { binary, rootName, root, launcher, original, manage
   }
   // PowerShell runs the script in the user's session: the variable is put
   // back as it was afterwards.
+  const found = "(Test-Path -LiteralPath $rustify_binary -PathType Leaf) -and (Test-Path -LiteralPath (Join-Path $rustify_root 'package.json') -PathType Leaf)";
+  const fromHere = (relative) => `[IO.Path]::GetFullPath((Join-Path $PSScriptRoot ${psQuote(relative)}))`;
+  const full = [`$rustify_binary = ${psQuote(binary)}`, `$rustify_root = ${psQuote(root)}`];
   return (
     [
       "#!/usr/bin/env pwsh",
       ...note.map((l) => `# ${l}`),
-      `# ${PNPM_MARK}${forward(launcher)}`,
-      `if (Test-Path -LiteralPath ${psQuote(binary)} -PathType Leaf) {`,
+      `# ${scriptMark(launcher)}`,
+      ...(near ? [`$rustify_binary = ${fromHere(near[0])}`, `$rustify_root = ${fromHere(near[1])}`, `if (-not (${found})) {`, ...full.map((line) => `  ${line}`), "}"] : full),
+      `if (${found}) {`,
       `  $rustify_before = [Environment]::GetEnvironmentVariable(${psQuote(rootName)})`,
-      `  [Environment]::SetEnvironmentVariable(${psQuote(rootName)}, ${psQuote(root)})`,
+      `  [Environment]::SetEnvironmentVariable(${psQuote(rootName)}, $rustify_root)`,
       "  $rustify_ret=0",
       "  try {",
       "    if ($MyInvocation.ExpectingInput) {",
-      `      $input | & ${psQuote(binary)} $args`,
+      "      $input | & $rustify_binary $args",
       "    } else {",
-      `      & ${psQuote(binary)} $args`,
+      "      & $rustify_binary $args",
       "    }",
       "    $rustify_ret=$LASTEXITCODE",
       "  } finally {",
@@ -766,7 +827,7 @@ function retargetPnpm({ dirs, binDir, bins, self, binaryFor, rootName, root, win
   for (const command of Object.keys(bins)) {
     const launcher = real(path.join(binDir, command));
     if (!launcher) continue;
-    const ours = `${PNPM_MARK}${forward(launcher)}`;
+    const ours = scriptMark(launcher);
     for (const dir of dirs) {
       const shim = path.join(dir, command);
       // The scripts here that start this launcher, by format: [format, text].
@@ -775,7 +836,7 @@ function retargetPnpm({ dirs, binDir, bins, self, binaryFor, rootName, root, win
         const text = read(shim + PNPM_FORMATS[format]);
         if (text === null) continue;
         // Rewritten before; on Windows another of the three may still start this.
-        if (text.includes(ours.split("%").join(format === "cmd" ? "%%" : "%"))) {
+        if (text.includes(format === "cmd" ? cmdText(ours) : ours)) {
           if (same(launcher, self)) found = true;
           continue;
         }
@@ -791,7 +852,7 @@ function retargetPnpm({ dirs, binDir, bins, self, binaryFor, rootName, root, win
       // The sh script last: until it is rewritten, the next run tries again.
       for (const [format, original] of owned) {
         try {
-          swapFile(shim + PNPM_FORMATS[format], pnpmScript(format, { binary, rootName, root, launcher, original }), format === "sh" ? 0o755 : undefined, undo);
+          swapFile(shim + PNPM_FORMATS[format], pnpmScript(format, { binary, rootName, root, launcher, original, scriptDir: dir }), format === "sh" ? 0o755 : undefined, undo);
         } catch {}
       }
     }
@@ -808,7 +869,7 @@ function retargetPnpm({ dirs, binDir, bins, self, binaryFor, rootName, root, win
 function retargetNpmTo(shimDir, name, launcher, { binary, rootName, root, undo }) {
   if (!ROOT_NAME.test(rootName)) return false;
   const relLauncher = path.relative(shimDir, launcher);
-  const ours = `${PNPM_MARK}${forward(launcher)}`;
+  const ours = scriptMark(launcher);
   const starts = {
     cmd: (text) => text.toLowerCase().includes(`${path.sep}${relLauncher.toLowerCase()}"`),
     ps1: (text) => text.includes(forward(relLauncher)),
@@ -830,7 +891,7 @@ function retargetNpmTo(shimDir, name, launcher, { binary, rootName, root, undo }
     }
     if (text === null || marked || !starts[format](text)) continue;
     try {
-      swapFile(file, pnpmScript(format, { binary, rootName, root, launcher, original: text, manager: "npm" }), undefined, undo);
+      swapFile(file, pnpmScript(format, { binary, rootName, root, launcher, original: text, manager: "npm", scriptDir: shimDir }), undefined, undo);
     } catch {}
   }
   return npms;
@@ -1338,7 +1399,7 @@ else {
   module.exports = {
     BUNX_VERSION, directBunx, bunxTarget, bunxPath, bunShim, retargetBun, retargetNpm, retargetNpmTo,
     startEntries, environmentOf, binaryEnvironment, windowsKey,
-    PNPM_MARK, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm,
+    PNPM_MARK, scriptMark, pnpmScriptTarget, pnpmScript, pnpmCommandDirs, inPnpmStore, retargetPnpm,
     CACHE_ENV, RECORD, cacheRoot, commandsDir, readsRecord, ensureCommands, commandsInUse, sweepCommands,
   };
 }
