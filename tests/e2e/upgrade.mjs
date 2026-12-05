@@ -35,6 +35,10 @@ const KINDS = [
 ];
 const [V1, V2] = ["1.0.0", "2.0.0"];
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-upgrade-"));
+// Launcher v5 keeps the native copy of a command in the user's cache on
+// Windows (see "The commands directory" in templates/npm/launcher.cjs): for
+// everything started here, a cache of this test's own.
+process.env.RUSTIFY_CACHE_DIR = path.join(work, "cache");
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const has = (tool) => spawnSync(tool, ["--version"], { stdio: "ignore", shell: isWindows }).status === 0;
 let broken = 0;

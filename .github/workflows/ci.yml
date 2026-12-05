@@ -81,6 +81,12 @@ jobs:
       # JavaScript does not get the trace variable (`toy js trace`). A panic
       # after commit() ends the command with Rust's exit code 101.
       #
+      # `toy-alias` is the binary `toy` under another name, and `node-path`
+      # is answered by the binary only where NODE_PATH is not set. pnpm's own
+      # command scripts set it, so that line holds under pnpm only once the
+      # launcher has given pnpm's script for a command named otherwise than
+      # its binary the short cut to that command's file.
+      #
       # `toy where` shows which variables point into the home directory the
       # test hands out: every one that is set, on every system. The JavaScript
       # sees the same directory, whether the binary or the package manager's
@@ -91,6 +97,7 @@ jobs:
         [handback] toy js handed back => js cli: js handed back
         [native] toy check => args=["check"]
         [native] toy-alias answer => toy answers natively
+        [native] toy-alias node-path => toy answers without NODE_PATH
         [native:linux,darwin,win32] toy answer => toy answers natively
         [handback] toy decline politely => js cli: decline politely
         [handback] toy js trace => js cli: js unset
@@ -191,7 +198,8 @@ jobs:
             --also "toy-alias check => toy-alias" \
             --also "legacy hello => js cli: hello" \
             --also "[handback] toy js handed back => js cli: js handed back" \
-            --also "[native] toy answer => toy answers natively"
+            --also "[native] toy answer => toy answers natively" \
+            --also "[native] toy-alias node-path => toy answers without NODE_PATH"
 
   # The publish action, run for real against a throwaway registry on this
   # runner: publish what the pipeline packed, publish it again, then install
