@@ -376,6 +376,17 @@ function commandFile(packageDir, name, env) {
   }
 }
 
+// Under bun on Windows: the file of the command `name` in the commands
+// directory beside bun's shims in `<home>\bin`, or null.
+function bunCommandFile(home, packageDir, name) {
+  try {
+    const where = launcher.commandsAt(path.join(home, "bin", launcher.BUN_COMMANDS), packageDir, manifestOf(packageDir), true);
+    return where ? path.join(where.dir, `${name}.exe`) : null;
+  } catch {
+    return null;
+  }
+}
+
 // Whether `a` and `b` are the same file, however each path spells it (on
 // Windows: letters, and 8.3 short names).
 function sameFile(a, b) {
@@ -586,8 +597,11 @@ function check(installer, registry) {
       const file = commandFile(packageDir, name, env);
       const scripts = isWindows ? [script, pnpmScriptOf(script), `${pnpmScriptOf(script)}.ps1`] : [script];
       for (const one of scripts) {
-        const text = fs.existsSync(one) ? fold(fs.readFileSync(one, "utf8")) : "";
-        const named = Boolean(file) && [file, file.split("\\").join("/")].some((form) => text.includes(fold(form)));
+        const text = fs.existsSync(one) ? fs.readFileSync(one, "utf8") : "";
+        // The file its short cut starts first, as the script's own line names it.
+        const format = one.endsWith(".cmd") ? "cmd" : one.endsWith(".ps1") ? "ps1" : "sh";
+        const first = launcher.scriptFile(text, format);
+        const named = Boolean(file && first) && fold(first.split("\\").join("/")) === fold(file.split("\\").join("/"));
         if (!named || text.includes("cmd-shim-target=")) stale.push(one);
       }
       // The file there is the platform package's binary, under the command's name.
@@ -615,7 +629,10 @@ function check(installer, registry) {
       ok(`${installer}: pnpm's store is as pnpm left it`);
     }
   } else if (isWindows) {
-    const kept = commandFile(packageDir, command, env);
+    // Under bun the commands directory is beside bun's shims, which its .bunx
+    // names by a path down from bun's directory; behind npm's scripts it is
+    // in the user's cache.
+    const kept = installer === "bun" ? bunCommandFile(home, packageDir, command) : commandFile(packageDir, command, env);
     // bun's shim sets no variable: only a binary that reads the record of
     // the commands directory, or has no package to look for, is started
     // from there. Any other keeps its copy beside the launcher, as in v4.
@@ -642,9 +659,12 @@ function check(installer, registry) {
       else if (!sameFile(started, native)) bad(`${installer}: bun's shim starts ${started}, not ${native}`);
       else ok(`${installer}: bun's shim starts the binary directly`);
     } else {
-      const cmd = fold(fs.readFileSync(bin, "utf8"));
-      // (A % in a path is written twice in a .cmd.)
-      const starts = moved ? [native, native.split("%").join("%%")].some((form) => cmd.includes(fold(`"${form}" %*`))) : cmd.includes(fold(`${command}.exe"`));
+      const raw = fs.readFileSync(bin, "utf8");
+      const cmd = fold(raw);
+      // The short cut names the copy as its own line says, and starts it on
+      // its last line, after which npm's own script goes on.
+      const first = moved ? launcher.scriptFile(raw, "cmd") : null;
+      const starts = moved ? Boolean(first) && sameFile(first, native) && /" %\*\r?\n:own_rustify\r?\n/.test(raw) : cmd.includes(fold(`${command}.exe"`));
       if (starts) ok(`${installer}: npm's shim starts the binary directly`);
       else bad(`${installer}: npm's shim still starts the launcher, so every start pays for a JS runtime`);
     }

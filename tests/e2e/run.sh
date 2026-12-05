@@ -212,7 +212,14 @@ if command -v pnpm >/dev/null 2>&1; then
   # before: global/5/.pnpm), and every file beside it.
   store_launcher="$(find "$WORK/pnpm-store" "$WORK/pnpm" -path "*/node_modules/$NAME/rustify/toy" -type f 2>/dev/null | head -1)"
   [ -n "$store_launcher" ] || die "pnpm: the launcher was not found in pnpm's store"
-  store_files() { find "$(dirname "$(dirname "$store_launcher")")" -type f -exec cksum {} + | sort; }
+  # Every file of pnpm's store and of its global directory, the platform
+  # package's binary among them (the commands are hard links to it): content,
+  # and which of them may be run.
+  store_files() {
+    local dirs=("$WORK/pnpm-store"); [ -d "$WORK/pnpm/global" ] && dirs+=("$WORK/pnpm/global")
+    { find "${dirs[@]}" -type f -exec cksum {} +
+      find "${dirs[@]}" -type f -perm -100 -exec echo executable {} ';'; } 2>/dev/null | sort
+  }
   store_before="$(store_files)"; cp "$store_launcher" "$WORK/pnpm-launcher.before"
   out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy" hello)"
   [[ "$out" == *"version=1.2.3"* && "$out" == *'args=["hello"]'* ]] && pass "pnpm: first run works ($RUNTIME launcher)" \

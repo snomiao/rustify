@@ -15,11 +15,15 @@
 //     binaries;
 //   - that the running command kept running the old version, and which
 //     version the command starts afterwards;
-//   - where the command runs from the commands directory: whether it still
-//     works once the cache was cleared. Behind the scripts of npm and pnpm it
-//     has to (they start the launcher again, which puts the file back).
-//     bun's .bunx on Windows names the file and nothing else, so there the
-//     command is expected to fail until the package is installed again.
+//   - that the old command, once it has ended, ended once and with nothing
+//     said: on Windows the cmd.exe that started it must not read on in a
+//     script that the upgrade and the new version's first run rewrote (the
+//     two versions differ in length for that reason);
+//   - where the command runs from outside the package manager's tree:
+//     whether it still works once the user's cache was cleared. Behind the
+//     scripts of npm and pnpm it has to (they start the launcher again,
+//     which puts the file back); under bun on Windows the command is not in
+//     the cache at all.
 //
 // Every upgrade is made a second time with no command running. What the
 // package manager leaves behind there is its own way (pnpm keeps an old
@@ -69,7 +73,10 @@
 // machines): behind npm's and pnpm's scripts the command worked at once and
 // its file was back, on Windows and, for pnpm, on Linux and macOS. Under bun
 // on Windows it failed with `error: bin executable does not exist on disk`,
-// exit code 255, and worked again once the same version was installed again.
+// exit code 255, and worked again once the same version was installed again:
+// so the launcher now keeps the commands bun starts beside bun's shims
+// (<BUN_INSTALL>\bin\.rustify), and the rehearsal counts that directory as
+// the launcher's, not bun's.
 //
 // Two packages, for the two places a running binary can sit:
 //   command        the command is the native binary: on Linux and macOS
@@ -88,8 +95,9 @@
 //     command;
 //   - on Windows, the running file was inside the package manager's
 //     directories in the first place;
-//   - with the cache cleared the command does not work (under bun on
-//     Windows: does not work after the package was installed again).
+//   - the running command stopped during the upgrade, or did not end once
+//     and cleanly afterwards;
+//   - with the cache cleared the command does not work.
 //
 //   node tests/e2e/upgrade.mjs               needs cargo, and bun, npm or pnpm
 //   node tests/e2e/upgrade.mjs --layout v4   the same with the commands laid
@@ -141,7 +149,12 @@ const KINDS = [
 // What each run installs with. `bun-cleared`: bun, and its cache removed
 // before the upgrade, so that no file of the package has a second name there.
 const INSTALLERS = { bun: "bun", "bun-cleared": "bun", npm: "npm", pnpm: "pnpm" };
-const [V1, V2] = ["1.0.0", "2.0.0"];
+// Of different lengths: on Windows the scripts that name a command hold its
+// version, and cmd.exe goes on in a batch file at the byte it had reached
+// when a command it started has ended, in whatever the file holds by then.
+// With versions of one length an old place in a rewritten script still lands
+// on the line it was on, and nothing would show.
+const [V1, V2] = ["1.9.9", "1.10.10"];
 // By its real path: macOS hands out temp directories behind a link, and pnpm
 // 9 and 10 then refuse to work in a store they made themselves.
 const work = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), "rustify-upgrade-")));
@@ -231,9 +244,10 @@ function rememberOldBinaries() {
 // builds'), the files that are its binaries, and whatever could not be read
 // (on Windows a file that is deleted while it is open stays listed, and
 // cannot be opened). Links are not followed.
-function oldVersionIn(dirs, name) {
+function oldVersionIn(dirs, name, skip = []) {
   const found = { manifests: [], binaries: [], unreadable: [] };
   const walk = (top, dir) => {
+    if (skip.some((other) => path.resolve(other) === path.resolve(dir))) return;
     let entries;
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -356,6 +370,10 @@ function setup(installer, registry, name, label) {
       install: (version) => ["i", "-g", `${name}@${version}`, "--registry", registry],
       bin: (command) => path.join(home, "bin", `${command}${exe}`),
       own: [home],
+      // On Windows the launcher keeps a command that bun's .bunx starts here,
+      // beside bun's shims: the launcher's, not bun's (bun does not touch it
+      // on an upgrade).
+      launcherOwn: [path.join(home, "bin", ".rustify")],
       bunCache,
     };
   }
@@ -385,8 +403,10 @@ function setup(installer, registry, name, label) {
 // The commands directory is in the user's cache, and a cache gets cleared.
 // The scripts of npm and pnpm then start the launcher once more, which puts
 // the command's file back. bun's .bunx on Windows names the file and nothing
-// else: there the command is expected to fail until the package is installed
-// again, and this says what it takes. Returns what was seen, for the summary.
+// else, so the launcher keeps the commands that bun starts beside bun's own
+// shims and not in the cache: there the command has to keep working too.
+// Should it not, this says what it takes. Returns what was seen, for the
+// summary.
 function cacheCleared(title, at, bin, fault) {
   fs.rmSync(cache, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   const works = (result) => result.code === 0 && versionOf(result.text) === V2;
@@ -399,9 +419,10 @@ function cacheCleared(title, at, bin, fault) {
     return "works";
   }
   line("with the cache cleared, the command", `FAILS (${said(first)})`);
-  // Under bun on Windows that is the limit of a .bunx. Anywhere else the
-  // package manager's own script is still there, and has to start the launcher.
-  if (!(isWindows && at.tool === "bun")) fault("with the cache cleared the command does not work");
+  // Behind npm's and pnpm's scripts the package manager's own script is still
+  // there, and has to start the launcher. Under bun on Windows the command is
+  // not in the cache at all (it is beside bun's shims).
+  fault("with the cache cleared the command does not work");
   for (const [how, extra] of [["installing the same version again", []], ["installing it again with --force", ["--force"]]]) {
     const again = spawnSync(at.tool, [...at.install(V2), ...extra], { encoding: "utf8", env: at.env, shell: isWindows });
     const fixed = [run(bin, ["check"], at.env), run(bin, ["check"], at.env)].pop();
@@ -424,7 +445,7 @@ async function baseline(installer, registry, { kind, name, command }) {
   const upgrade = await timed(at.tool, at.install(V2), at.env, BOUND_MS * 2);
   if (!upgrade.ended) await upgrade.rest(1000);
   await sleep(500);
-  return { ok: upgrade.ended && upgrade.status === 0, ms: upgrade.ms, left: oldVersionIn(at.own, name), log: upgrade.output() };
+  return { ok: upgrade.ended && upgrade.status === 0, ms: upgrade.ms, left: oldVersionIn(at.own, name, at.launcherOwn), log: upgrade.output() };
 }
 
 async function scenario(installer, registry, { kind, name, command, checked }) {
@@ -449,7 +470,7 @@ async function scenario(installer, registry, { kind, name, command, checked }) {
   // Where the file that runs is, by its own word (for the JavaScript command:
   // the platform package's binary, which it starts).
   const running = exeOf(before.text);
-  const inTree = Boolean(running) && inside(at.own, running);
+  const inTree = Boolean(running) && inside(at.own, running) && !inside(at.launcherOwn || [], running);
   line("the file that runs", `${running || "?"} (${inTree ? "inside" : "outside"} ${at.tool}'s directories)`);
   if (checked && isWindows && layout === "v5" && inTree) fault("on Windows the running file is inside the package manager's directories");
   if (checked && layout === "v4" && (isWindows || at.tool === "pnpm") && !inTree) {
@@ -459,14 +480,25 @@ async function scenario(installer, registry, { kind, name, command, checked }) {
   // A long-running command of the installed first version. It ends when
   // <beat>.stop is there.
   const beat = path.join(work, `${installer}-${kind}.beat`);
-  const long = spawn(isWindows ? `"${bin}"` : bin, ["sleep", "900", beat], { stdio: "ignore", shell: isWindows, detached: !isWindows, env: at.env });
+  // Its output and exit code are kept: `toy sleep` says nothing and ends
+  // with 0, and on Windows the cmd.exe that started it must have nothing to
+  // say either once it has ended, after the upgrade rewrote the script it
+  // started from.
+  let longOutput = "";
+  const long = spawn(isWindows ? `"${bin}"` : bin, ["sleep", "900", beat], { stdio: ["ignore", "pipe", "pipe"], shell: isWindows, detached: !isWindows, env: at.env });
+  long.stdout.on("data", (d) => (longOutput += d));
+  long.stderr.on("data", (d) => (longOutput += d));
+  let longKilled = false;
   const longEnded = new Promise((resolve) => {
-    long.once("exit", resolve);
-    long.once("error", resolve);
+    long.once("close", (code, signal) => resolve(signal || code));
+    long.once("error", (err) => resolve(err));
   });
   const endLong = async () => {
     fs.writeFileSync(`${beat}.stop`, "");
-    if (!(await Promise.race([longEnded.then(() => true), sleep(15_000).then(() => false)]))) stop(long);
+    if (!(await Promise.race([longEnded.then(() => true), sleep(15_000).then(() => false)]))) {
+      longKilled = true;
+      stop(long);
+    }
     await sleep(300);
   };
   try {
@@ -508,10 +540,10 @@ async function scenario(installer, registry, { kind, name, command, checked }) {
     // directories, against what it leaves when no command runs. Looked at
     // twice, a moment apart: a package manager may still be tidying up.
     await sleep(500);
-    let left = oldVersionIn(at.own, name);
+    let left = oldVersionIn(at.own, name, at.launcherOwn);
     if (count(left) > count(idle.left)) {
       await sleep(3000);
-      left = oldVersionIn(at.own, name);
+      left = oldVersionIn(at.own, name, at.launcherOwn);
     }
     const more = ["manifests", "binaries", "unreadable"].some((what) => left[what].length > idle.left[what].length);
     line(`left of ${V1} in ${at.tool}'s directories`, `${describe(left)}${more ? " — MORE than with no command running" : count(left) ? " (as with no command running)" : ""}`);
@@ -523,6 +555,7 @@ async function scenario(installer, registry, { kind, name, command, checked }) {
       await sleep(700);
       const beatAfter = fs.readFileSync(beat, "utf8");
       line("the running command kept running", beatBefore !== beatAfter ? `yes (still ${beatAfter.split(" ")[0]})` : "NO, it stopped");
+      if (beatBefore === beatAfter) fault("the running command stopped during the upgrade");
     }
 
     const now = run(bin, ["check"], at.env);
@@ -530,17 +563,28 @@ async function scenario(installer, registry, { kind, name, command, checked }) {
     const again = run(bin, ["check"], at.env);
     line("and on the next run", `${versionOf(again.text)}${again.code === 0 ? "" : ` (exit ${again.code})`}`);
 
-    if (!stopped) await endLong();
+    if (!stopped) {
+      await endLong();
+      // Once only, and cleanly: a command that started a second time would
+      // have written its own version to the beat file, since `.stop` ends it
+      // after its first write.
+      const code = await longEnded;
+      const lastBeat = fs.readFileSync(beat, "utf8");
+      const clean = !longKilled && code === 0 && !longOutput.trim() && lastBeat.startsWith(`${V1} `);
+      line("the old command, once it had ended", clean ? "ended with 0, once, and nothing was said" : `exit ${code}${longKilled ? " (it was stopped)" : ""}, last beat "${lastBeat}"${longOutput.trim() ? `, output:\n${longOutput.trim().split("\n").map((l) => `      ${l}`).join("\n")}` : ""}`);
+      if (!clean) fault("the old command did not end once and cleanly after the upgrade");
+    }
     const settled = [run(bin, ["check"], at.env), run(bin, ["check"], at.env)].pop();
     line("after the old command has ended", `${versionOf(settled.text)}${settled.code === 0 ? "" : ` (exit ${settled.code})`}`);
-    const later = oldVersionIn(at.own, name);
+    const later = oldVersionIn(at.own, name, at.launcherOwn);
     if (count(left) || count(later)) line(`left of ${V1} after it has ended`, describe(later));
-    if (layout === "v5" && fs.existsSync(cache)) {
+    for (const [where, base] of [["the cache", cache], ["bun's directory", ...(at.launcherOwn || [])]]) {
+      if (layout !== "v5" || !base || !fs.existsSync(base)) continue;
       // The commands directory of the old version is the launcher's to
       // remove, when the next one is made and nothing in it runs.
-      const kept = fs.existsSync(path.join(cache, name, "bin", V1));
-      const next = fs.existsSync(path.join(cache, name, "bin", V2));
-      if (kept || next) line("commands directories in the cache", `${V1}: ${kept ? "still there" : "removed"}; ${V2}: ${next ? "there" : "none"}`);
+      const kept = fs.existsSync(path.join(base, name, "bin", V1));
+      const next = fs.existsSync(path.join(base, name, "bin", V2));
+      if (kept || next) line(`commands directories in ${where}`, `${V1}: ${kept ? "still there" : "removed"}; ${V2}: ${next ? "there" : "none"}`);
     }
     if (status !== 0 && versionOf(settled.text) !== V1) broken.push([title, `the upgrade failed and the command is ${versionOf(settled.text)}`]);
     if (status === 0 && versionOf(settled.text) !== V2) {
