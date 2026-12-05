@@ -301,6 +301,16 @@ function fullPath(dir) {
   return dir === undefined ? dir : fs.realpathSync.native(dir);
 }
 
+// A script in `dir` that ends with exit code 7: for the Windows stand-in
+// binary, which is node, to show that a command's exit code comes through.
+// (A file, not `-e "process.exit(7)"`: pnpm's own .cmd has %* inside
+// parentheses, which an argument with one would end.)
+function exitsWith7(dir) {
+  const file = path.join(dir, "exit-7.cjs");
+  fs.writeFileSync(file, "process.exit(7);\n");
+  return file;
+}
+
 test("under bun, the binary gets the user's environment, not the .env files bun loaded", { skip: BUN }, () => {
   const pkg = installed("bun");
   try {
@@ -761,9 +771,9 @@ test("a rewritten script is a short cut to the binary, with the root variable se
   const end = Buffer.byteLength(ownCmd);
   assert.ok(cmd.startsWith(first), cmd);
   assert.match(cmd.slice(first.length, end), /^[ \r\n]+$/, "nothing between the first line and where pnpm's script ended");
-  assert.ok(cmd.slice(end).startsWith("@EXIT /B\r\n:cut_rustify\r\n@REM pnpm's command, with a short cut in front"), cmd.slice(end));
+  assert.ok(cmd.slice(end).startsWith("@EXIT /B %ERRORLEVEL%\r\n:cut_rustify\r\n@REM pnpm's command, with a short cut in front"), cmd.slice(end));
   assert.ok(
-    cmd.endsWith(`@REM ${PNPM_MARK}/s/l\r\n@IF NOT EXIST "C:\\100%%\\tool.exe" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=C:\\100%%"\r\n@"C:\\100%%\\tool.exe" %*\r\n@EXIT /B\r\n:own_rustify\r\n${ownCmd}`),
+    cmd.endsWith(`@REM ${PNPM_MARK}/s/l\r\n@IF NOT EXIST "C:\\100%%\\tool.exe" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=C:\\100%%"\r\n@"C:\\100%%\\tool.exe" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:own_rustify\r\n${ownCmd}`),
     cmd,
   );
   // No line of the short cut is echoed or changes the echo setting, and %* is outside any parentheses.
@@ -774,7 +784,7 @@ test("a rewritten script is a short cut to the binary, with the root variable se
   for (const original of ["", "x", "@bun x %*\r\n", `${ownCmd} `, ownCmd.replace("np", "ñþ→")]) {
     const text = Buffer.from(pnpmScript("cmd", { ...parts, original }));
     const at = Math.max(Buffer.byteLength(original), first.length);
-    assert.equal(text.subarray(at, at + 10).toString(), "@EXIT /B\r\n", JSON.stringify(original.slice(0, 20)));
+    assert.equal(text.subarray(at, at + 23).toString(), "@EXIT /B %ERRORLEVEL%\r\n", JSON.stringify(original.slice(0, 20)));
     assert.match(text.subarray(first.length, at).toString(), /^[ \r\n]*$/);
   }
 
@@ -877,9 +887,9 @@ for (const layout of ["11", "10"]) {
           const cmd = fs.readFileSync(`${p.shims[command]}.cmd`, "utf8");
           const ps1 = fs.readFileSync(`${p.shims[command]}.ps1`, "utf8");
           if (windows) {
-            assert.ok(cmd.includes(`@IF NOT EXIST "${file}" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${p.root}"\r\n@"${file}" %*\r\n@EXIT /B\r\n:own_rustify\r\n`), cmd);
+            assert.ok(cmd.includes(`@IF NOT EXIST "${file}" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${p.root}"\r\n@"${file}" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:own_rustify\r\n`), cmd);
             assert.ok(cmd.endsWith(`:own_rustify\r\n${before[`${command}.cmd`]}`), "pnpm's own .cmd goes on below");
-            assert.equal(Buffer.from(cmd).subarray(Buffer.byteLength(before[`${command}.cmd`])).toString().slice(0, 10), "@EXIT /B\r\n", "and a cmd.exe that was running pnpm's .cmd finds the end where that script's was");
+            assert.equal(Buffer.from(cmd).subarray(Buffer.byteLength(before[`${command}.cmd`])).toString().slice(0, 23), "@EXIT /B %ERRORLEVEL%\r\n", "and a cmd.exe that was running pnpm's .cmd finds the end where that script's was");
             assert.ok(ps1.includes(`      & '${file}' $args\n`) && ps1.includes(`if (Test-Path -LiteralPath '${file}' -PathType Leaf) {`), ps1);
             assert.ok(ps1.endsWith(before[`${command}.ps1`].replace("#!/usr/bin/env pwsh\n", "")));
           } else {
@@ -1145,8 +1155,25 @@ test("under pnpm on Windows, the first run copies the binary to the commands dir
     assert.equal(again.status, 0, `after the cache was cleared: ${again.error || ""}${again.stderr}`);
     assert.match(again.stdout, /^OWN=mine\r?$/m);
     assert.ok(fs.existsSync(file("tool")), "the copy is back");
+    // The exit code is the binary's (the stand-in is node: it runs the code it is given).
+    const seven = spawnSync(`"${p.shims.tool}.cmd"`, [`"${exitsWith7(p.dir)}"`], { cwd: p.cwd, env, encoding: "utf8", shell: true });
+    assert.equal(seven.status, 7, `through the short cut: ${seven.error || ""}${seven.stderr}`);
   } finally {
     fs.rmSync(p.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+  // And on a first run, where the cmd.exe that ran pnpm's .cmd comes to its
+  // end in the file the launcher wrote in that script's place.
+  const first = pnpmInstall({ layout: "10" });
+  try {
+    const base = userEnvironment({ home: first.userHome });
+    const pathKey = Object.keys(base).find((k) => k.toUpperCase() === "PATH") || "Path";
+    const env = { ...base, [pathKey]: `${first.bin};${base[pathKey] || ""}` };
+    const seven = spawnSync(`"${first.shims.tool}.cmd"`, [`"${exitsWith7(first.dir)}"`], { cwd: first.cwd, env, encoding: "utf8", shell: true });
+    assert.equal(seven.status, 7, `a first run: ${seven.error || ""}${seven.stderr}`);
+    assert.equal(seven.stderr, "");
+    assert.ok(fs.readFileSync(`${first.shims.tool}.cmd`, "utf8").includes(PNPM_MARK), "which did rewire the command");
+  } finally {
+    fs.rmSync(first.dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
 
@@ -1571,7 +1598,7 @@ test("retargetNpmTo gives npm's three shims of this launcher the short cut to a 
     assert.equal(retargetNpmTo(prefix, "toy", launcherPath, { ...to, undo }), true);
     const cmd = fs.readFileSync(files.cmd, "utf8");
     assert.ok(cmd.startsWith("@GOTO cut_rustify\r\n") && cmd.includes("\r\n:cut_rustify\r\n@REM npm's command, with a short cut in front"), cmd);
-    assert.ok(cmd.includes(`@IF NOT EXIST "${native.split("%").join("%%")}" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${to.root}"\r\n@"${native.split("%").join("%%")}" %*\r\n@EXIT /B\r\n:own_rustify\r\n`), cmd);
+    assert.ok(cmd.includes(`@IF NOT EXIST "${native.split("%").join("%%")}" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${to.root}"\r\n@"${native.split("%").join("%%")}" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:own_rustify\r\n`), cmd);
     assert.ok(cmd.endsWith(`:own_rustify\r\n${local.cmd}`), "npm's own .cmd goes on below the short cut");
     const ps1 = fs.readFileSync(files.ps1, "utf8");
     assert.ok(ps1.includes(`      & '${native}' $args\n`) && ps1.endsWith(local.ps1.replace("#!/usr/bin/env pwsh\n", "")), ps1);
@@ -1660,7 +1687,7 @@ test("the Windows branch, dry: under npm the copy goes to the commands directory
     assert.equal(fs.readFileSync(path.join(path.dirname(copy), RECORD), "utf8"), pkg.root);
     assert.ok(!fs.existsSync(path.join(pkg.root, "rustify", "tool.exe")), "the installed package holds no copy");
     const cmd = fs.readFileSync(shims.cmd, "utf8");
-    assert.ok(cmd.includes(`\r\n@SET "PKG_ROOT=${pkg.root}"\r\n@"${copy}" %*\r\n@EXIT /B\r\n:own_rustify\r\n${own.cmd}`), cmd);
+    assert.ok(cmd.includes(`\r\n@SET "PKG_ROOT=${pkg.root}"\r\n@"${copy}" %*\r\n@EXIT /B %ERRORLEVEL%\r\n:own_rustify\r\n${own.cmd}`), cmd);
     assert.ok(fs.readFileSync(shims.ps1, "utf8").includes(`      & '${copy}' $args\n`));
     assert.ok(fs.readFileSync(shims.sh, "utf8").includes(`  exec '${copy}' "$@"\nfi\n`));
     // A helper that cannot read the record is no hindrance under npm: its scripts set the root variable.
@@ -1771,7 +1798,7 @@ test("under npm on Windows, the first run moves the native copy out of the packa
       assert.equal(forward(npmReads[format](text) || ""), "node_modules/pkg/rustify/tool", `and npm still reads it as its shim for the package`);
     }
     // The exit code is the binary's (the stand-in is node: it runs the code it is given).
-    const seven = spawnSync(`"${shims.cmd}"`, ["-e", "process.exit(7)"], { cwd: pkg.cwd, env, encoding: "utf8", shell: true });
+    const seven = spawnSync(`"${shims.cmd}"`, [`"${exitsWith7(pkg.dir)}"`], { cwd: pkg.cwd, env, encoding: "utf8", shell: true });
     assert.equal(seven.status, 7, `the .cmd: ${seven.error || ""}${seven.stderr}`);
     // PowerShell takes the .ps1, and runs it in the user's session: the short
     // cut starts the copy with the root variable set, and puts the variable
@@ -1782,7 +1809,7 @@ test("under npm on Windows, the first run moves the native copy out of the packa
     assert.equal(ps.stdout.match(/^OWN=mine\r?$/gm)?.length, 1, ps.stdout);
     assert.equal(fullPath(/^PKG_ROOT=(.*?)\r?$/m.exec(ps.stdout)?.[1]), pkg.root, "the .ps1 tells the binary where the package is");
     assert.match(ps.stdout, /^AFTER=\[\] CODE=0\r?$/m, "and leaves the session's variable as it was");
-    assert.equal(powershell(`& '${shims.ps1}' -e 'process.exit(7)'; exit $LASTEXITCODE`).status, 7, "the .ps1 passes the exit code on");
+    assert.equal(powershell(`& '${shims.ps1}' '${exitsWith7(pkg.dir)}'; exit $LASTEXITCODE`).status, 7, "the .ps1 passes the exit code on");
     // Git for Windows' bash takes the script without an extension.
     const gitBash = ["C:\\Program Files\\Git\\bin\\bash.exe", "C:\\Program Files\\Git\\usr\\bin\\bash.exe"].find((file) => fs.existsSync(file));
     if (gitBash) {

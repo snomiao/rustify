@@ -647,12 +647,16 @@ function pnpmScript(format, { binary, rootName, root, launcher, original, manage
     // script has left batch mode before it starts anything; pnpm's has not.)
     const head = "@GOTO cut_rustify\r\n";
     const space = Math.max(0, Buffer.byteLength(typeof original === "string" ? original : "", "utf8") - Buffer.byteLength(head));
+    // The exit code by name: after a bare `EXIT /B`, `cmd /c` ends with 0
+    // whatever the command's was (Windows Server 2025, seen in this
+    // repository's CI). cmd.exe reads the name when it reaches the line.
+    const end = "@EXIT /B %ERRORLEVEL%";
     // Each line with its own @: the echo setting stays as it is for the
     // script below. %* stays outside any parentheses, where an argument with
     // one would end them.
     return (
       [
-        `${head}${" ".repeat(space % 2)}${"\r\n".repeat(space >> 1)}@EXIT /B`,
+        `${head}${" ".repeat(space % 2)}${"\r\n".repeat(space >> 1)}${end}`,
         ":cut_rustify",
         ...note.map((l) => `@REM ${l}`),
         `@REM ${PNPM_MARK}${cmdText(forward(launcher))}`,
@@ -660,7 +664,7 @@ function pnpmScript(format, { binary, rootName, root, launcher, original, manage
         "@SETLOCAL",
         `@SET "${rootName}=${cmdText(root)}"`,
         `@"${cmdText(binary)}" %*`,
-        "@EXIT /B",
+        end,
         ":own_rustify",
         "",
       ].join("\r\n") + (rest.trim() ? rest : `@ECHO ${cmdText(missing)} 1>&2\r\n@EXIT /B 127\r\n`)
