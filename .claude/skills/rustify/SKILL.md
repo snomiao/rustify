@@ -207,3 +207,11 @@ After changing anything in `templates/` or `.github/workflows/`:
    projects follow: `git push origin main:releases/v1`. Never force it. A
    change that projects must adapt to goes to a new `releases/v2` instead.
    (The tag `v1` marks the first release and does not move.)
+4. When `main` cannot go to projects (it carries a known defect) and a fix
+   cannot wait: pick the fix onto `releases/v1` in a pull request against
+   that branch, let its checks pass, move `releases/v1` to the pull request's
+   head by a plain push, and then give `main` a merge commit that has
+   `releases/v1` as its second parent and `main`'s own tree
+   (`git merge -s ours origin/releases/v1`), so the next move is a
+   fast-forward again. `docs/release-log.md` has the first time this was
+   done.

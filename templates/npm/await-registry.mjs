@@ -64,17 +64,32 @@ export function tarballUrl(registry, name, version, manifest) {
   return `${packumentUrl(registry, name)}/-/${base}-${version}.tgz`;
 }
 
-// Whether the registry answers for a tarball. One byte is asked for; a
-// registry that knows no ranges sends the file, which is as good an answer.
-export async function tarballServed(url, fetchImpl = fetch) {
+// Whether the registry serves a tarball: it answers 200 or 206 and the first
+// byte of the file arrives. One byte is asked for; a registry that knows no
+// ranges sends the file, which is as good an answer. The headers alone are
+// not the file: an answer that stalls after them, ends empty or breaks off
+// is not served. `limitMs` bounds the whole request, the body included.
+export async function tarballServed(url, fetchImpl = fetch, limitMs = 60_000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), limitMs);
+  let reader;
   try {
-    const answer = await fetchImpl(url, { headers: { range: "bytes=0-0" }, signal: AbortSignal.timeout(60_000) });
-    try {
-      await answer.body?.cancel?.();
-    } catch {}
-    return answer.status === 200 || answer.status === 206;
+    const answer = await fetchImpl(url, { headers: { range: "bytes=0-0" }, signal: controller.signal });
+    reader = answer.body?.getReader?.();
+    if (answer.status !== 200 && answer.status !== 206) return false;
+    if (!reader) return false;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return false;
+      if (value?.byteLength > 0) return true;
+    }
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
+    try {
+      await reader?.cancel();
+    } catch {}
   }
 }
 

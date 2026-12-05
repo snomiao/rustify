@@ -9,6 +9,18 @@ with a committed dotenvx-encrypted `.env*.enc` twin: one file of TypeScript
 
 ## State
 
+- **Released natively: 0.4.1, 2026-12-05** (snomiao/dotenvdotenc PR #8, run
+  47520811050, third attempt). `bun add -g dotenvdotenc` gives the binary on
+  all six platforms; the install test against npm passed on each, at 0.8 ms a
+  start on Linux. Installed by hand on Linux x64: `dede --help` takes 13 ms
+  and is answered by the binary. The README now sends the global install to
+  npm; a GitHub install stays TypeScript.
+- **The first two attempts of that release failed in the macOS proof, in the
+  harness.** Attempt 1: in one terminal scene the TypeScript's stderr came
+  back empty. Attempt 2: in another the binary's terminal output did, and
+  `rs/pipe-compat.py` crashed copying `.git/objects/maintenance.lock`, which
+  git 2.56 on the runner had removed meanwhile. Nothing differed in the
+  product. A pull request that hardens the harness is in work.
 - Every command is native on Linux and macOS: `get`, `status`, `diff`,
   `keys`, `keys link`, `dec`, `enc` (with `-y` or without a terminal on
   stdin), `guard`, `health`, `setup`, help and usage errors. Windows hands

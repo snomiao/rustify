@@ -15,7 +15,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { awaitRegistry, describe, missingFrom, packedVersions, packumentUrl, tarballUrl } from "../../templates/npm/await-registry.mjs";
+import { awaitRegistry, describe, missingFrom, packedVersions, packumentUrl, tarballServed, tarballUrl } from "../../templates/npm/await-registry.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../../templates/npm/await-registry.mjs", import.meta.url));
 const PACK = fileURLToPath(new URL("../../templates/npm/pack.mjs", import.meta.url));
@@ -66,7 +66,7 @@ function standIn(listedAt, { servedAt = listedAt, failUntil = 0 } = {}) {
       const tarball = /\/-\/toy-(.+)\.tgz$/.exec(url);
       if (tarball) {
         const served = servedAt[tarball[1]] !== undefined && servedAt[tarball[1]] <= clock;
-        return { ok: served, status: served ? 206 : 404, body: { cancel: async () => {} } };
+        return served ? new Response("x", { status: 206 }) : new Response("", { status: 404 });
       }
       const listed = Object.entries(listedAt).filter(([, at]) => at <= clock);
       if (!listed.length) return { ok: false, status: 404, json: async () => ({ error: "not found" }) };
@@ -166,6 +166,84 @@ test("listed is not served: a build whose tarball still answers 404 is waited fo
   assert.equal(tarballs.filter((v) => v === "1.2.3-linux-x64").length, 21);
   assert.equal(tarballs.filter((v) => v === "1.2.3-win32-x64").length, 1);
   assert.equal(tarballs.filter((v) => v === "1.2.3").length, 1);
+});
+
+// The headers are not the file. Each of these answers 206 (or 200) at once;
+// only the one that sends a byte is served.
+async function withTarballServer(handler, body) {
+  const sockets = new Set();
+  const server = http.createServer(handler);
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    return await body(`http://127.0.0.1:${server.address().port}/toy/-/toy-1.2.3.tgz`);
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test("a tarball is served when its first byte arrives: 206 for the one byte asked for, or 200 with the file", async () => {
+  await withTarballServer(
+    (req, res) => {
+      res.writeHead(206, { "content-range": "bytes 0-0/100", "content-length": "1" });
+      res.end("x");
+    },
+    async (url) => assert.equal(await tarballServed(url), true),
+  );
+  await withTarballServer(
+    (req, res) => {
+      res.writeHead(200, { "content-type": "application/octet-stream" });
+      res.end("the whole file");
+    },
+    async (url) => assert.equal(await tarballServed(url), true),
+  );
+});
+
+test("headers without the byte are not a served tarball: a stall is waited out to the limit", async () => {
+  await withTarballServer(
+    (req, res) => {
+      res.writeHead(206, { "content-range": "bytes 0-0/100", "content-length": "1" });
+      res.flushHeaders();
+    },
+    async (url) => {
+      const started = Date.now();
+      assert.equal(await tarballServed(url, fetch, 300), false);
+      const took = Date.now() - started;
+      assert.ok(took >= 250 && took < 5000, `took ${took} ms`);
+    },
+  );
+});
+
+test("an answer that ends empty, breaks off, or is not 200 or 206 is not a served tarball", async () => {
+  for (const status of [200, 206]) {
+    await withTarballServer(
+      (req, res) => {
+        res.writeHead(status, { "content-length": "0" });
+        res.end();
+      },
+      async (url) => assert.equal(await tarballServed(url), false, `empty ${status}`),
+    );
+  }
+  await withTarballServer(
+    (req, res) => {
+      res.writeHead(206, { "content-range": "bytes 0-0/100", "content-length": "1" });
+      res.flushHeaders();
+      setTimeout(() => res.destroy(), 50);
+    },
+    async (url) => assert.equal(await tarballServed(url), false, "cut before the byte"),
+  );
+  await withTarballServer(
+    (req, res) => {
+      res.writeHead(404);
+      res.end("not found");
+    },
+    async (url) => assert.equal(await tarballServed(url), false, "404 with a body"),
+  );
+  assert.equal(await tarballServed("http://127.0.0.1:1/nothing-listens-here.tgz"), false);
 });
 
 test("with tarballs off, listed is enough", async () => {

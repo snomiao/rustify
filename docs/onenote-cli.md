@@ -9,6 +9,12 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
 
 ## State
 
+- **Released natively: 0.2.1, 2026-12-05** (snomiao/onenote-cli PR #7, run
+  47516559733). `bun i -g onenote-cli` gives the binary on all six platforms;
+  the install test against npm passed on each. Installed by hand on Linux
+  x64: the first run takes 56 ms through the launcher, then `onenote auth
+  setup` takes 11 ms and nothing is handed back; `onenote --help` is handed
+  back and works.
 - Native: `onenote search <query>` from the local index, on Linux and
   macOS, and `onenote auth setup` on every platform. Everything else is
   handed to `src/index.ts` before anything is printed.
