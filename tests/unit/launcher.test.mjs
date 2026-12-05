@@ -1333,9 +1333,13 @@ test("on Linux and macOS a binary without the permission to run is copied, with 
     assert.notEqual(inode(files.tool), inode(c.source), "a copy: the package's file is not changed");
     assert.equal(fs.statSync(files.tool).mode & 0o777, 0o755);
     assert.equal(fs.statSync(c.source).mode & 0o777, 0o644);
+    // Where it has to be a copy (here; or a cache on another disk than the
+    // package), the commands of one binary share one.
+    assert.equal(inode(files["tool-alias"]), inode(files.tool), "one copy for the two commands");
     // A file that is there, looks current, and cannot be started.
-    fs.chmodSync(files.tool, 0o644);
-    assert.deepEqual(Object.keys(c.ensure(false)), ["tool-alias"]);
+    fs.rmSync(files["tool-alias"]);
+    fs.writeFileSync(files["tool-alias"], fs.readFileSync(c.source), { mode: 0o644 });
+    assert.deepEqual(Object.keys(c.ensure(false)), ["tool"]);
   } finally {
     fs.rmSync(c.tmp, { recursive: true, force: true });
   }

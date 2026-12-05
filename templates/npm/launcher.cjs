@@ -62,11 +62,12 @@
 //   that is not a plain npm one gives no commands directory.
 //
 //   1. What goes there. Linux and macOS (pnpm): a hard link to the platform
-//      package's binary; a copy where that cannot be made, or where the link
-//      could not be started (no execute permission). Windows: a copy, never
-//      a hard link to the package's file, because Windows locks a running
-//      file under every name it has; a second command of the same binary is
-//      a hard link to the first one's copy, inside the commands directory.
+//      package's binary; a copy where that cannot be made (another disk), or
+//      where the link could not be started (no execute permission). Windows:
+//      a copy, never a hard link to the package's file, because Windows
+//      locks a running file under every name it has. Where it is a copy,
+//      the commands of one binary share it: the next one is a hard link to
+//      the copy that is there, inside the commands directory.
 //      A file is put in place under a temporary name and renamed. One that
 //      is there already is kept when it has the size of the package's and is
 //      not older; on Windows also when it cannot be replaced because it is
@@ -916,13 +917,16 @@ function current(src, copy) {
 
 // Put `src` at `dest` in one step, as a hard link where the filesystem
 // allows (and `link` does) and as a copy otherwise. A link that cannot be
-// started, for want of the permission, is no use: then a copy too.
-function place(src, dest, link = true) {
+// started, for want of the permission, is no use: then a copy too. `twin`,
+// when given, is a file with the same content that may be linked to where
+// `src` may not or cannot be: a copy that is there already.
+function place(src, dest, link = true, twin = null) {
   const tmp = `${dest}.${process.pid}.tmp`;
   let linked = false;
-  if (link) {
+  for (const from of [link ? src : null, twin]) {
+    if (!from || linked) continue;
     try {
-      fs.linkSync(src, tmp);
+      fs.linkSync(from, tmp);
       linked = process.platform === "win32" || (fs.statSync(tmp).mode & 0o111) !== 0;
       if (!linked) fs.unlinkSync(tmp);
     } catch {}
@@ -988,18 +992,18 @@ function ensureCommands({ base, dir, name, root, bins, commands, sourceOf, windo
       const src = sourceOf(command);
       const dest = path.join(dir, command + exe);
       if (!current(src, dest)) {
-        // Windows locks a running file under every name it has, so the
-        // package's file gets no second name there: a copy. Another command
-        // of the same binary that is here already may lend its file a name.
-        const twin = windows
-          ? Object.keys(bins)
-              .filter((other) => other !== command && bins[other] === bins[command])
-              .map((other) => path.join(dir, other + exe))
-              .find((file) => current(src, file))
-          : null;
+        // A hard link to the package's file, except on Windows, which locks
+        // a running file under every name it has: there the package's file
+        // gets no name here. Where it has to be a copy (Windows; a cache on
+        // another disk than the package), another command of the same binary
+        // that is here already lends its file a second name: one copy for
+        // all of them.
+        const twin = Object.keys(bins)
+          .filter((other) => other !== command && bins[other] === bins[command])
+          .map((other) => path.join(dir, other + exe))
+          .find((file) => current(src, file));
         try {
-          if (twin) place(twin, dest);
-          else place(src, dest, !windows);
+          place(src, dest, !windows, twin);
         } catch (err) {
           // It is running, and Windows will not have it replaced: the same
           // build's copy, when it has the same size.
