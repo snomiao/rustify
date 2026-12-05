@@ -753,14 +753,30 @@ test("a rewritten script is a short cut to the binary, with the root variable se
 
   const ownCmd = pnpmCmd("../x/rustify/tool", "C:\\np");
   const cmd = pnpmScript("cmd", { ...parts, binary: "C:\\100%\\tool.exe", root: "C:\\100%", original: ownCmd });
-  assert.ok(cmd.startsWith("@REM pnpm's command, with a short cut in front"), cmd);
+  // cmd.exe opens a batch file anew for every command, at the place it had
+  // reached. The one that started the launcher is in the middle of pnpm's
+  // script, at its end at the latest, and goes on from there in this one:
+  // nothing but empty lines up to there, and there the end.
+  const first = "@GOTO cut_rustify\r\n";
+  const end = Buffer.byteLength(ownCmd);
+  assert.ok(cmd.startsWith(first), cmd);
+  assert.match(cmd.slice(first.length, end), /^[ \r\n]+$/, "nothing between the first line and where pnpm's script ended");
+  assert.ok(cmd.slice(end).startsWith("@EXIT /B\r\n:cut_rustify\r\n@REM pnpm's command, with a short cut in front"), cmd.slice(end));
   assert.ok(
-    cmd.endsWith(`@REM ${PNPM_MARK}/s/l\r\n@IF NOT EXIST "C:\\100%%\\tool.exe" GOTO rustify_original\r\n@SETLOCAL\r\n@SET "PKG_ROOT=C:\\100%%"\r\n@"C:\\100%%\\tool.exe" %*\r\n@EXIT /B\r\n:rustify_original\r\n${ownCmd}`),
+    cmd.endsWith(`@REM ${PNPM_MARK}/s/l\r\n@IF NOT EXIST "C:\\100%%\\tool.exe" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=C:\\100%%"\r\n@"C:\\100%%\\tool.exe" %*\r\n@EXIT /B\r\n:own_rustify\r\n${ownCmd}`),
     cmd,
   );
   // No line of the short cut is echoed or changes the echo setting, and %* is outside any parentheses.
-  const front = cmd.slice(0, cmd.indexOf(":rustify_original")).split("\r\n").filter(Boolean);
+  const front = cmd.slice(0, cmd.indexOf(":own_rustify")).split("\r\n").filter((line) => line.trim() && !line.startsWith(":"));
   assert.ok(front.every((line) => line.startsWith("@")) && !/ECHO/i.test(front.join("")) && !/[()]/.test(front.join("")), front.join("\n"));
+  // The end is where the old script's was, to the byte, whatever its length
+  // (a path outside ASCII counts by its bytes), and not before the first line's.
+  for (const original of ["", "x", "@bun x %*\r\n", `${ownCmd} `, ownCmd.replace("np", "ñþ→")]) {
+    const text = Buffer.from(pnpmScript("cmd", { ...parts, original }));
+    const at = Math.max(Buffer.byteLength(original), first.length);
+    assert.equal(text.subarray(at, at + 10).toString(), "@EXIT /B\r\n", JSON.stringify(original.slice(0, 20)));
+    assert.match(text.subarray(first.length, at).toString(), /^[ \r\n]*$/);
+  }
 
   const ownPs1 = pnpmPs1("../x/rustify/tool", "/np");
   const ps1 = pnpmScript("ps1", { ...parts, original: ownPs1 });
@@ -772,12 +788,12 @@ test("a rewritten script is a short cut to the binary, with the root variable se
   assert.ok(ps1.endsWith(`  exit $rustify_ret\n}\n${ownPs1.replace("#!/usr/bin/env pwsh\n", "")}`), ps1);
 
   // npm's scripts on Windows get the same, under npm's name.
-  assert.match(pnpmScript("cmd", { ...parts, original: ownCmd, manager: "npm" }), /^@REM npm's command, with a short cut in front/);
+  assert.match(pnpmScript("cmd", { ...parts, original: ownCmd, manager: "npm" }), /\r\n:cut_rustify\r\n@REM npm's command, with a short cut in front/);
   // Rewritten scripts are not taken for the package manager's own again.
   for (const [format, text] of [["sh", sh], ["cmd", cmd], ["ps1", ps1]]) assert.equal(pnpmScriptTarget(text, path.resolve("/pnpm-home/bin"), format), null, format);
   // With nothing to go on with, a missing binary is said, not passed over.
   assert.ok(pnpmScript("sh", parts).endsWith(`fi\necho '/s/it'\\''s/tool is missing. Install the package again.' >&2\nexit 127\n`));
-  assert.ok(pnpmScript("cmd", parts).endsWith(":rustify_original\r\n@ECHO /s/it's/tool is missing. Install the package again. 1>&2\r\n@EXIT /B 127\r\n"));
+  assert.ok(pnpmScript("cmd", parts).endsWith(":own_rustify\r\n@ECHO /s/it's/tool is missing. Install the package again. 1>&2\r\n@EXIT /B 127\r\n"));
   assert.ok(pnpmScript("ps1", parts).endsWith("}\n[Console]::Error.WriteLine('/s/it''s/tool is missing. Install the package again.')\nexit 127\n"));
 });
 
@@ -861,8 +877,9 @@ for (const layout of ["11", "10"]) {
           const cmd = fs.readFileSync(`${p.shims[command]}.cmd`, "utf8");
           const ps1 = fs.readFileSync(`${p.shims[command]}.ps1`, "utf8");
           if (windows) {
-            assert.ok(cmd.includes(`@IF NOT EXIST "${file}" GOTO rustify_original\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${p.root}"\r\n@"${file}" %*\r\n@EXIT /B\r\n:rustify_original\r\n`), cmd);
-            assert.ok(cmd.endsWith(`:rustify_original\r\n${before[`${command}.cmd`]}`), "pnpm's own .cmd goes on below");
+            assert.ok(cmd.includes(`@IF NOT EXIST "${file}" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${p.root}"\r\n@"${file}" %*\r\n@EXIT /B\r\n:own_rustify\r\n`), cmd);
+            assert.ok(cmd.endsWith(`:own_rustify\r\n${before[`${command}.cmd`]}`), "pnpm's own .cmd goes on below");
+            assert.equal(Buffer.from(cmd).subarray(Buffer.byteLength(before[`${command}.cmd`])).toString().slice(0, 10), "@EXIT /B\r\n", "and a cmd.exe that was running pnpm's .cmd finds the end where that script's was");
             assert.ok(ps1.includes(`      & '${file}' $args\n`) && ps1.includes(`if (Test-Path -LiteralPath '${file}' -PathType Leaf) {`), ps1);
             assert.ok(ps1.endsWith(before[`${command}.ps1`].replace("#!/usr/bin/env pwsh\n", "")));
           } else {
@@ -1099,7 +1116,10 @@ test("under pnpm on Windows, the first run copies the binary to the commands dir
     for (const which of ["first", "second"]) {
       const result = run("tool");
       assert.equal(result.status, 0, `the ${which} run: ${result.error || ""}${result.stderr}`);
-      assert.match(result.stdout, /^OWN=mine\r?$/m, `the ${which} run reached the binary`);
+      // Once: the cmd.exe that runs pnpm's .cmd goes on in the file the
+      // launcher wrote in its place, and must find nothing more to do there.
+      assert.equal(result.stdout.match(/^OWN=mine\r?$/gm)?.length, 1, `the ${which} run reached the binary, once:\n${result.stdout}`);
+      assert.equal(result.stderr, "", `and cmd.exe had nothing to say after the ${which} run`);
       assert.equal(fullPath(/^PKG_ROOT=(.*?)\r?$/m.exec(result.stdout)?.[1]), fs.realpathSync.native(p.root));
       const cmd = fs.readFileSync(`${p.shims.tool}.cmd`, "utf8");
       assert.equal(started(cmd, /^@"(.+)" %\*\r?$/m), fold(file("tool")), `after the ${which} run, pnpm's .cmd starts the command's file:\n${cmd}`);
@@ -1548,9 +1568,9 @@ test("retargetNpmTo gives npm's three shims of this launcher the short cut to a 
     const undo = [];
     assert.equal(retargetNpmTo(prefix, "toy", launcherPath, { ...to, undo }), true);
     const cmd = fs.readFileSync(files.cmd, "utf8");
-    assert.ok(cmd.startsWith("@REM npm's command, with a short cut in front"), cmd);
-    assert.ok(cmd.includes(`@IF NOT EXIST "${native.split("%").join("%%")}" GOTO rustify_original\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${to.root}"\r\n@"${native.split("%").join("%%")}" %*\r\n@EXIT /B\r\n:rustify_original\r\n`), cmd);
-    assert.ok(cmd.endsWith(`:rustify_original\r\n${local.cmd}`), "npm's own .cmd goes on below the short cut");
+    assert.ok(cmd.startsWith("@GOTO cut_rustify\r\n") && cmd.includes("\r\n:cut_rustify\r\n@REM npm's command, with a short cut in front"), cmd);
+    assert.ok(cmd.includes(`@IF NOT EXIST "${native.split("%").join("%%")}" GOTO own_rustify\r\n@SETLOCAL\r\n@SET "PKG_ROOT=${to.root}"\r\n@"${native.split("%").join("%%")}" %*\r\n@EXIT /B\r\n:own_rustify\r\n`), cmd);
+    assert.ok(cmd.endsWith(`:own_rustify\r\n${local.cmd}`), "npm's own .cmd goes on below the short cut");
     const ps1 = fs.readFileSync(files.ps1, "utf8");
     assert.ok(ps1.includes(`      & '${native}' $args\n`) && ps1.endsWith(local.ps1.replace("#!/usr/bin/env pwsh\n", "")), ps1);
     const sh = fs.readFileSync(files.sh, "utf8");
@@ -1598,7 +1618,8 @@ test("under npm on Windows, the first run moves the native copy out of the packa
     for (const which of ["first", "second"]) {
       const result = run();
       assert.equal(result.status, 0, `the ${which} run: ${result.error || ""}${result.stderr}`);
-      assert.match(result.stdout, /^OWN=mine\r?$/m, `the ${which} run reached the binary`);
+      assert.equal(result.stdout.match(/^OWN=mine\r?$/gm)?.length, 1, `the ${which} run reached the binary, once:\n${result.stdout}`);
+      assert.equal(result.stderr, "", `and cmd.exe had nothing to say after the ${which} run`);
       assert.equal(fullPath(/^PKG_ROOT=(.*?)\r?$/m.exec(result.stdout)?.[1]), pkg.root, "which is told where the package is, by the launcher and then by the script");
       assert.equal(started()?.toLowerCase(), copy.toLowerCase(), `after the ${which} run npm's .cmd starts the copy in the commands directory`);
     }

@@ -469,6 +469,15 @@ function check(installer, registry) {
   if (second.code !== runCode || !second.text.includes(expect)) {
     return bad(`${installer}: second run exited ${second.code}. Output:\n${second.text}`);
   }
+  // The first run rewrites the script that started it. cmd.exe, which reads a
+  // batch file one command at a time, goes on in the new file where it had
+  // got to in the old one: the command must not be started a second time
+  // there, and cmd.exe must find nothing it cannot read.
+  if (second.stdout && first.stdout === second.stdout + second.stdout) {
+    bad(`${installer}: the first run printed everything twice: the command was started again after the launcher had rewired it. Output:\n${first.text}`);
+  } else if (isWindows && /is not recognized as an internal or external command|was unexpected at this time/.test(first.stderr) && !/is not recognized as an internal or external command|was unexpected at this time/.test(second.stderr)) {
+    bad(`${installer}: after the first run cmd.exe went on in the script the launcher had rewritten, and could not read it:\n${first.stderr}`);
+  }
   // Binaries the package ships without a command must have arrived as well.
   for (const extra of (plan.extra || {})[hostKey] || []) {
     try {

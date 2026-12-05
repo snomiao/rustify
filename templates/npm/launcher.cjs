@@ -90,7 +90,11 @@
 //      launcher, and the launcher puts the file back. So a commands
 //      directory that was deleted, with the rest of a cache, costs one slow
 //      start. pnpm's `# cmd-shim-target=` line is taken out, as in v4, so
-//      that pnpm writes its script again on the next install. A .bunx has
+//      that pnpm writes its script again on the next install. A .cmd is
+//      rewritten while a cmd.exe is in the middle of it, and cmd.exe opens a
+//      batch file anew for every command, at the place it had reached: so
+//      the new file holds only a jump and empty lines up to the length of
+//      the old one, then an end, and the short cut after that. A .bunx has
 //      no such way back: if the commands directory is deleted, a command
 //      installed with bun on Windows fails until the package is installed
 //      again, which makes bun write its .bunx anew.
@@ -630,19 +634,30 @@ function pnpmScript(format, { binary, rootName, root, launcher, original, manage
     );
   }
   if (format === "cmd") {
+    // cmd.exe reads a batch file one command at a time, and opens the file
+    // anew for each, at the place it had reached. The cmd.exe that started
+    // this launcher is in the middle of the script as it was, and goes on in
+    // this one from that place: the old file's end at the latest. So up to
+    // there this script holds nothing but its first line and empty ones, and
+    // then ends, with the exit code of the command that just ran. (npm's own
+    // script has left batch mode before it starts anything; pnpm's has not.)
+    const head = "@GOTO cut_rustify\r\n";
+    const space = Math.max(0, Buffer.byteLength(typeof original === "string" ? original : "", "utf8") - Buffer.byteLength(head));
     // Each line with its own @: the echo setting stays as it is for the
     // script below. %* stays outside any parentheses, where an argument with
     // one would end them.
     return (
       [
+        `${head}${" ".repeat(space % 2)}${"\r\n".repeat(space >> 1)}@EXIT /B`,
+        ":cut_rustify",
         ...note.map((l) => `@REM ${l}`),
         `@REM ${PNPM_MARK}${cmdText(forward(launcher))}`,
-        `@IF NOT EXIST "${cmdText(binary)}" GOTO rustify_original`,
+        `@IF NOT EXIST "${cmdText(binary)}" GOTO own_rustify`,
         "@SETLOCAL",
         `@SET "${rootName}=${cmdText(root)}"`,
         `@"${cmdText(binary)}" %*`,
         "@EXIT /B",
-        ":rustify_original",
+        ":own_rustify",
         "",
       ].join("\r\n") + (rest.trim() ? rest : `@ECHO ${cmdText(missing)} 1>&2\r\n@EXIT /B 127\r\n`)
     );
