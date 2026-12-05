@@ -180,6 +180,7 @@ jobs:
           test "$(grep -c "already published" again.log)" = 7
       - name: Install from that registry and run
         run: |
+          node templates/npm/await-registry.mjs --dist npm-dist --registry "$REGISTRY" --timeout 60
           node templates/npm/smoke.mjs --dist npm-dist --run "toy --version" --registry "$REGISTRY" \
             --also "legacy hello => js cli: hello" --also "[handback] toy js handed back => js cli: js handed back" \
             --also "[native] toy answer => toy answers natively"
