@@ -106,12 +106,19 @@ keeps working through the launcher. The `.bunx` layout is bun-internal, so the
 Windows smoke test in CI is what notices if bun changes it.
 
 A `.bunx` names its target by a path from bun's own directory (the parent of
-the shim's), and bun's shim joins the two and starts the file (read in bun's
-shim source, and seen with bun 1.4.5 on Windows Server 2025 x64 and Windows 11
-arm64: a target with `..` in it, leading into the cache, is started). So the
-copy in the commands directory can be named wherever it is on the same drive.
-There is no such path to another drive: the copy then stays beside the
-launcher, as in v4.
+the shim's), and bun's shim joins the two as text, to its own directory as it
+was started, and starts the file (read in bun's shim source). Windows takes
+`..` off such a path by the letters before it follows a link, so a target
+that goes up from bun's directory leads elsewhere once that directory is
+reached through a link (a junction for `.bun`, a project worked on through
+one, a SUBST drive). The launcher therefore names only a file below bun's
+directory: under bun the [commands directory](#the-commands-directory) is
+`<shim directory>\.rustify\<package>\bin\<version>\commands-<hash>\`,
+beside bun's shims (`<BUN_INSTALL>\bin\.rustify\…`, a project's
+`node_modules\.bin\.rustify\…`), never the user's cache. It lives as long as
+the shims do, bun does not touch it on an upgrade, and no cleared cache can
+take it away from a `.bunx` that names it. Where no such path is, the copy
+stays beside the launcher, as in v4.
 
 npm's three shims are not replaced but given a short cut in front, as pnpm's
 scripts are (see [Under pnpm](#under-pnpm)): where the copy is there, set the
@@ -131,9 +138,14 @@ to:
     package-root      the record: the package's directory, as UTF-8 text
 ```
 
-- `<cache>` is the first of `$RUSTIFY_CACHE_DIR`, `$XDG_CACHE_HOME`,
-  `$HOME/.cache` and, on Windows, `%USERPROFILE%\.cache` and `%LOCALAPPDATA%`
-  that is set to an absolute path. That is where agent-yes keeps the Rust
+- `<cache>` is the first of `$RUSTIFY_CACHE_DIR`, `$XDG_CACHE_HOME` and
+  `$HOME/.cache` that is set to an absolute path; on Windows the first of
+  `%RUSTIFY_CACHE_DIR%`, `%XDG_CACHE_HOME%`, `%USERPROFILE%\.cache`,
+  `%LOCALAPPDATA%` and only then `%HOME%\.cache` (Windows sets no `HOME`:
+  Git for Windows, MSYS2 and Cygwin set their own, in a domain often a network
+  drive, and the shell of the first run must not decide where commands are
+  kept). Under bun on Windows the commands directory is beside bun's shims
+  instead (see above). That is where agent-yes keeps the Rust
   binaries it downloads, and the layout is the one its own launcher uses
   (agent-yes#627), so the project can move to this launcher and keep its
   layout. (Its `gcOldBinaryDirs` removes whole directories of lower versions
@@ -150,7 +162,7 @@ Who uses it:
 | | bun | npm | pnpm |
 |---|---|---|---|
 | Linux, macOS | no: the hard link inside the package, as before | no: the same | yes: a hard link to the store's binary, under each command's name |
-| Windows | yes, for a binary that finds its package from there (below); else the copy beside the launcher, as in v4 | yes: a copy | yes: a copy |
+| Windows | yes, beside bun's shims (not in the cache), for a binary that finds its package from there (below); else the copy beside the launcher, as in v4 | yes: a copy | yes: a copy |
 
 On Linux and macOS a running binary is in the way of nothing, so bun and npm
 keep the hard link inside the package and no commands directory is made.
@@ -191,12 +203,22 @@ had, a running file inside the package.
 starts with the short cut and goes on with what the package manager wrote. So
 a commands directory that was deleted with the rest of a cache costs one
 start through the launcher, which puts the file back. A `.bunx` has no such
-way back: see [Known limits](#known-limits).
+way back, which is why bun's commands are not kept in the cache.
+
+**When a file cannot be put there this once** (on Windows a virus scanner
+holds a new `.exe` for a moment), the copy and the rename are tried again for
+up to a second and a quarter. Where it still fails, the platform package's
+binary runs this time and the shims stay as they are, so that the next run
+tries again; the install does not go to v4's layout for good.
 
 **When it is not used.** No `<cache>` to be had, a directory that cannot be
 made or written, on Linux and macOS a directory on the way that belongs to
-another user or that everyone may write to, a file there that does not start,
-or `RUSTIFY_NO_LINK=1`: the launcher then does what v4 did. Where a file does
+another user or that everyone may write to (and where the cache is not there
+yet, a directory to make it in that is neither the user's nor root's: run as
+root with another user's `HOME`, the launcher makes no `~/.cache` for them), a
+file there that does not start, or `RUSTIFY_NO_LINK=1`: the launcher then
+does what v4 did. On Windows a file that is already there is taken for the
+command only when it holds the binary's bytes. Where a file does
 not start, the shims and scripts that this run rewrote are put back first.
 
 **What is removed.** When the launcher makes its commands directory it looks
@@ -253,9 +275,17 @@ Windows. On its first run it does this instead:
    `.ps1` and sh script; on Linux and macOS the sh script): where the
    command's file is there, set the package's root variable (`rootEnv`,
    `RUSTIFY_PACKAGE_ROOT` by default) and start it; otherwise go on with the
-   script as pnpm wrote it, which starts the launcher. The `.ps1` puts the
-   variable back afterwards, as pnpm's does with what it sets. Each file is
-   written under a temporary name and renamed into place.
+   script as pnpm wrote it, which starts the launcher. On Linux and macOS a
+   command named as its binary gets a second way, as launcher v4 wrote it:
+   where the file in the commands directory is not there for whoever runs it
+   (another user, another `HOME`, an image copied without `~/.cache`), the
+   platform package's binary in pnpm's store, which needs no runtime. The
+   `.ps1` puts the variable back afterwards, as pnpm's does with what it
+   sets. Each file is written under a temporary name and renamed into place.
+   A script that was rewritten before is written anew when the file its
+   short cut names is gone and this run's commands directory is elsewhere,
+   so that a command named otherwise than its binary does not run through
+   the launcher for good.
 5. It starts the command's file.
 
 pnpm's scripts also set `NODE_PATH`, in a form that changed in every pnpm
@@ -288,20 +318,50 @@ in the commands directory carries the command's name, so the script starts it
 like any other, and the binary sees that name as its `argv[0]`.
 
 **A `.cmd` is rewritten while cmd.exe is in the middle of it.** cmd.exe opens
-a batch file anew for every command, at the place it had reached. pnpm's
-`.cmd` is still in batch mode when it starts the launcher (npm's has left it),
-so the cmd.exe that started the launcher goes on in the new file from the old
-file's offset. The rewritten `.cmd` therefore holds nothing but a jump and
-empty lines up to the length of the script it replaces, then an end with the
-exit code of the command that just ran (`@EXIT /B %ERRORLEVEL%`: after a bare
-`EXIT /B`, `cmd /c` returned 0 whatever the command's exit code, seen on
-Windows Server 2025), and the short cut after that. A `.cmd` and a `.ps1` are
-not read as UTF-8 (the console's code page, and the system's), so they look
-for the binary and the package by a path from the script's own directory
-first and by the path in full second, and take the short cut by the first way
-that finds both: below a user directory with a name outside ASCII the full
-path is another path to them. The Windows unit test runs below a directory
-named `王 ünï`.
+a batch file anew for every command, at the byte it had reached, and reads on
+in whatever the file holds by then. Two things follow.
+
+- pnpm's `.cmd` is still in batch mode when it starts the launcher (npm's has
+  left it), so the cmd.exe that started the launcher goes on in the new file
+  from the old file's offset. The rewritten `.cmd` therefore holds nothing
+  but a jump and empty lines up to the length of the script it replaces and
+  512 bytes more (an older version's script was that much longer, by the
+  version numbers in its paths), then an end with the exit code of the
+  command that just ran (`@EXIT /B %ERRORLEVEL%`: after a bare `EXIT /B`,
+  `cmd /c` returned 0 whatever the command's exit code, seen on Windows
+  Server 2025), and the short cut after that.
+- The short cut leaves the batch file before it starts the binary, as npm's
+  own shim does (`GOTO #_undefined_# 2>NUL || TITLE %COMSPEC% & "<binary>" %*`,
+  all on one line, which cmd.exe has read before it runs any of it). So the
+  cmd.exe that waits for a long-running command never reads the file again:
+  by the time the command ends, an upgrade and the new version's first run
+  may have written another version's script there, and cmd.exe would have
+  gone on in the middle of a line of it and started the command a second
+  time. (Launcher v4's two-line `.cmd` stayed in batch mode; its version did
+  not show in it.) The root variable has to be set before that, and nothing
+  puts it back: in an interactive command prompt it stays set once the
+  command has ended. So the `.cmd` sets it only for a binary that needs it,
+  one whose helper cannot read the record of its commands directory
+  (helper v5 or v6: every ported project today).
+
+A `.cmd` and a `.ps1` are not read as UTF-8 (the console's code page, and the
+system's), and Windows takes `..` off a path by the letters before it follows
+a link. So they name the binary and the package, in this order: from the
+script's own directory where that goes up no further than the package
+manager's own script does to reach the launcher (what that script trusts,
+this one does); by `%USERPROFILE%` or `%LOCALAPPDATA%`, read when the script
+runs, where the cache was found by that variable (the default: no letter
+outside ASCII and no `..` in the script, and each user of one install gets
+the file from their own cache); and otherwise by the path in full. A `.ps1`
+holds every character outside printable ASCII as `[char]0x…`: Windows
+PowerShell 5.1 reads a `.ps1` without a byte order mark in the system's code
+page, where the second byte of many letters is a typographic quote (ł is
+`C5 82` in UTF-8, and `82` is `‚` in code pages 1250 to 1258), and
+PowerShell ends a text at such a quote. The `.ps1` uses cmdlets and
+variables only, no method of a .NET type, which PowerShell refuses where
+scripts are held to its constrained language. Where a path is read wrongly
+the script finds no file, and the launcher starts. The Windows unit test runs
+below a directory named `王 ünï łт`, and through a junction to npm's prefix.
 
 **Without a commands directory** (no cache to be had, or one that cannot be
 used) the launcher does what v4 did: the scripts start the platform
@@ -979,10 +1039,16 @@ and macOS arm64 no upgrade left more behind with a command running than
 without, and none took longer.
 
 After the upgrade the job removes the cache and starts every command that
-runs from it (run 47534117961). Behind npm's and pnpm's scripts the command
-works at once and its file is back, on Windows and, for pnpm, on Linux and
-macOS. Under bun on Windows it fails until the package is installed again
-(see [Known limits](#known-limits)).
+runs from outside the package manager's tree (run 47534117961). Behind npm's
+and pnpm's scripts the command works at once and its file is back, on
+Windows and, for pnpm, on Linux and macOS. Under bun on Windows it failed
+there until the package was installed again (`error: bin executable does
+not exist on disk`, exit code 255), so the launcher now keeps the commands
+bun starts beside bun's shims, where no cleared cache reaches them, and the
+job fails when a command does not work with the cache cleared. The job's two
+versions (1.9.9 and 1.10.10) differ in length, and it keeps the output and
+exit code of the long-running command: it fails when that command stopped
+during the upgrade, or did not end once and with nothing said afterwards.
 
 Before that, `tests/e2e/upgrade.mjs` was run by hand on real machines, with
 v4 and without those checks: on Windows 11 x64 with bun 1.4.2 and npm, on a
@@ -1020,16 +1086,21 @@ Not verified:
   version's directory on upgrade, which a running `.exe` there could block
   with v4, and with v5 the binary no longer runs from pnpm's store)
 - a bun older than 1.4.5 on Windows with a `.bunx` that names a file in the
-  commands directory (a path with `..` from bun's directory)
-- the commands directory on a console code page with two-byte characters,
-  and a command script reached through a link (the node directory of
-  nvm-windows): both are handled by the two ways a rewritten `.cmd` and
-  `.ps1` look for the binary, by reasoning only
+  commands directory beside its shims
+- bun's `.bunx` started through a junction or a SUBST drive: the path it
+  names goes down from bun's directory, so it leads to the same file by
+  reasoning; not run
+- the commands directory on a console code page with two-byte characters
+  (the scripts hold ASCII only), and Windows PowerShell 5.1 on a system code
+  page other than the runners' (the `.ps1` holds ASCII only); a command
+  script reached through a junction is run in the Windows unit test, the
+  nvm-windows layout itself is not
+- Windows PowerShell in constrained language mode
 - on macOS, a commands directory on another volume than pnpm's store (a
   copy in place of a hard link)
-- Ctrl+C in a command started through a rewritten `.cmd`: it runs in batch
-  mode, as v4's rewritten `.cmd` and pnpm's own do, so cmd.exe may ask
-  `Terminate batch job (Y/N)?` afterwards, which npm's own shim avoids
+- Ctrl+C in a command started through a rewritten `.cmd`: it has left batch
+  mode, as npm's own shim does, so cmd.exe should not ask
+  `Terminate batch job (Y/N)?` afterwards; not tried by hand
 - a real project's JavaScript started by the launcher where there is no
   binary: the toy's is
 - pnpm's `prefer-symlinked-executables` and `node-linker=hoisted` (the
@@ -1061,14 +1132,32 @@ Not verified:
   The scripts of npm and pnpm then start the launcher once more, which puts
   the file back (seen on Windows with npm and pnpm, and with pnpm on Linux
   and macOS, in CI's `upgrade` job). bun's `.bunx` on Windows has no such
-  way back: it names the file and nothing else, so a command installed with
-  bun on Windows whose commands directory was deleted fails with
-  `error: bin executable does not exist on disk`, exit code 255, until the
-  package is installed again: `bun i -g <package>`, of the same version too,
-  writes the `.bunx` anew, and the next run puts the file back (bun 1.4.5 on
-  Windows Server 2025 x64 and Windows 11 arm64, the same job). This is the
-  price of keeping no running file inside the package under bun; a project
-  pays it only once its binary carries helper v7.
+  way back, so the commands bun starts there are kept beside bun's shims
+  (`<BUN_INSTALL>\bin\.rustify`), not in the cache. Deleting that
+  directory by hand leaves such a command failing with `error: bin
+  executable does not exist on disk` until the package is installed again.
+- On Windows the `.cmd` of a binary with helper v5 or v6 sets the root
+  variable before it leaves the batch file, and nothing can put it back: in
+  an interactive command prompt the variable stays set to the package's
+  directory after the command has ended. The next command of the same
+  package sets it again; another install of that package started otherwise
+  in that prompt (v4's copy, the platform package's binary run by hand) sees
+  it. A binary with helper v7 needs no variable and gets none.
+- The path a command runs from (`current_exe()`) is the file in the commands
+  directory on Windows and under pnpm: it carries the version, and goes when
+  the cache is cleared or the old version's directory is removed after an
+  upgrade. A binary must not store its own path for later (a service, an
+  autostart entry, a native-messaging host); it stores the command's name.
+  On Windows a firewall rule by program path is asked for again after each
+  upgrade.
+- Under pnpm a commands directory stays as long as pnpm's store keeps the
+  version its record names: after an upgrade the old version's directory is
+  removed only once the store no longer holds that version (`pnpm store
+  prune`) and a later first run makes a new directory. On Windows that is a
+  copy of the binary per upgraded version until then. On Linux and macOS a
+  command's file is a hard link to the binary in pnpm's store, so `pnpm store
+  prune`, which removes files with one link, keeps that file until the
+  commands directory is gone.
 - Under bun on Windows, a binary with hand-back helper v5 or v6 (every ported
   project today), or with none in a hybrid package, keeps v4's copy inside
   the installed package: bun's shim sets no variable, and such a binary
@@ -1077,7 +1166,8 @@ Not verified:
   bun's cache in place nothing comes of it, and with the cache cleared bun
   leaves the old platform package behind as `node_modules\.old-<hex>` (see
   "Upgrading while a command runs").
-  Copying `templates/rust/js_fallback.rs` v7 into the crate moves it out.
+  Copying `templates/rust/js_fallback.rs` v7 into the crate moves it out, to
+  the commands directory beside bun's shims.
 - A package whose commands stay JavaScript and start a binary themselves
   (`"bins": {}`) runs that binary where the package manager put it, the
   platform package. No launcher is involved, so on Windows a running one is
@@ -1090,10 +1180,18 @@ Not verified:
   directory goes when the next one is made, unless a command in it is still
   running on Windows; then it goes the time after.
 - A rewritten script keeps the path it was given until the package manager
-  writes the script again. Where the cache is somewhere else by then
-  (another `RUSTIFY_CACHE_DIR` or `HOME`) and the old place is gone, the
-  command runs through the launcher every time, which starts it from the new
-  place.
+  writes the script again, with two exceptions: under pnpm on Linux and
+  macOS, a command named as its binary falls back to the binary in pnpm's
+  store, and an sh script whose file is gone is written anew for the cache of
+  whoever runs it. Otherwise, where the cache is somewhere else by then
+  (another `RUSTIFY_CACHE_DIR`) and the old place is gone, the command runs
+  through the launcher every time, which starts it from the new place. On
+  Windows the default (`%USERPROFILE%`) is read when the script runs, so each
+  user gets their own.
+- On Windows nothing checks who may write to a cache that
+  `RUSTIFY_CACHE_DIR` or `XDG_CACHE_HOME` puts outside the user's profile;
+  only a file with the binary's bytes is taken for a command there. Do not
+  point them at a directory that others can write to.
 - On a platform without a native binary, a hybrid package's command starts
   the launcher's runtime and then the JavaScript's on every run: one runtime
   start more than before the native release, and a `preload` of the working

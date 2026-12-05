@@ -214,7 +214,14 @@ everywhere without any change. Under bun on Windows its command then stays
 where launcher v4 put it, a copy inside the installed package, and a command
 that is running there is in the way of an upgrade, since Windows cannot
 delete a running file; the pack log has a note that says so. Copying
-version 7 into the crate is all it takes to move it out. Do not change
+version 7 into the crate is all it takes to move it out: under bun on Windows
+the launcher then keeps the command in a commands directory beside bun's
+shims (`<BUN_INSTALL>\bin\.rustify\…`), which no cleared cache reaches, and
+the `.cmd` of npm and pnpm no longer sets the root variable for it. Wherever
+the command runs from a commands directory (Windows, pnpm), the path the
+binary runs from carries the version and changes with every upgrade: a
+binary must not store its own path for later (a service, an autostart entry,
+a native-messaging host), but the command's name. Do not change
 `RECORD_MARK`, `RECORD` or the text of `TRACE_LINE`: the pipeline reads
 binaries by them.
 
