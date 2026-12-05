@@ -93,7 +93,7 @@
 //      that pnpm writes its script again on the next install. A .bunx has
 //      no such way back: if the commands directory is deleted, a command
 //      installed with bun on Windows fails until the package is installed
-//      again (bun says so).
+//      again, which makes bun write its .bunx anew.
 //   4. When it is not used. No <cache> to be had; the directory cannot be
 //      made or written; on Linux and macOS, a directory from the commands
 //      directory up to <cache> that belongs to another user or that
