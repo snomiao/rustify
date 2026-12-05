@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const TOY: &str = env!("CARGO_BIN_EXE_toy");
+/// The toy with the helper as it was in v6 (src/js_fallback_v6.rs).
+const TOY_V6: &str = env!("CARGO_BIN_EXE_toy-v6");
 const ARGV: &str = env!("CARGO_BIN_EXE_toy-argv");
 const ROOT_ENV: &str = "RUSTIFY_PACKAGE_ROOT";
 
@@ -264,6 +266,117 @@ fn root_env_is_the_launchers_only_when_it_names_the_package() {
     let kept = seen(&linked, elsewhere.as_os_str());
     assert!(kept.starts_with(&format!("{ROOT_ENV}=")) && kept.ends_with("elsewhere"), "{kept}");
     assert_eq!(seen(&linked, "not a directory".as_ref()), format!("{ROOT_ENV}=not a directory"));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// A command in a commands directory, where the launcher (v5) keeps it outside
+/// the package manager's tree: the record beside it names the package. That
+/// holds with nothing in the environment (bun's shim on Windows sets nothing),
+/// and before a ROOT_ENV that names another package.
+#[test]
+fn a_command_in_a_commands_directory_finds_its_package_by_the_record() {
+    let _serial = serial();
+    let dir = scratch("commands-dir");
+    let exe = if cfg!(windows) { ".exe" } else { "" };
+    let root = dir.join("pkg");
+    let entry = package(&root, b"console.log(1)\n");
+    let other = dir.join("other");
+    let other_entry = package(&other, b"console.log(2)\n");
+    runtime_at(&dir.join("bin").join(format!("bun{exe}")));
+    let mut dirs = vec![dir.join("bin")];
+    if let Some(system) = std::env::var_os("SystemRoot") {
+        dirs.push(PathBuf::from(system).join("System32"));
+    }
+    let path = std::env::join_paths(dirs).unwrap();
+    let commands = dir.join("cache").join("stand-in").join("bin").join("1.0.0").join("commands-0123456789ab");
+    std::fs::create_dir_all(&commands).unwrap();
+    // Named as the command is, which need not be the cargo bin's name.
+    let command = commands.join(format!("toy-alias{exe}"));
+    std::fs::copy(TOY, &command).unwrap();
+    let record = commands.join("package-root");
+    std::fs::write(&record, root.to_str().unwrap()).unwrap();
+    // The entry the "bun" was handed, and what it saw of ROOT_ENV.
+    let handed = |env: &[(&str, &std::ffi::OsStr)]| {
+        let output = start(&command, &ARGS, &dir, &path, env).unwrap();
+        let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+        let entry = printed.lines().nth(1).unwrap_or("").replace("\\\\", "\\");
+        let variable = printed.lines().find(|l| l.starts_with(ROOT_ENV)).unwrap_or("").replace("\\\\", "\\");
+        (output.status.code(), entry, variable, String::from_utf8_lossy(&output.stderr).into_owned())
+    };
+    // (`start` takes ROOT_ENV out of the environment unless it is given.)
+    let (code, started, variable, stderr) = handed(&[]);
+    assert_eq!((code, started.as_str(), variable.as_str()), (Some(0), entry.to_str().unwrap(), format!("{ROOT_ENV} unset").as_str()), "{stderr}");
+    // The command's own place comes first; the variable is then the user's, and stays.
+    let (code, started, variable, stderr) = handed(&[(ROOT_ENV, other.as_os_str())]);
+    assert_eq!((code, started.as_str()), (Some(0), entry.to_str().unwrap()), "{stderr}");
+    assert_eq!(variable, format!("{ROOT_ENV}={}", other.display()));
+    // A script that sets the variable to the same package: the launcher's, taken out.
+    let (_, started, variable, _) = handed(&[(ROOT_ENV, root.as_os_str())]);
+    assert_eq!((started.as_str(), variable.as_str()), (entry.to_str().unwrap(), format!("{ROOT_ENV} unset").as_str()));
+    // A record that names no package leaves the variable to say it.
+    std::fs::write(&record, dir.join("nowhere").to_str().unwrap()).unwrap();
+    let (code, started, _, stderr) = handed(&[(ROOT_ENV, other.as_os_str())]);
+    assert_eq!((code, started.as_str()), (Some(0), other_entry.to_str().unwrap()), "{stderr}");
+    // And so does no record. With neither, there is no package to hand back to.
+    std::fs::remove_file(&record).unwrap();
+    let (code, started, _, stderr) = handed(&[(ROOT_ENV, other.as_os_str())]);
+    assert_eq!((code, started.as_str()), (Some(0), other_entry.to_str().unwrap()), "{stderr}");
+    let (code, _, _, stderr) = handed(&[]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("not available in the standalone binary yet"), "{stderr}");
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+/// The pipeline finds out what a binary's helper can do by two texts in the
+/// file: the packer by the one of the record, the install smoke test by the
+/// line of the trace. A binary without the helper has neither, and one with
+/// helper v6 has the trace line only.
+#[test]
+fn the_binary_carries_the_texts_the_pipeline_looks_for() {
+    let has = |file: &str, text: &str| {
+        let binary = std::fs::read(file).unwrap();
+        binary.windows(text.len()).any(|window| window == text.as_bytes())
+    };
+    const RECORD_MARK: &str = "rustify: reads the package-root record of a commands directory";
+    for text in [RECORD_MARK, "rustify: handed back to the JavaScript", "is not available in the standalone binary yet"] {
+        assert!(has(TOY, text), "the toy lacks {text:?}");
+        assert!(!has(ARGV, text), "toy-argv, which has no helper, has {text:?}");
+        assert_eq!(has(TOY_V6, text), text != RECORD_MARK, "toy-v6 and {text:?}");
+    }
+}
+
+/// The helper as ported projects carry it today, v6, does not read the record:
+/// in a commands directory it finds its package by the root variable, which
+/// the command scripts of npm and pnpm set, and with nothing set it finds
+/// none. That is why bun's shim on Windows, which sets nothing, is pointed at
+/// the commands directory only for a binary whose helper is v7.
+#[test]
+fn a_binary_with_helper_v6_needs_the_root_variable_in_a_commands_directory() {
+    let _serial = serial();
+    let dir = scratch("commands-dir-v6");
+    let exe = if cfg!(windows) { ".exe" } else { "" };
+    let root = dir.join("pkg");
+    let entry = package(&root, b"console.log(1)\n");
+    runtime_at(&dir.join("bin").join(format!("bun{exe}")));
+    let mut dirs = vec![dir.join("bin")];
+    if let Some(system) = std::env::var_os("SystemRoot") {
+        dirs.push(PathBuf::from(system).join("System32"));
+    }
+    let path = std::env::join_paths(dirs).unwrap();
+    let commands = dir.join("cache").join("stand-in").join("bin").join("1.0.0").join("commands-0123456789ab");
+    std::fs::create_dir_all(&commands).unwrap();
+    let command = commands.join(format!("toy-v6{exe}"));
+    std::fs::copy(TOY_V6, &command).unwrap();
+    std::fs::write(commands.join("package-root"), root.to_str().unwrap()).unwrap();
+    // As a script of npm's or pnpm's starts it.
+    let output = start(&command, &ARGS, &dir, &path, &[(ROOT_ENV, root.as_os_str())]).unwrap();
+    let printed = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(output.status.success(), "{}", text(&output));
+    assert_eq!(printed.lines().nth(1).map(|line| line.replace("\\\\", "\\")).as_deref(), entry.to_str(), "{printed}");
+    // As bun's shim on Windows would start it.
+    let output = start(&command, &ARGS, &dir, &path, &[]).unwrap();
+    assert_eq!(output.status.code(), Some(1), "{}", text(&output));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("not available in the standalone binary yet"), "{}", text(&output));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

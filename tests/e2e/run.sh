@@ -5,11 +5,14 @@
 #   → install it globally with bun and with npm → check that the installed
 #   command is the native binary, that it survives an upgrade, and how fast
 #   it starts. Then the same for a package that still ships JavaScript: what
-#   the binary hands back, what it answers itself, and what smoke.mjs makes
-#   of both.
+#   the binary hands back, what it answers itself, what smoke.mjs makes of
+#   both, and what runs where there is no binary to start (the package's
+#   own JavaScript, or for a native package the error that says so).
 #
 # Nothing touches the real registry or your real global installs: every
-# install goes to a temp directory that is removed at the end.
+# install goes to a temp directory that is removed at the end. So does the
+# cache in which launcher v5 keeps commands under pnpm (RUSTIFY_CACHE_DIR is
+# set for everything started here).
 #
 #   tests/e2e/run.sh            launchers use bun (the default)
 #   RUNTIME=node tests/e2e/run.sh
@@ -18,7 +21,10 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 PACK="$REPO/templates/npm/pack.mjs"
+SMOKE="$REPO/templates/npm/smoke.mjs"
 RUNTIME="${RUNTIME:-bun}"
+# `toy node-path` answers only where this is not set, as a careful port does.
+unset NODE_PATH
 NAME="rustify-e2e-toy"
 # Resolved, because macOS hands out temp directories behind a symlink.
 WORK="$(cd "$(mktemp -d)" && pwd -P)"
@@ -29,6 +35,9 @@ cleanup() {
   rm -rf "$WORK"
 }
 trap cleanup EXIT
+# Where the launcher keeps commands outside the package manager's tree (see
+# "The commands directory" in templates/npm/launcher.cjs): not in your cache.
+export RUSTIFY_CACHE_DIR="$WORK/cache"
 
 pass() { printf '  ok    %s\n' "$1"; }
 die() { printf '  FAIL  %s\n' "$1"; exit 1; }
@@ -56,6 +65,8 @@ build() { # $1 = version
   cp "$WORK/target/release/toy$EXT" "$WORK/artifacts-$1/$KEY/toy$EXT"
   # A second binary, without the hand-back helper.
   cp "$WORK/target/release/toy-helper$EXT" "$WORK/artifacts-$1/$KEY/toy-helper$EXT"
+  # And the toy with the hand-back helper as ported projects carry it today (v6).
+  cp "$WORK/target/release/toy-v6$EXT" "$WORK/artifacts-$1/$KEY/toy-v6$EXT"
   # A build for some other platform, to prove it is NOT installed here.
   FEXT=""; case "$FOREIGN" in win32-*) FEXT=".exe" ;; esac
   echo "not for this machine" > "$WORK/artifacts-$1/$FOREIGN/toy$FEXT"
@@ -95,6 +106,13 @@ release() { # $1 = version
 }
 release 1.2.3
 pass "packed and published $NAME@1.2.3 (+ $KEY and $FOREIGN builds)"
+# The packer reads the hand-back helper out of the binaries, and the builds of
+# all platforms count. The stand-in for $FOREIGN's build has no helper in it,
+# so the answer for the toy's binary is "none" here; the hybrid package below,
+# packed from this machine's build alone, shows the helper itself.
+[ "$(node -p 'const r = require(process.argv[1]).rustify; [r.launcher, r.mode, r.helper.toy].join(" ")' "$WORK/npm-dist-1.2.3/main/package.json")" = "5 native 0" ] \
+  && pass "the packed package.json says launcher 5, native, and the least helper among the builds of the toy's binary" \
+  || die "the packed rustify block is $(node -p 'JSON.stringify(require(process.argv[1]).rustify)' "$WORK/npm-dist-1.2.3/main/package.json")"
 node "$PACK" publish --out "$WORK/npm-dist-1.2.3" --registry "$REGISTRY" | grep -q "already published" \
   && pass "publishing the same release again is a no-op" || die "re-publish was not tolerated"
 
@@ -139,6 +157,12 @@ if command -v npm >/dev/null 2>&1; then
 else
   echo "  skip  npm is not installed on this machine"
 fi
+# Under bun and npm on Linux and macOS the command is the binary itself, inside
+# the package: a commands directory is for pnpm, and for Windows.
+case "$KEY" in
+  win32-*) ;;
+  *) [ ! -e "$RUSTIFY_CACHE_DIR" ] && pass "bun and npm made no commands directory" || die "a commands directory was made: $(find "$RUSTIFY_CACHE_DIR")" ;;
+esac
 
 echo "== upgrade"
 release 1.2.4
@@ -161,8 +185,20 @@ is_script "$BUN_INSTALL/bin/toy" && [[ "$out" == *"root=$BUN_INSTALL/install/glo
 
 echo "== pnpm add -g"
 # pnpm writes its commands as sh scripts, and the package sits in its store,
-# which other installs share. The launcher leaves the store alone and points
-# the script at the platform package's binary.
+# which other installs share. The launcher leaves the store alone: it gives
+# every command a file of its own name in the commands directory and pnpm's
+# scripts a short cut to it.
+# $1 = one of pnpm's scripts: the directory of the file its short cut starts.
+commands_dir() { sed -n "s|^  exec '\(.*\)/[^/]*' \"\$@\"\$|\1|p" "$1" | head -1; }
+# $1 = a script, $2 = the command, $3 = the version, $4 = the cache it is in
+# (default: this run's), $5 = the package (default: the toy): whether the
+# first thing the script starts is that command's file in a commands
+# directory, and the script is one the launcher rewrote, without pnpm's line.
+starts_command() {
+  local cache="${4:-$RUSTIFY_CACHE_DIR}" package="${5:-$NAME}"
+  grep -m1 '^ *exec ' "$1" | grep -q "^  exec '$cache/$package/bin/$3/commands-[0-9a-f]\{12\}/$2' \"\$@\"\$" \
+    && ! grep -q 'cmd-shim-target=' "$1" && grep -q "rustify-launcher=.*/rustify/$2\$" "$1"
+}
 if command -v pnpm >/dev/null 2>&1; then
   PNPM_ENV=(env "PNPM_HOME=$WORK/pnpm" "PATH=$WORK/pnpm/bin:$WORK/pnpm:$PATH")
   PNPM_OPTS=(--registry "$REGISTRY" --store-dir "$WORK/pnpm-store" --cache-dir "$WORK/pnpm-cache")
@@ -176,47 +212,103 @@ if command -v pnpm >/dev/null 2>&1; then
   # before: global/5/.pnpm), and every file beside it.
   store_launcher="$(find "$WORK/pnpm-store" "$WORK/pnpm" -path "*/node_modules/$NAME/rustify/toy" -type f 2>/dev/null | head -1)"
   [ -n "$store_launcher" ] || die "pnpm: the launcher was not found in pnpm's store"
-  store_files() { find "$(dirname "$(dirname "$store_launcher")")" -type f -exec cksum {} + | sort; }
+  # Every file of pnpm's store and of its global directory, the platform
+  # package's binary among them (the commands are hard links to it): content,
+  # and which of them may be run.
+  store_files() {
+    local dirs=("$WORK/pnpm-store"); [ -d "$WORK/pnpm/global" ] && dirs+=("$WORK/pnpm/global")
+    { find "${dirs[@]}" -type f -exec cksum {} +
+      find "${dirs[@]}" -type f -perm -100 -exec echo executable {} ';'; } 2>/dev/null | sort
+  }
   store_before="$(store_files)"; cp "$store_launcher" "$WORK/pnpm-launcher.before"
   out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy" hello)"
   [[ "$out" == *"version=1.2.3"* && "$out" == *'args=["hello"]'* ]] && pass "pnpm: first run works ($RUNTIME launcher)" \
     || die "pnpm: first run printed: $out"
-  if grep -q "cmd-shim-target=\|exec $RUNTIME \|/$RUNTIME\" " "$PNPM_BIN/toy"; then die "pnpm: the script still starts the launcher:
-$(cat "$PNPM_BIN/toy")"; fi
+  starts_command "$PNPM_BIN/toy" toy 1.2.3 \
+    && pass "pnpm: after the first run its script starts the command's file in the commands directory" \
+    || die "pnpm: the script is now: $(cat "$PNPM_BIN/toy")"
+  CMDS="$(commands_dir "$PNPM_BIN/toy")"
   # The platform package in pnpm's store: .pnpm/<name>@<version>-<key>/… up to
   # pnpm 10, <store>/v11/links/@/<name>/<version>-<key>/… from pnpm 11.
-  starts_binary() { grep -q "^exec '.*-$KEY/.*/bin/toy' \"\$@\"$" "$1"; }
-  starts_binary "$PNPM_BIN/toy" && pass "pnpm: after the first run its script starts the platform package's binary" \
-    || die "pnpm: the script is now: $(cat "$PNPM_BIN/toy")"
+  store_root="$(realpath "$(dirname "$store_launcher")/..")"
+  store_binary="$(realpath "$(dirname "$store_launcher")/../../$NAME-$KEY/bin/toy")"
+  [ "$(cat "$CMDS/package-root")" = "$store_root" ] && [ "$CMDS/toy" -ef "$store_binary" ] && [ "$CMDS/toy-alias" -ef "$store_binary" ] \
+    && [ "$(ls "$CMDS" | sort | tr '\n' ' ')" = "package-root toy toy-alias " ] \
+    && pass "pnpm: the commands directory holds the record of the package and a hard link to the binary under each command's name" \
+    || die "pnpm: the commands directory $CMDS: $(ls -la "$CMDS"; cat "$CMDS/package-root")"
   out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy" again)"
-  [[ "$out" == *"exe=$(realpath "$(dirname "$store_launcher")/../../$NAME-$KEY/bin/toy") "* ]] \
-    && [[ "$out" == *"root=$(realpath "$(dirname "$store_launcher")/..") "* ]] \
+  [[ "$out" == *"exe=$CMDS/toy "* && "$out" == *"argv0=$CMDS/toy "* && "$out" == *"root=$store_root "* ]] \
     && pass "pnpm: second run is native, with no launcher in between, and the binary knows its package" \
     || die "pnpm: second run printed: $out"
+  # The first run of `toy` rewired every command of the package. One that is
+  # named otherwise than its binary starts it directly too, under its own name
+  # (launcher v4 kept such a command on the launcher).
+  starts_command "$PNPM_BIN/toy-alias" toy-alias 1.2.3 || die "pnpm: toy-alias's script is: $(cat "$PNPM_BIN/toy-alias")"
   out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy-alias")"
-  [[ "$out" == *"argv0=toy-alias "* ]] && is_script "$PNPM_BIN/toy-alias" \
-    && pass "pnpm: a second command of the same binary keeps the launcher, and its own name" || die "pnpm: alias printed: $out"
+  [[ "$out" == *"exe=$CMDS/toy-alias "* && "$out" == *"argv0=$CMDS/toy-alias "* && "$out" == *"root=$store_root "* ]] \
+    && pass "pnpm: a second command of the same binary is native too, under its own name" || die "pnpm: alias printed: $out"
   set +e; "${PNPM_ENV[@]}" "$PNPM_BIN/toy" exit 7 >/dev/null; code=$?; set -e
   [ "$code" = 7 ] && pass "pnpm: exit code is passed through" || die "pnpm: exit code was $code"
   cmp -s "$store_launcher" "$WORK/pnpm-launcher.before" && [ "$(store_files)" = "$store_before" ] \
     && pass "pnpm: nothing in pnpm's store was written" || die "pnpm: the store changed: $(store_files)"
+  # A cache is cleared now and then. pnpm's own script, which the launcher
+  # kept below the short cut, then starts the launcher, which puts the file back.
+  rm -rf "$RUSTIFY_CACHE_DIR"
+  out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy-alias" after the cache was cleared)"
+  [[ "$out" == *"version=1.2.3"* && "$out" == *"exe=$CMDS/toy-alias "* ]] && [ -x "$CMDS/toy" ] && [ -f "$CMDS/package-root" ] \
+    && pass "pnpm: with the cache cleared the command still works, and its file is back" \
+    || die "pnpm: after the cache was cleared: $out"
+  out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy-alias")"
+  [[ "$out" == *"exe=$CMDS/toy-alias "* ]] && pass "pnpm: and the next run is native again" || die "pnpm: after the cache was cleared, second run: $out"
   "${PNPM_ENV[@]}" pnpm add -g "$NAME@1.2.4" "${PNPM_OPTS[@]}" >"$WORK/pnpm-upgrade.log" 2>&1 \
     || { cat "$WORK/pnpm-upgrade.log"; die "pnpm upgrade failed"; }
   out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy")"
   [[ "$out" == *"version=1.2.4"* ]] && pass "pnpm: upgrade runs the new binary, not the old one" || die "pnpm: after upgrade: $out"
   out="$("${PNPM_ENV[@]}" "$PNPM_BIN/toy")"
-  [[ "$out" == *"version=1.2.4"* ]] && starts_binary "$PNPM_BIN/toy" \
+  [[ "$out" == *"version=1.2.4"* ]] && starts_command "$PNPM_BIN/toy" toy 1.2.4 \
     && pass "pnpm: upgraded command is native again" || die "pnpm: after upgrade, second run: $out"
+  # The old version's commands directory goes when no install uses it any
+  # more, and stays while one does: pnpm 10 and before remove the old package,
+  # pnpm 11 and later keep it in the global virtual store until it is pruned.
+  if [ -f "$store_root/package.json" ]; then
+    [ -x "$CMDS/toy" ] && pass "pnpm: the old version's commands directory stays while pnpm keeps that version's package" \
+      || die "pnpm: $CMDS was removed although $store_root is still there"
+  else
+    [ ! -e "$CMDS" ] && [ ! -e "$(dirname "$CMDS")" ] && pass "pnpm: the old version's commands directory was removed with its package" \
+      || die "pnpm: $CMDS is still there although its package is gone: $(ls -la "$CMDS")"
+  fi
   # A project's own install, its command started from the project's directory
   # (`pnpm exec` and package scripts put node_modules/.bin in PATH instead).
-  mkdir -p "$WORK/pnpm-project"
+  # Its user names no cache: the commands go to HOME/.cache.
+  mkdir -p "$WORK/pnpm-project" "$WORK/pnpm-user"
   printf '{ "name": "pnpm-project", "version": "1.0.0", "private": true }\n' > "$WORK/pnpm-project/package.json"
   (cd "$WORK/pnpm-project" && "${PNPM_ENV[@]}" pnpm add "$NAME@1.2.4" "${PNPM_OPTS[@]}" >"$WORK/pnpm-project.log" 2>&1) \
     || { cat "$WORK/pnpm-project.log"; die "pnpm add in a project failed"; }
-  out="$(cd "$WORK/pnpm-project" && "${PNPM_ENV[@]}" ./node_modules/.bin/toy hello)"
-  [[ "$out" == *"version=1.2.4"* ]] && starts_binary "$WORK/pnpm-project/node_modules/.bin/toy" \
-    && pass "pnpm: a project's node_modules/.bin/toy is pointed at the binary too" \
+  out="$(cd "$WORK/pnpm-project" && env -u RUSTIFY_CACHE_DIR -u XDG_CACHE_HOME "HOME=$WORK/pnpm-user" "${PNPM_ENV[@]:1}" ./node_modules/.bin/toy hello)"
+  [[ "$out" == *"version=1.2.4"* ]] && starts_command "$WORK/pnpm-project/node_modules/.bin/toy" toy 1.2.4 "$WORK/pnpm-user/.cache" \
+    && pass "pnpm: a project's node_modules/.bin/toy gets its short cut too, to a commands directory in the user's own cache" \
     || die "pnpm: in a project: $out / $(cat "$WORK/pnpm-project/node_modules/.bin/toy")"
+  # The project is deleted. Its commands directory is no install's any more,
+  # and goes when the next one of the package is made in that cache: here by
+  # the first run in a second project.
+  PROJECT_CMDS="$(commands_dir "$WORK/pnpm-project/node_modules/.bin/toy")"
+  project_root="$(cat "$PROJECT_CMDS/package-root")"
+  rm -rf "$WORK/pnpm-project"
+  mkdir -p "$WORK/pnpm-project-2"
+  printf '{ "name": "pnpm-project-2", "version": "1.0.0", "private": true }\n' > "$WORK/pnpm-project-2/package.json"
+  (cd "$WORK/pnpm-project-2" && "${PNPM_ENV[@]}" pnpm add "$NAME@1.2.4" "${PNPM_OPTS[@]}" >"$WORK/pnpm-project-2.log" 2>&1) \
+    || { cat "$WORK/pnpm-project-2.log"; die "pnpm add in a second project failed"; }
+  out="$(cd "$WORK/pnpm-project-2" && env -u RUSTIFY_CACHE_DIR -u XDG_CACHE_HOME "HOME=$WORK/pnpm-user" "${PNPM_ENV[@]:1}" ./node_modules/.bin/toy hello)"
+  SECOND_CMDS="$(commands_dir "$WORK/pnpm-project-2/node_modules/.bin/toy")"
+  [[ "$out" == *"version=1.2.4"* && "$out" == *"exe=$SECOND_CMDS/toy "* ]] || die "pnpm: in a second project: $out"
+  if [ -e "$project_root/package.json" ]; then
+    # (A pnpm that keeps a project's packages in a store all projects share.)
+    echo "  note  pnpm kept the deleted project's package ($project_root), so its commands directory stays in use"
+  else
+    [ ! -e "$PROJECT_CMDS" ] && [ -x "$SECOND_CMDS/toy" ] \
+      && pass "pnpm: the commands directory of an install that is gone was removed when the next one was made" \
+      || die "pnpm: $PROJECT_CMDS is still there although $project_root is gone: $(ls -la "$PROJECT_CMDS")"
+  fi
   # (pnpm remove takes no --registry.)
   "${PNPM_ENV[@]}" pnpm remove -g "$NAME" --store-dir "$WORK/pnpm-store" --cache-dir "$WORK/pnpm-cache" >"$WORK/pnpm-remove.log" 2>&1 \
     || { cat "$WORK/pnpm-remove.log"; die "pnpm remove -g failed"; }
@@ -344,20 +436,32 @@ printf '%s\n' \
   '  "files": ["dist"],' \
   '  "scripts": { "prepublishOnly": "exit 1" },' \
   '  "devDependencies": { "typescript": "^5" },' \
-  "  \"rustify\": { \"mode\": \"hybrid\", \"bins\": { \"toy\": \"toy\", \"plain\": \"toy-helper\" }, \"runtime\": \"$RUNTIME\" }" \
+  "  \"rustify\": { \"mode\": \"hybrid\", \"bins\": { \"toy\": \"toy\", \"toy-alias\": \"toy\", \"toy-v6\": \"toy-v6\", \"plain\": \"toy-helper\" }, \"runtime\": \"$RUNTIME\" }" \
   '}' > "$WORK/hybrid/package.json"
 # The JavaScript prints its arguments. `which-runtime`, `homedir`, `trace` and
 # `root` are answered with the runtime it runs on, the home directory it sees,
 # and the values of RUSTIFY_HANDBACK_TRACE and RUSTIFY_PACKAGE_ROOT.
+# `exit-with <n>` ends it with that exit code.
 printf '%s\n' \
   "#!/usr/bin/env $RUNTIME" \
   'import os from "node:os";' \
   'const answers = { "which-runtime": typeof Bun === "undefined" ? "node" : "bun", homedir: os.homedir(), trace: process.env.RUSTIFY_HANDBACK_TRACE ?? "unset", root: process.env.RUSTIFY_PACKAGE_ROOT ?? "unset" };' \
   'console.log("js cli:", process.argv.slice(2).map((arg) => (Object.hasOwn(answers, arg) ? answers[arg] : arg)).join(" "));' \
+  'if (process.argv[2] === "exit-with") process.exit(Number(process.argv[3]));' \
   > "$WORK/hybrid/dist/cli.js"
 chmod +x "$WORK/hybrid/dist/cli.js"
 node "$PACK" pack --package "$WORK/hybrid/package.json" --artifacts "$WORK/artifacts-1.2.4" \
-  --out "$WORK/npm-dist-hybrid" --allow-missing >/dev/null
+  --out "$WORK/npm-dist-hybrid" --allow-missing > "$WORK/pack-hybrid.log"
+# `toy` carries the template's helper; `toy-v6` the helper as ported projects
+# carry it today; `toy-helper`, behind `plain`, none. In a package that still
+# ships JavaScript, only the first may be started from the commands directory
+# by bun's shim on Windows, and the packer says so, from a release build.
+[ "$(node -p 'const r = require(process.argv[1]).rustify; [r.mode, r.helper.toy, r.helper["toy-v6"], r.helper["toy-helper"]].join(" ")' "$WORK/npm-dist-hybrid/main/package.json")" = "hybrid 7 5 0" ] \
+  && grep -q "hand-back helper: toy v7 or later; toy-v6 v5 or v6; toy-helper none" "$WORK/pack-hybrid.log" \
+  && grep -q "note: under bun on Windows, toy-v6 will run from inside the package: its helper cannot find the package" "$WORK/pack-hybrid.log" \
+  && grep -q "note: under bun on Windows, toy-helper will run from inside the package: a binary without the helper" "$WORK/pack-hybrid.log" \
+  && pass "the packer names the helper of each binary: v7 in toy, v5 or v6 in toy-v6, none in toy-helper; the last two stay inside a hybrid package under bun on Windows" \
+  || die "the packer said: $(cat "$WORK/pack-hybrid.log")"
 node "$PACK" publish --out "$WORK/npm-dist-hybrid" --registry "$REGISTRY" >/dev/null
 export BUN_INSTALL="$WORK/bun-hybrid"
 bun i -g "$HYBRID" --registry "$REGISTRY" >/dev/null 2>&1 || die "bun i -g $HYBRID failed"
@@ -421,6 +525,209 @@ out="$(RUSTIFY_HANDBACK_TRACE=1 "$TOY" panic loudly 2>&1)"
 [[ "$out" == *"a bug in a ported command"*"$TRACE"*"js cli: panic loudly" ]] \
   && pass "with the trace on, a swallowed panic is reported before the hand-back" || die "traced panic printed: $out"
 
+echo "== hybrid under pnpm: a command named otherwise than its cargo bin"
+# `toy-alias` is the cargo bin `toy` under another name, as `onenote` is
+# `onenote-cli` and `dede` is `dotenvdotenc`. Launcher v4 could not make such a
+# command native under pnpm: it stayed on pnpm's own script, which starts the
+# launcher on every run and sets NODE_PATH before it does, and a binary that
+# hands back whatever a runtime would read then answers nothing itself.
+if command -v pnpm >/dev/null 2>&1; then
+  "${PNPM_ENV[@]}" pnpm add -g "$HYBRID@2.0.0" "${PNPM_OPTS[@]}" >"$WORK/pnpm-hybrid.log" 2>&1 \
+    || { cat "$WORK/pnpm-hybrid.log"; die "pnpm add -g $HYBRID failed"; }
+  ALIAS="$PNPM_BIN/toy-alias"
+  [ -f "$ALIAS" ] && is_script "$ALIAS" || die "pnpm: no script at $ALIAS"
+  # The first run goes through pnpm's script as pnpm wrote it.
+  if grep -q NODE_PATH "$ALIAS"; then
+    out="$(RUSTIFY_HANDBACK_TRACE=1 "${PNPM_ENV[@]}" "$ALIAS" node-path 2>&1)"
+    [ "$out" = "$TRACE"$'\n'"js cli: node-path" ] \
+      && pass "pnpm: behind pnpm's own script, which sets NODE_PATH, the binary hands \`toy-alias node-path\` back (the first run; under v4, every run)" \
+      || die "pnpm: the first run of toy-alias node-path printed: $out"
+  else
+    "${PNPM_ENV[@]}" "$ALIAS" check >/dev/null || die "pnpm: the first run of toy-alias failed"
+    echo "  note  this pnpm's script sets no NODE_PATH"
+  fi
+  starts_command "$ALIAS" toy-alias 2.0.0 "" "$HYBRID" \
+    && pass "pnpm: after the first run the script of a command named otherwise than its binary starts that command's own file" \
+    || die "pnpm: toy-alias's script is: $(cat "$ALIAS")"
+  CMDS="$(commands_dir "$ALIAS")"
+  out="$(RUSTIFY_HANDBACK_TRACE=1 "${PNPM_ENV[@]}" "$ALIAS" node-path 2>&1)"
+  [ "$out" = "toy answers without NODE_PATH" ] \
+    && pass "pnpm: and the binary answers \`toy-alias node-path\` itself: it is started before pnpm's NODE_PATH is set" \
+    || die "pnpm: toy-alias node-path printed: $out"
+  out="$("${PNPM_ENV[@]}" "$ALIAS" check)"
+  [[ "$out" == *"exe=$CMDS/toy-alias "* && "$out" == *"argv0=$CMDS/toy-alias "* ]] \
+    && pass "pnpm: under its own name, with no launcher in between" || die "pnpm: toy-alias check printed: $out"
+  # What is not ported still goes to the JavaScript, which does not see the
+  # root variable the script set.
+  out="$("${PNPM_ENV[@]}" "$ALIAS" js root 2>&1)"
+  [ "$out" = "js cli: js unset" ] && pass "pnpm: from the commands directory the binary hands back to the package's JavaScript" \
+    || die "pnpm: toy-alias js root printed: $out"
+  # With nothing set, as bun's shim on Windows starts a command: the record
+  # beside the command names the package (hand-back helper v7).
+  out="$(env -u RUSTIFY_PACKAGE_ROOT "$CMDS/toy-alias" js by the record 2>&1)"
+  [ "$out" = "js cli: js by the record" ] \
+    && pass "the command's file, started with nothing set, finds its package by the record beside it" \
+    || die "the command's file alone printed: $out"
+  # A binary with the helper as ported projects carry it today (v6) is started
+  # from the commands directory as well: pnpm's script sets the root variable,
+  # by which that helper finds its package. With nothing set it finds none,
+  # which is why bun's shim on Windows, which can set nothing, keeps such a
+  # binary beside the launcher (see the tests in tests/unit and ci.yml).
+  starts_command "$PNPM_BIN/toy-v6" toy-v6 2.0.0 "" "$HYBRID" || die "pnpm: toy-v6's script is: $(cat "$PNPM_BIN/toy-v6")"
+  out="$(RUSTIFY_HANDBACK_TRACE=1 "${PNPM_ENV[@]}" "$PNPM_BIN/toy-v6" js from v6 2>&1)"
+  [ "$out" = "$TRACE"$'\n'"js cli: js from v6" ] && [ "$("${PNPM_ENV[@]}" "$PNPM_BIN/toy-v6" answer)" = "toy answers natively" ] \
+    && pass "pnpm: a binary with helper v6 answers and hands back from the commands directory, by the root variable the script sets" \
+    || die "pnpm: toy-v6 js printed: $out"
+  set +e; out="$(env -u RUSTIFY_PACKAGE_ROOT "$CMDS/toy-v6" js alone 2>&1)"; code=$?; set -e
+  [[ "$code" = 1 && "$out" == *"not available in the standalone binary yet"* ]] \
+    && pass "started with nothing set, a binary with helper v6 finds no package there (helper v7 reads the record)" \
+    || die "toy-v6 alone exited $code and printed: $out"
+  [ "$("${PNPM_ENV[@]}" "$PNPM_BIN/plain")" = "toy-helper" ] && [ "$("${PNPM_ENV[@]}" "$PNPM_BIN/legacy" still here)" = "js cli: still here" ] \
+    && pass "pnpm: a command of another binary and a command that is still JavaScript work beside it" \
+    || die "pnpm: plain or legacy broke"
+  "${PNPM_ENV[@]}" pnpm remove -g "$HYBRID" --store-dir "$WORK/pnpm-store" --cache-dir "$WORK/pnpm-cache" >"$WORK/pnpm-hybrid-remove.log" 2>&1 \
+    || { cat "$WORK/pnpm-hybrid-remove.log"; die "pnpm remove -g $HYBRID failed"; }
+  # The check CI runs, with such a command as the one it starts first: every
+  # command's script has to start the binary, and the marked line has to be
+  # answered by it.
+  node "$SMOKE" --dist "$WORK/npm-dist-hybrid" --installer pnpm --run "toy-alias check" --expect "version=1.2.4" \
+    --also "[native] toy-alias node-path => toy answers without NODE_PATH" \
+    --also "[native] toy node-path => toy answers without NODE_PATH" \
+    --also "[handback] toy-alias js handed back => js cli: js handed back" \
+    --also "[native] toy-v6 answer => toy answers natively" \
+    --also "[handback] toy-v6 js handed back => js cli: js handed back" \
+    --also "plain => toy-helper" \
+    --also "legacy hello => js cli: hello" \
+    | sed 's/^/  /' || die "smoke.mjs failed under pnpm for a command named otherwise than its binary"
+else
+  echo "  skip  pnpm is not installed on this machine"
+fi
+
+echo "== hybrid: where there is no native binary to start, the package's own JavaScript runs"
+# The packer wrote down which file each command was before it got its
+# launcher (rustify.js, from the project's \`bin\`): \`toy\` was dist/cli.js, and
+# \`toy-alias\`, \`toy-v6\` and \`plain\` never were files. Where the platform
+# package is not installed, launcher v5 starts that file instead of ending
+# with an error; a command without one keeps the error.
+[ "$(node -p 'JSON.stringify(require(process.argv[1]).rustify.js)' "$WORK/npm-dist-hybrid/main/package.json")" = '{"toy":"dist/cli.js"}' ] \
+  && grep -q "JavaScript where no native binary is installed: toy → dist/cli.js" "$WORK/pack-hybrid.log" \
+  && pass "the packer wrote down the file \`toy\` was before it got its launcher" \
+  || die "the packed rustify block is $(node -p 'JSON.stringify(require(process.argv[1]).rustify)' "$WORK/npm-dist-hybrid/main/package.json")"
+# $1 = label, $2 = the bin directory of an install without the platform
+# package, $3 = the installed package, $4 = what the launcher says is missing.
+check_no_binary() {
+  local label="$1" bin="$2" root="$3" why="$4" out code
+  is_script "$bin/toy" || die "$label: expected a launcher"
+  out="$("$bin/toy" hello "two words" 2>&1)"
+  [ "$out" = "js cli: hello two words" ] && pass "$label: \`toy\` is answered by the package's JavaScript, and nothing else is said" \
+    || die "$label: toy printed: $out"
+  [ "$("$bin/toy" which-runtime root 2>&1)" = "js cli: $RUNTIME unset" ] \
+    && pass "$label: on the runtime its own first line names ($RUNTIME), without the root variable" \
+    || die "$label: toy which-runtime root printed: $("$bin/toy" which-runtime root 2>&1)"
+  set +e; "$bin/toy" exit-with 7 >/dev/null 2>&1; code=$?; set -e
+  [ "$code" = 7 ] && pass "$label: the JavaScript's exit code comes back" || die "$label: exit code was $code"
+  out="$(RUSTIFY_HANDBACK_TRACE=1 "$bin/toy" trace 2>&1)"
+  [ "$out" = "rustify: $why; the launcher starts $root/dist/cli.js"$'\n'"$TRACE"$'\n'"js cli: unset" ] \
+    && pass "$label: RUSTIFY_HANDBACK_TRACE=1: the launcher says why and writes the hand-back line, and the JavaScript starts without the variable" \
+    || die "$label: traced, toy printed: $out"
+  is_script "$bin/toy" && [ -z "$(find "$root/rustify" -type f ! -name toy ! -name toy-alias ! -name toy-v6 ! -name plain ! -name package.json)" ] \
+    && pass "$label: the command is still the launcher, and nothing was written beside it" \
+    || die "$label: the launcher's directory holds: $(ls -la "$root/rustify")"
+  [ "$("$bin/legacy" still here)" = "js cli: still here" ] || die "$label: the JavaScript command broke"
+}
+# bun, and the platform package taken away after the install, as when its
+# download failed.
+export BUN_INSTALL="$WORK/bun-nobinary"
+bun i -g "$HYBRID" --registry "$REGISTRY" >/dev/null 2>&1 || die "bun i -g $HYBRID failed"
+NOBIN_ROOT="$BUN_INSTALL/install/global/node_modules/$HYBRID"
+rm -rf "$BUN_INSTALL/install/global/node_modules/$HYBRID-$KEY"
+check_no_binary "bun, the platform package removed" "$BUN_INSTALL/bin" "$NOBIN_ROOT" "the binary package for $KEY is not installed"
+set +e; out="$("$BUN_INSTALL/bin/toy-alias" check 2>&1)"; code=$?; set -e
+[[ "$code" = 1 && "$out" == "$HYBRID: the binary package for $KEY is not installed."*"Reinstall $HYBRID with optional dependencies enabled." ]] \
+  && pass "a command that never was a file of the project's keeps the error that says what is missing" \
+  || die "toy-alias without a binary exited $code and printed: $out"
+# The platform package is there and its binary is gone (a virus scanner took it).
+export BUN_INSTALL="$WORK/bun-nobinary-file"
+bun i -g "$HYBRID" --registry "$REGISTRY" >/dev/null 2>&1 || die "bun i -g $HYBRID failed"
+rm "$BUN_INSTALL/install/global/node_modules/$HYBRID-$KEY/bin/toy$EXT"
+check_no_binary "bun, the binary removed" "$BUN_INSTALL/bin" "$BUN_INSTALL/install/global/node_modules/$HYBRID" \
+  "$BUN_INSTALL/install/global/node_modules/$HYBRID-$KEY/bin/toy$EXT is missing"
+[ "$("$BUN_INSTALL/bin/plain")" = "toy-helper" ] && pass "and a command whose binary is there starts it" || die "plain broke beside a missing toy"
+# The package managers told to leave optional dependencies out, which the
+# platform package is one of: bun for a global install, npm in a project
+# (npm 11 installs them for a global install whatever --omit=optional says).
+export BUN_INSTALL="$WORK/bun-nooptional"
+bun i -g "$HYBRID" --omit optional --registry "$REGISTRY" >"$WORK/bun-nooptional.log" 2>&1 \
+  || { cat "$WORK/bun-nooptional.log"; die "bun i -g --omit optional failed"; }
+if [ -e "$BUN_INSTALL/install/global/node_modules/$HYBRID-$KEY" ]; then
+  echo "  note  this bun installs the platform package whatever --omit optional says"
+else
+  check_no_binary "bun i -g --omit optional" "$BUN_INSTALL/bin" "$BUN_INSTALL/install/global/node_modules/$HYBRID" "the binary package for $KEY is not installed"
+fi
+if command -v npm >/dev/null 2>&1; then
+  mkdir -p "$WORK/npm-project"
+  printf '{ "name": "npm-project", "version": "1.0.0", "private": true }\n' > "$WORK/npm-project/package.json"
+  (cd "$WORK/npm-project" && npm i --omit=optional "$HYBRID" --registry "$REGISTRY" >"$WORK/npm-nooptional.log" 2>&1) \
+    || { cat "$WORK/npm-nooptional.log"; die "npm i --omit=optional failed"; }
+  if [ -n "$(find "$WORK/npm-project/node_modules" -maxdepth 4 -type d -name "$HYBRID-$KEY")" ]; then
+    echo "  note  this npm installs the platform package in a project whatever --omit=optional says"
+  else
+    check_no_binary "npm i --omit=optional, in a project" "$WORK/npm-project/node_modules/.bin" "$WORK/npm-project/node_modules/$HYBRID" "the binary package for $KEY is not installed"
+  fi
+else
+  echo "  skip  npm is not installed on this machine"
+fi
+# A package that has no build for this platform at all (rustify.platforms).
+NOBUILD="rustify-e2e-nobuild"
+mkdir -p "$WORK/nobuild/dist" "$WORK/nobuild-native" "$WORK/artifacts-foreign/$FOREIGN"
+echo "not for this machine" > "$WORK/artifacts-foreign/$FOREIGN/toy$FEXT"
+printf '%s\n' \
+  '{' \
+  "  \"name\": \"$NOBUILD\"," \
+  '  "version": "4.0.0",' \
+  '  "type": "module",' \
+  '  "license": "MIT",' \
+  '  "bin": { "toy": "dist/cli.js", "legacy": "dist/cli.js" },' \
+  '  "files": ["dist"],' \
+  "  \"rustify\": { \"mode\": \"hybrid\", \"bins\": { \"toy\": \"toy\", \"toy-alias\": \"toy\", \"toy-v6\": \"toy\", \"plain\": \"toy\" }, \"platforms\": [\"$FOREIGN\"], \"runtime\": \"$RUNTIME\" }" \
+  '}' > "$WORK/nobuild/package.json"
+cp "$WORK/hybrid/dist/cli.js" "$WORK/nobuild/dist/cli.js"
+printf '{ "name": "%s-native", "version": "4.0.0", "license": "MIT", "rustify": { "bins": { "toy": "toy" }, "platforms": ["%s"], "runtime": "%s" } }\n' \
+  "$NOBUILD" "$FOREIGN" "$RUNTIME" > "$WORK/nobuild-native/package.json"
+for kind in nobuild nobuild-native; do
+  node "$PACK" pack --package "$WORK/$kind/package.json" --artifacts "$WORK/artifacts-foreign" --out "$WORK/npm-dist-$kind" >/dev/null
+  node "$PACK" publish --out "$WORK/npm-dist-$kind" --registry "$REGISTRY" >/dev/null
+done
+export BUN_INSTALL="$WORK/bun-nobuild-native"
+bun i -g "$NOBUILD-native" --registry "$REGISTRY" >/dev/null 2>&1 || die "bun i -g $NOBUILD-native failed"
+set +e; out="$("$BUN_INSTALL/bin/toy" hello 2>&1)"; code=$?; set -e
+[[ "$code" = 1 && "$out" == "$NOBUILD-native: no prebuilt binary for $KEY. Available: $FOREIGN." ]] \
+  && pass "a native package without a build for $KEY keeps the error: it has no JavaScript" \
+  || die "the native package without a build exited $code and printed: $out"
+export BUN_INSTALL="$WORK/bun-nobuild"
+bun i -g "$NOBUILD" --registry "$REGISTRY" >/dev/null 2>&1 || die "bun i -g $NOBUILD failed"
+[ ! -e "$BUN_INSTALL/install/global/node_modules/$NOBUILD-$FOREIGN" ] || die "bun installed the build for $FOREIGN"
+check_no_binary "a hybrid package without a build for $KEY" "$BUN_INSTALL/bin" "$BUN_INSTALL/install/global/node_modules/$NOBUILD" "no build for $KEY"
+set +e; out="$("$BUN_INSTALL/bin/toy-alias" check 2>&1)"; code=$?; set -e
+[[ "$code" = 1 && "$out" == "$NOBUILD: no prebuilt binary for $KEY. Available: $FOREIGN." ]] \
+  && pass "and its command that never was a file keeps the error" || die "toy-alias without a build exited $code and printed: $out"
+# The check CI runs for this (smoke.mjs --no-binary), with bun, npm and pnpm:
+# the lines say what the JavaScript answers, and what has none.
+node "$SMOKE" --dist "$WORK/npm-dist-hybrid" --no-binary --run "toy hello" --expect "js cli: hello" \
+  --also "[handback] toy js handed back => js cli: js handed back" \
+  --also "toy trace root => js cli: unset unset" \
+  --also "[7] toy exit-with 7 => js cli: exit-with 7" \
+  --also "legacy hello => js cli: hello" \
+  --also "[1] toy-alias check => is not installed" \
+  --also "[1] plain => is not installed" \
+  | sed 's/^/  /' || die "smoke.mjs --no-binary failed on the hybrid package"
+set +e
+out="$(node "$SMOKE" --dist "$WORK/npm-dist-hybrid" --no-binary --installer bun --run "toy hello" --expect "js cli: hello" \
+  --also "[native] toy hello => js cli: hello" 2>&1)"; code=$?
+set -e
+[[ "$code" = 1 && "$out" == *"is marked [native], but the release was installed without its binary"* && "$out" == *"1 check(s) failed"* ]] \
+  && pass "smoke.mjs --no-binary refuses a line marked [native]" || die "smoke.mjs --no-binary exited $code and printed: $out"
+
 echo "== panic = \"abort\": nothing can be handed back"
 cargo build --release --quiet --manifest-path "$HERE/toy/Cargo.toml" --target-dir "$WORK/target-abort" \
   --config 'profile.release.panic="abort"'
@@ -471,7 +778,6 @@ bun i -g "$NOFILES" --registry "$REGISTRY" >/dev/null 2>&1 || die "bun i -g $NOF
   || die "the package without a files list is broken after installing"
 
 echo "== smoke.mjs (the check that CI runs on every OS)"
-SMOKE="$REPO/templates/npm/smoke.mjs"
 # The commands under test get a home directory of their own. XDG_CONFIG_HOME
 # stands for a variable that points into the real one.
 WHERE="toy where rustify-smoke- HOME USERPROFILE XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME"
@@ -500,6 +806,9 @@ RUSTIFY_HANDBACK_TRACE=1 node "$SMOKE" --dist "$WORK/npm-dist-hybrid" --run "toy
   --also "toy where chosen-config XDG_CONFIG_HOME HOME => XDG_CONFIG_HOME:inside HOME:outside" \
   --also "[native] toy check => version=1.2.4" \
   --also "[native] toy answer => toy answers natively" \
+  --also "[native] toy-alias node-path => toy answers without NODE_PATH" \
+  --also "[native] toy-v6 answer => toy answers natively" \
+  --also "[handback] toy-v6 js handed back => js cli: js handed back" \
   --also "[handback] toy js handed back => js cli: js handed back" \
   --also "[handback] toy decline politely => js cli: decline politely" \
   --also "toy where 1 RUSTIFY_HANDBACK_TRACE => RUSTIFY_HANDBACK_TRACE:unset" \

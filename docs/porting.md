@@ -198,6 +198,38 @@ own name back into `ROOT_ENV` (the scaffold wrote `<PROJECT>_PACKAGE_ROOT`
 there). Version 5 needs Rust 1.81 or later. A port keeps the copy it has
 until it adopts a newer one; nothing changes for it until then.
 
+Version 7 (the current one) keeps every name of version 6 and replaces a
+version 6 file as it is. It adds one thing: `package_root` also finds the
+package when the binary runs from a commands directory, the place outside
+every package manager's tree where launcher v5 keeps a command where it has
+to (`<cache>/<package>/bin/<version>/commands-<hash>/<command>`, with a file
+`package-root` beside it that names the package's directory; see "The
+commands directory" in [npm-distribution.md](npm-distribution.md)). It
+matters under bun on Windows, whose command shim can set no variable: the
+launcher starts a command from the commands directory there only when its
+binary carries version 7 or later, which the pipeline's packer reads out of
+the binary by the text `RECORD_MARK` and writes into the packed
+`package.json` (`rustify.helper`). A crate with version 5 or 6 keeps working
+everywhere without any change. Under bun on Windows its command then stays
+where launcher v4 put it, a copy inside the installed package, and a command
+that is running there is in the way of an upgrade, since Windows cannot
+delete a running file; the pack log has a note that says so. Copying
+version 7 into the crate is all it takes to move it out: under bun on Windows
+the launcher then keeps the command in a commands directory beside bun's
+shims (`<BUN_INSTALL>\bin\.rustify\…`), which no cleared cache reaches, and
+the `.cmd` of npm and pnpm no longer sets the root variable for it. Wherever
+the command runs from a commands directory (Windows, pnpm), the path the
+binary runs from carries the version and changes with every upgrade: a
+binary must not store its own path for later (a service, an autostart entry,
+a native-messaging host), but the command's name. Do not change
+`RECORD_MARK`, `RECORD` or the text of `TRACE_LINE`: the pipeline reads
+binaries by them.
+
+Leave the command in the project's `bin` as it is, too. The packer writes
+down the file `bin` names for it, and where there is no native binary (a
+platform the project has no build for, optional dependencies left out) the
+launcher starts that file instead of ending with an error.
+
 Version 6 keeps every name of version 5 (`run`, `attempt`, `HandBack`,
 `commit`, `package_root`, `ROOT_ENV`, `TRACE_ENV`, `TRACE_LINE`) and adds
 `names_root`, so it replaces a version 5 file as it is.

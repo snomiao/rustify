@@ -1,6 +1,8 @@
 // Unit tests for what templates/npm/pack.mjs puts into the main package of a
 // "hybrid" project, which ships the project's own files: with --manifest the
-// crate's directory stays out of a package that has no `files` list.
+// crate's directory stays out of a package that has no `files` list. And for
+// what it reads out of the binaries (templates/npm/helper.mjs): which
+// hand-back helper each carries, which the packed package.json then says.
 //
 // Each test packs a small project in a temp directory. Listing a package's
 // files asks npm (or bun), so one of the two has to be installed.
@@ -12,7 +14,10 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-const PACK = fileURLToPath(new URL("../../templates/npm/pack.mjs", import.meta.url));
+import { DEFAULT_ROOT_ENV, RECORD_MARK, STANDALONE_TEXT, helperIn, helperName, leastHelper } from "../../templates/npm/helper.mjs";
+import { TRACE_LINE } from "../../templates/npm/smoke-command.mjs";
+
+const PACK =fileURLToPath(new URL("../../templates/npm/pack.mjs", import.meta.url));
 const key = `${process.platform}-${process.arch}`;
 const exe = process.platform === "win32" ? ".exe" : "";
 
@@ -59,7 +64,7 @@ function packed({ fields = {}, args = [], extraFiles = {} } = {}) {
       .map((file) => String(file).split(path.sep).join("/"))
       .filter((file) => fs.statSync(path.join(main, file)).isFile())
       .sort();
-    return { list, log };
+    return { list, log, manifest: JSON.parse(fs.readFileSync(path.join(main, "package.json"), "utf8")) };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
@@ -109,4 +114,126 @@ test("a command whose file is inside the crate's directory stops the pack", () =
   // With a files list nothing is left out, so nothing is in the way.
   const { list } = packed({ fields: { bin: { legacy: "rs/cli.js" }, files: ["rs"] }, args: ["--manifest", "rs/Cargo.toml"], extraFiles: { "rs/cli.js": "#!/usr/bin/env node\n" } });
   assert.ok(list.includes("rs/cli.js"));
+});
+
+// ───────────────────── the helper a packed binary carries ────────────────────
+
+// A stand-in for a built binary: bytes that are no text, with `texts` among them.
+const binaryWith = (...texts) => Buffer.concat([Buffer.from([0x7f, 0x45, 0x4c, 0x46, 0, 1, 2, 0xff]), ...texts.flatMap((text) => [Buffer.from(text), Buffer.from([0, 0xfe])])]);
+// A platform other than this machine's, and where a build of `toy` for a platform goes.
+const otherKey = key === "darwin-arm64" ? "linux-x64" : "darwin-arm64";
+const artifact = (platform) => `artifacts/${platform}/toy${platform.startsWith("win32") ? ".exe" : ""}`;
+
+test("the packer and the Rust helper agree on the texts a binary is read by", () => {
+  const helper = fs.readFileSync(new URL("../../templates/rust/js_fallback.rs", import.meta.url), "utf8");
+  assert.ok(Number(helper.match(/^\/\/! rustify JS fallback v(\d+)/)[1]) >= 7);
+  assert.ok(helper.includes(`pub const RECORD_MARK: &str = "${RECORD_MARK}";`));
+  assert.ok(helper.includes("std::hint::black_box(RECORD_MARK);"), "the helper keeps the text in the binary");
+  // Rust joins the two lines of the message into one text.
+  assert.ok(helper.replace(/\\\r?\n\s*/g, "").includes(`this command ${STANDALONE_TEXT}`));
+  assert.ok(helper.includes(`pub const ROOT_ENV: &str = "${DEFAULT_ROOT_ENV}";`));
+});
+
+test("a binary's helper is read from the texts in it", () => {
+  assert.equal(helperIn(binaryWith(STANDALONE_TEXT, TRACE_LINE, RECORD_MARK, DEFAULT_ROOT_ENV)), 7, "v7: every text, the record's among them");
+  assert.equal(helperIn(binaryWith(STANDALONE_TEXT, TRACE_LINE, DEFAULT_ROOT_ENV)), 5, "v5 and v6 say when they hand back");
+  assert.equal(helperIn(binaryWith(STANDALONE_TEXT, DEFAULT_ROOT_ENV)), 1, "v1 to v4");
+  assert.equal(helperIn(binaryWith(DEFAULT_ROOT_ENV)), 1, "no helper, but the root variable by name");
+  assert.equal(helperIn(binaryWith("MYCLI_PACKAGE_ROOT"), "MYCLI_PACKAGE_ROOT"), 1, "under the project's own name for it");
+  assert.equal(helperIn(binaryWith("MYCLI_PACKAGE_ROOT")), 0, "which is no trace of anything where the project names another");
+  assert.equal(helperIn(binaryWith("some other text")), 0);
+  assert.equal(helperIn(Buffer.alloc(0)), 0);
+  // The builds of every platform count: an older helper anywhere decides.
+  assert.equal(leastHelper([7, 7, 7]), 7);
+  assert.equal(leastHelper([7, 5, 7]), 5);
+  assert.equal(leastHelper([7, 5, 1, 0]), 1);
+  assert.equal(leastHelper([7, 0]), 0, "a build without the helper is not one that reads the record");
+  assert.equal(leastHelper([0, 0]), 0);
+  assert.equal(leastHelper([]), 0, "no build at all");
+  assert.deepEqual([7, 5, 1, 0].map(helperName), ["v7 or later", "v5 or v6", "older than v5, or the binary reads the root variable itself", "none"]);
+});
+
+test("the packed package.json names the helper of each command's binary, the mode and launcher 5", () => {
+  const v7 = packed({ extraFiles: { [artifact(key)]: binaryWith(STANDALONE_TEXT, TRACE_LINE, RECORD_MARK) } });
+  assert.deepEqual(v7.manifest.rustify, { bins: { toy: "toy" }, extra: [], launcher: 5, mode: "hybrid", helper: { toy: 7 } });
+  assert.match(v7.log, /hand-back helper: toy v7 or later/);
+  assert.doesNotMatch(v7.log, /note: under bun on Windows/);
+
+  // An older helper in the build of one platform is the answer for all of them.
+  const mixed = packed({ extraFiles: { [artifact(key)]: binaryWith(RECORD_MARK), [artifact(otherKey)]: binaryWith(STANDALONE_TEXT, TRACE_LINE) } });
+  assert.equal(mixed.manifest.rustify.helper.toy, 5);
+  assert.match(mixed.log, /hand-back helper: toy v5 or v6/);
+  assert.match(mixed.log, /note: under bun on Windows, toy will run from inside the package: its helper cannot find the package/);
+
+  // The root variable under the project's name for it.
+  const named = packed({ fields: { rustify: { mode: "hybrid", bins: { toy: "toy" }, rootEnv: "MYCLI_PACKAGE_ROOT" } }, extraFiles: { [artifact(key)]: binaryWith("MYCLI_PACKAGE_ROOT") } });
+  assert.equal(named.manifest.rustify.helper.toy, 1);
+  assert.equal(named.manifest.rustify.rootEnv, "MYCLI_PACKAGE_ROOT");
+
+  // No helper: said so, and in a hybrid package the binary stays in the package under bun on Windows.
+  const bare = packed();
+  assert.deepEqual([bare.manifest.rustify.helper, bare.manifest.rustify.mode], [{ toy: 0 }, "hybrid"]);
+  assert.match(bare.log, /hand-back helper: toy none/);
+  assert.match(bare.log, /note: under bun on Windows, toy will run from inside the package: a binary without the helper/);
+});
+
+test("a native package says so, and two commands of one binary share its helper", () => {
+  const native = packed({ fields: { bin: undefined, rustify: { bins: { toy: "toy", "toy-alias": "toy" } } } });
+  assert.deepEqual(native.manifest.rustify, { bins: { toy: "toy", "toy-alias": "toy" }, extra: [], launcher: 5, mode: "native", helper: { toy: 0 } });
+  assert.match(native.log, /hand-back helper: toy none/);
+  assert.doesNotMatch(native.log, /note: under bun on Windows/, "a native package's binary without the helper goes to the commands directory");
+});
+
+// ───────────────── the JavaScript a command was until now ────────────────────
+
+// Launcher v5 starts it where no native binary is installed. The packer
+// writes down which file that is, from the project's own `bin`, and keeps the
+// file in the package.
+const hybridBins = { mode: "hybrid", bins: { toy: "toy", "toy-alias": "toy" } };
+
+test("a hybrid package names, for each command that was a file of the project's own, that file; a command that never was one has none", () => {
+  const { manifest, list, log } = packed({ fields: { bin: { toy: "./src/cli.js", legacy: "src/cli.js" }, rustify: hybridBins } });
+  assert.deepEqual(manifest.rustify.js, { toy: "src/cli.js" });
+  assert.deepEqual(manifest.bin, { toy: "rustify/toy", legacy: "src/cli.js", "toy-alias": "rustify/toy-alias" }, "the launcher takes the command's place");
+  assert.ok(list.includes("src/cli.js"));
+  assert.match(log, /JavaScript where no native binary is installed: toy → src\/cli\.js\n/);
+  // A package whose commands were never files of its own says nothing.
+  const none = packed({ fields: { rustify: hybridBins } });
+  assert.equal(none.manifest.rustify.js, undefined);
+  assert.doesNotMatch(none.log, /JavaScript where no native binary/);
+});
+
+test("`bin` as one file names the command after the package, without its scope", () => {
+  const plain = packed({ fields: { bin: "src/cli.js", rustify: { mode: "hybrid", bins: { "rustify-unit-pack": "toy" } } } });
+  assert.deepEqual(plain.manifest.rustify.js, { "rustify-unit-pack": "src/cli.js" });
+  const scoped = packed({ fields: { name: "@rustify-unit/pack", bin: "src/cli.js", rustify: { mode: "hybrid", bins: { pack: "toy" } } } });
+  assert.deepEqual(scoped.manifest.rustify.js, { pack: "src/cli.js" });
+});
+
+test("a `files` list that left the command's file to npm's rule for `bin` gets it by name, so that it is still shipped", () => {
+  // npm ships what `bin` names whatever `files` says, and the launcher is what `bin` names now.
+  const left = packed({ fields: { bin: { toy: "src/cli.js" }, files: ["lib"], rustify: hybridBins }, extraFiles: { "lib/index.js": "\n" } });
+  assert.deepEqual(left.manifest.rustify.js, { toy: "src/cli.js" });
+  assert.deepEqual(left.manifest.files, ["lib", "rustify", "src/cli.js"]);
+  assert.ok(left.list.includes("src/cli.js"));
+  // A list that names the file, or a directory it lies in, stays as it is.
+  for (const files of [["src"], ["./src/"], ["src/cli.js"], ["."]]) {
+    const { manifest } = packed({ fields: { bin: { toy: "src/cli.js" }, files, rustify: hybridBins } });
+    assert.deepEqual(manifest.files, [...files, "rustify"], JSON.stringify(files));
+    assert.deepEqual(manifest.rustify.js, { toy: "src/cli.js" });
+  }
+  // A pattern is not read: the file is named once more.
+  const pattern = packed({ fields: { bin: { toy: "src/cli.js" }, files: ["src/*.js"], rustify: hybridBins } });
+  assert.deepEqual(pattern.manifest.files, ["src/*.js", "rustify", "src/cli.js"]);
+});
+
+test("a `bin` that names a file the package does not ship, or none inside it, gives the command no JavaScript, and the packer says so", () => {
+  const absent = packed({ fields: { bin: { toy: "dist/cli.js", legacy: "src/cli.js" }, rustify: hybridBins } });
+  assert.equal(absent.manifest.rustify.js, undefined);
+  assert.match(absent.log, /note: "bin" names a file the package does not ship for toy \(dist\/cli\.js\)/);
+  for (const target of ["../outside.js", "/abs/cli.js", "C:\\abs\\cli.js", "", "src/"]) {
+    const { manifest, log } = packed({ fields: { bin: { toy: target, legacy: "src/cli.js" }, rustify: hybridBins } });
+    assert.equal(manifest.rustify.js, undefined, JSON.stringify(target));
+    assert.doesNotMatch(log, /JavaScript where no native binary/);
+  }
 });

@@ -1,5 +1,15 @@
 #!/usr/bin/env node
-// rustify install smoke test v3 — zero dependencies, runs on node or bun.
+// rustify install smoke test v4 — zero dependencies, runs on node or bun.
+// (v4: it knows the commands directory of launcher v5, and checks that a
+// command turned native by its rules: under pnpm every command of the
+// package, from a file of its own name there; on Windows that the native
+// copy is there and the installed package holds none, or beside the launcher
+// for a command whose binary could not find its package from there under
+// bun; on Linux and macOS under bun and npm that none was made. It also
+// knows that launcher v5 starts a hybrid package's JavaScript where no
+// native binary is installed: an install without the platform package fails
+// here before any command runs, the files the package names for that are
+// looked for, and --no-binary tests that way on purpose.)
 //
 // Installs a packed release the way a user would (`bun i -g`, `npm i -g` or
 // `pnpm add -g`), runs a command from it, and fails unless the native binary
@@ -34,6 +44,14 @@
 //                                        such as linux-arm64); same for handback
 //                           [real-home]  this command gets your own home directory
 //   --real-home           every command under test gets your own home directory
+//   --no-binary           take the platform package away after the install, as
+//                         when its download failed or optional dependencies
+//                         were left out. For a "hybrid" package: --run and
+//                         --also then say what the package's own JavaScript
+//                         must answer, [handback] holds for a command the
+//                         launcher handed to it, and
+//                         `[1] <command> => is not installed` for one that has
+//                         no JavaScript. Nothing may be rewired.
 //
 // Installs go to a temp directory. Your real global installs are not touched.
 // pnpm gets a PNPM_HOME, store and cache of its own there, and the commands
@@ -67,6 +85,13 @@
 // directory (bun reads a `.env` there), the system keychain, and Windows
 // programs that ask the system instead of the environment for their folders.
 //
+// Launcher v5 keeps commands in the user's cache where it has to (see "The
+// commands directory" in launcher.cjs). With a home directory of their own,
+// the commands under test have that cache there too, and it goes with the
+// test. A command that gets your real home directory gets RUSTIFY_CACHE_DIR
+// set to a directory of the test instead, unless you set that variable
+// yourself, so that no binary of the release is left in your cache.
+//
 // Who answered: a command the binary hands back to the JavaScript passes its
 // line just like one the binary answers itself. For a line marked [native] or
 // [handback] the test sets RUSTIFY_HANDBACK_TRACE, which makes the hand-back
@@ -90,6 +115,8 @@ import { TRACE_ENV, TRACE_LINE, dependencyScriptFailure, homeVariables, parseLin
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const isWindows = process.platform === "win32";
+// The launcher's own rules for where a command is kept (loaded, not run).
+const launcher = createRequire(import.meta.url)("./launcher.cjs");
 
 function parseArgs(argv) {
   const out = { also: [], env: [] };
@@ -110,10 +137,12 @@ const opts = parseArgs(process.argv.slice(2));
 if (!opts.run) {
   console.error(
     'usage: smoke.mjs --dist <dir> --run "<command> [args]" [--expect <text>] [--also "<command> [args] => <text>"]... ' +
-      "[--registry <url>] [--installer bun|npm|pnpm] [--env NAME=value]... [--real-home]",
+      "[--registry <url>] [--installer bun|npm|pnpm] [--env NAME=value]... [--real-home] [--no-binary]",
   );
   process.exit(2);
 }
+// --no-binary: the release is installed without its platform package.
+const noBinary = opts["no-binary"] !== undefined && opts["no-binary"] !== "false";
 // --env NAME=value, for the commands under test only (not for the install).
 const commandEnv = Object.fromEntries(
   opts.env.map((pair) => {
@@ -251,6 +280,10 @@ function environment(userHome, { realHome = false, trace = false, pnpmHome = nul
   if (!realHome && !everyRealHome) {
     env = withEnv(env, homeVariables(userHome));
     if (runtimeDirs.length) env = withPath(env, runtimeDirs);
+  } else if (!Object.keys(env).some((name) => (isWindows ? name.toUpperCase() : name) === launcher.CACHE_ENV)) {
+    // With the real home directory, the launcher's commands directory would
+    // be in the real cache: the test's own instead.
+    env = withEnv(env, { [launcher.CACHE_ENV]: path.join(work, "cache") });
   }
   // A pnpm user's commands run with PNPM_HOME set and its command directory
   // in PATH, the directory the launcher finds pnpm's scripts in.
@@ -324,6 +357,48 @@ function binaryOf(packageDir, name) {
   } catch {
     return null;
   }
+}
+
+// The installed package's own package.json, as the launcher reads it.
+function manifestOf(packageDir) {
+  return JSON.parse(fs.readFileSync(path.join(packageDir, "package.json"), "utf8"));
+}
+
+// The file launcher v5 keeps for the command `name` in the commands directory
+// of the install in `packageDir`, when the command runs with the environment
+// `env`; null where it keeps none. By the launcher's own rule (commandsDir).
+function commandFile(packageDir, name, env) {
+  try {
+    const where = launcher.commandsDir(packageDir, manifestOf(packageDir), env, isWindows);
+    return where ? path.join(where.dir, name + (isWindows ? ".exe" : "")) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Under bun on Windows: the file of the command `name` in the commands
+// directory beside bun's shims in `<home>\bin`, or null.
+function bunCommandFile(home, packageDir, name) {
+  try {
+    const where = launcher.commandsAt(path.join(home, "bin", launcher.BUN_COMMANDS), packageDir, manifestOf(packageDir), true);
+    return where ? path.join(where.dir, `${name}.exe`) : null;
+  } catch {
+    return null;
+  }
+}
+
+// Whether `a` and `b` are the same file, however each path spells it (on
+// Windows: letters, and 8.3 short names).
+function sameFile(a, b) {
+  const real = (file) => {
+    try {
+      const full = fs.realpathSync.native(file);
+      return isWindows ? full.toLowerCase() : full;
+    } catch {
+      return null;
+    }
+  };
+  return Boolean(a && b && real(a) && real(a) === real(b));
 }
 
 // Why this test cannot see who answers the command `name`, or "" when it can.
@@ -404,7 +479,41 @@ function check(installer, registry) {
     console.log(`  note  ${installer}: bun did not run an install script of a dependency (\`bun pm -g untrusted\` names it); the package behaves as it does for every bun user`);
   }
   if (!fs.existsSync(bin)) return bad(`${installer}: ${bin} was not created`);
-  ok(`${installer}: installed ${spec}`);
+  if (noBinary) {
+    // The platform package is taken away after the install, as when its
+    // download failed. (Telling the package manager to leave optional
+    // dependencies out does not do it everywhere: for a global install npm
+    // 11.19 installs them whatever --omit=optional says, and pnpm 11.7
+    // whatever --config.optional=false says; bun 1.4 leaves them out.)
+    try {
+      fs.rmSync(platformPackageOf(packageDir), { recursive: true, force: true, maxRetries: 3 });
+    } catch {}
+  }
+  ok(`${installer}: installed ${spec}${noBinary ? ", and its platform package taken away" : ""}`);
+
+  // Launcher v5 starts a hybrid package's own JavaScript where the platform
+  // package is missing. Without this check such an install would pass its
+  // first runs here, answered by the JavaScript.
+  const isNative = !plan.commands || plan.commands.includes(command);
+  const installedBinary = isNative ? binaryOf(packageDir, command) : null;
+  if (noBinary && installedBinary) {
+    return bad(`${installer}: the platform package ${plan.name}-${hostKey} is installed (${installedBinary}), though it was to be left out`);
+  }
+  if (!noBinary && isNative && !installedBinary) {
+    return bad(
+      `${installer}: the platform package ${plan.name}-${hostKey} was not installed with ${spec}, or lacks the binary of \`${command}\`: ` +
+        "no native binary can answer the command",
+    );
+  }
+  // The files the package names as the commands' own JavaScript are what the
+  // launcher starts on a platform without a build: they have to be there.
+  const jsNamed = Object.entries(manifestOf(packageDir).rustify?.js || {});
+  const jsLost = jsNamed.filter(([, entry]) => !fs.existsSync(path.join(packageDir, entry)));
+  if (jsLost.length) {
+    bad(`${installer}: the package names ${jsLost.map(([name, entry]) => `${entry} as the JavaScript of \`${name}\``).join(", ")}, and did not ship it`);
+  } else if (jsNamed.length) {
+    ok(`${installer}: the JavaScript of ${jsNamed.map(([name]) => `\`${name}\``).join(", ")} is installed, for where there is no native binary`);
+  }
 
   const first = run(bin);
   if (first.code !== runCode || !first.text.includes(expect)) {
@@ -418,6 +527,36 @@ function check(installer, registry) {
   const second = run(bin);
   if (second.code !== runCode || !second.text.includes(expect)) {
     return bad(`${installer}: second run exited ${second.code}. Output:\n${second.text}`);
+  }
+  // The first run rewrites the script that started it. cmd.exe, which reads a
+  // batch file one command at a time, goes on in the new file where it had
+  // got to in the old one: the command must not be started a second time
+  // there, and cmd.exe must find nothing it cannot read.
+  if (second.stdout && first.stdout === second.stdout + second.stdout) {
+    bad(`${installer}: the first run printed everything twice: the command was started again after the launcher had rewired it. Output:\n${first.text}`);
+  } else if (isWindows && /is not recognized as an internal or external command|was unexpected at this time/.test(first.stderr) && !/is not recognized as an internal or external command|was unexpected at this time/.test(second.stderr)) {
+    bad(`${installer}: after the first run cmd.exe went on in the script the launcher had rewritten, and could not read it:\n${first.stderr}`);
+  }
+  const launcherFile = path.join(packageDir, plan.launcherDir || "bin", command);
+  if (noBinary) {
+    // The launcher found no binary and started the package's JavaScript, or
+    // said what is missing: either way it has to leave every file as it was.
+    const rewired = [];
+    const kept = commandFile(packageDir, command, env);
+    if (isNative && !isScript(launcherFile)) rewired.push("the launcher in the package is no longer the script");
+    if (kept && fs.existsSync(path.dirname(kept))) rewired.push(`a commands directory was made (${path.dirname(kept)})`);
+    if (installer === "bun" && isWindows) {
+      const bunx = fs.readFileSync(path.join(home, "bin", `${command}.bunx`));
+      if (!(bunx.readUInt16LE(bunx.length - 2) & 0b100)) rewired.push("bun's shim no longer starts a script");
+    } else if (installer === "pnpm" || isWindows) {
+      if (fs.readFileSync(bin, "utf8").includes(launcher.PNPM_MARK)) rewired.push(`${installer}'s command script was rewritten`);
+    } else if (!isScript(bin)) {
+      rewired.push("the command is no longer a script");
+    }
+    if (rewired.length) bad(`${installer}: with no binary to start, ${rewired.join("; ")}`);
+    else ok(`${installer}: with no binary to start, the command stays as ${installer} installed it, and no file was rewired`);
+    extras(installer, home, packageDir, userHome);
+    return removal(installer, home, bin);
   }
   // Binaries the package ships without a command must have arrived as well.
   for (const extra of (plan.extra || {})[hostKey] || []) {
@@ -438,19 +577,39 @@ function check(installer, registry) {
     return removal(installer, home, bin);
   }
 
-  // The launcher puts the binary beside itself (bun, npm), or points pnpm's
-  // scripts at the platform package's and leaves pnpm's store alone.
-  const launcherFile = path.join(packageDir, plan.launcherDir || "bin", command);
-  const native = installer === "pnpm" ? binaryOf(packageDir, command) : launcherFile + (isWindows ? ".exe" : "");
+  // Where the launcher put the native binary, by its rules (the top of
+  // launcher.cjs): on Linux and macOS under bun and npm over the launcher
+  // itself; under pnpm, and on Windows, in the commands directory, outside
+  // the package manager's tree; on Windows beside the launcher for a command
+  // whose binary could not find its package from there under bun.
+  const fold = (s) => (isWindows ? s.toLowerCase() : s);
+  let native;
   if (installer === "pnpm") {
+    native = binaryOf(packageDir, command);
     if (!native) return bad(`${installer}: the binary behind \`${command}\` was not found in the platform package`);
-    const scripts = isWindows ? [bin, pnpmScriptOf(bin), `${pnpmScriptOf(bin)}.ps1`] : [bin];
-    const fold = (s) => (isWindows ? s.toLowerCase() : s);
-    const stale = scripts.filter((file) => {
-      const text = fs.existsSync(file) ? fold(fs.readFileSync(file, "utf8")) : "";
-      const named = [native, native.split("\\").join("/")].some((form) => text.includes(fold(form)));
-      return !named || text.includes("cmd-shim-target=");
-    });
+    // The first run of one command rewires every command of the package: a
+    // command named otherwise than its binary has to start it directly too.
+    const commands = plan.commands && plan.commands.length ? plan.commands : [command];
+    const stale = [];
+    const lost = [];
+    for (const name of commands) {
+      const script = binFor(installer, home, name);
+      const file = commandFile(packageDir, name, env);
+      const scripts = isWindows ? [script, pnpmScriptOf(script), `${pnpmScriptOf(script)}.ps1`] : [script];
+      for (const one of scripts) {
+        const text = fs.existsSync(one) ? fs.readFileSync(one, "utf8") : "";
+        // The file its short cut starts first, as the script's own line names it.
+        const format = one.endsWith(".cmd") ? "cmd" : one.endsWith(".ps1") ? "ps1" : "sh";
+        const first = launcher.scriptFile(text, format);
+        const named = Boolean(file && first) && fold(first.split("\\").join("/")) === fold(file.split("\\").join("/"));
+        if (!named || text.includes("cmd-shim-target=")) stale.push(one);
+      }
+      // The file there is the platform package's binary, under the command's name.
+      const packaged = binaryOf(packageDir, name);
+      if (!file || !packaged || !fs.existsSync(file) || fs.statSync(file).size !== fs.statSync(packaged).size) {
+        lost.push(`\`${name}\` (${file || "no commands directory to be had"})`);
+      }
+    }
     if (stale.length) {
       const names = stale.map((f) => path.basename(f)).join(", ");
       // What pnpm wrote, to see what the launcher did not recognise.
@@ -458,37 +617,66 @@ function check(installer, registry) {
         .map((f) => `--- ${f}${fs.existsSync(f) ? `\n${fs.readFileSync(f, "utf8").slice(0, 4000)}` : " (missing)"}`)
         .join("\n");
       bad(`${installer}: pnpm's ${names} still ${stale.length === 1 ? "starts" : "start"} the launcher, so every start pays for a JS runtime\n${shown}\n--- in ${path.dirname(bin)}: ${fs.readdirSync(path.dirname(bin)).join(", ")}`);
+    } else if (commands.length > 1) {
+      ok(`${installer}: pnpm's commands (${commands.join(", ")}) start the binary directly, each from a file of its own name in the commands directory`);
+    } else {
+      ok(`${installer}: pnpm's command starts the binary directly, from the commands directory`);
     }
-    else ok(`${installer}: pnpm's command starts the binary directly`);
+    if (lost.length) bad(`${installer}: the commands directory lacks the binary for ${lost.join(", ")}`);
     if (!isScript(launcherFile) || fs.existsSync(`${launcherFile}.exe`)) {
       bad(`${installer}: the launcher in pnpm's store was changed or got a copy beside it; other installs share those files`);
     } else {
       ok(`${installer}: pnpm's store is as pnpm left it`);
     }
   } else if (isWindows) {
+    // Under bun the commands directory is beside bun's shims, which its .bunx
+    // names by a path down from bun's directory; behind npm's scripts it is
+    // in the user's cache.
+    const kept = installer === "bun" ? bunCommandFile(home, packageDir, command) : commandFile(packageDir, command, env);
+    // bun's shim sets no variable: only a binary that reads the record of
+    // the commands directory, or has no package to look for, is started
+    // from there. Any other keeps its copy beside the launcher, as in v4.
+    const moved = Boolean(kept) && (installer !== "bun" || launcher.readsRecord(manifestOf(packageDir).rustify, command));
+    native = moved ? kept : `${launcherFile}.exe`;
     if (!fs.existsSync(native)) {
       return bad(`${installer}: ${native} is missing, so the binary runs from the platform package`);
     }
-    ok(`${installer}: native copy is in place beside the launcher`);
+    if (!moved) {
+      ok(`${installer}: native copy is in place beside the launcher (under bun, the binary could not find its package from the commands directory: it needs the hand-back helper v7)`);
+    } else if (fs.existsSync(`${launcherFile}.exe`)) {
+      bad(`${installer}: a native copy is beside the launcher as well, inside the package, where a running one is in the way of an upgrade`);
+    } else {
+      ok(`${installer}: native copy is in the commands directory, and the installed package holds none`);
+    }
     // The package manager's shim must now start that copy, not the launcher.
     if (installer === "bun") {
       const bunx = fs.readFileSync(path.join(home, "bin", `${command}.bunx`));
       const flags = bunx.readUInt16LE(bunx.length - 2);
       const target = bunx.subarray(0, bunx.length - 6).toString("utf16le");
-      if (!(flags & 0b100) && target.toLowerCase().endsWith(`${command}.exe`.toLowerCase())) {
-        ok(`${installer}: bun's shim starts the binary directly`);
-      } else {
-        bad(`${installer}: bun's shim still starts the launcher, so every start pays for a JS runtime`);
-      }
+      // A relative target starts at the parent of the shim's directory.
+      const started = flags & 0b1000 ? target : path.resolve(home, target);
+      if (flags & 0b100) bad(`${installer}: bun's shim still starts the launcher, so every start pays for a JS runtime`);
+      else if (!sameFile(started, native)) bad(`${installer}: bun's shim starts ${started}, not ${native}`);
+      else ok(`${installer}: bun's shim starts the binary directly`);
     } else {
-      const cmd = fs.readFileSync(bin, "utf8");
-      if (cmd.includes(`${command}.exe"`)) ok(`${installer}: npm's shim starts the binary directly`);
+      const raw = fs.readFileSync(bin, "utf8");
+      const cmd = fold(raw);
+      // The short cut names the copy as its own line says, and starts it on
+      // its last line, after which npm's own script goes on.
+      const first = moved ? launcher.scriptFile(raw, "cmd") : null;
+      const starts = moved ? Boolean(first) && sameFile(first, native) && /" %\*\r?\n:own_rustify\r?\n/.test(raw) : cmd.includes(fold(`${command}.exe"`));
+      if (starts) ok(`${installer}: npm's shim starts the binary directly`);
       else bad(`${installer}: npm's shim still starts the launcher, so every start pays for a JS runtime`);
     }
-  } else if (isScript(bin)) {
-    bad(`${installer}: the command is still a script after the first run, so every start pays for a JS runtime`);
   } else {
-    ok(`${installer}: the command is now the native binary itself`);
+    native = launcherFile;
+    if (isScript(bin)) bad(`${installer}: the command is still a script after the first run, so every start pays for a JS runtime`);
+    else ok(`${installer}: the command is now the native binary itself`);
+    // bun and npm need no commands directory on Linux and macOS: none is made.
+    const kept = commandFile(packageDir, command, env);
+    if (kept && fs.existsSync(path.dirname(kept))) {
+      bad(`${installer}: a commands directory was made (${path.dirname(kept)}), which ${installer} has no use for on this system`);
+    }
   }
 
   // Installing the same version again must leave a working command.
@@ -559,11 +747,15 @@ function extras(installer, home, packageDir, userHome) {
     // what the command prints for its users, so it is taken out again.
     const handedBack = result.stderr.includes(TRACE_LINE);
     const text = result.stdout + result.stderr.split(`${TRACE_LINE}\n`).join("").split(TRACE_LINE).join("");
-    const unseen = who ? cannotTell(packageDir, name) : "";
+    // --no-binary: the launcher writes the line itself when it hands a
+    // command to the JavaScript, and no binary is there to answer one.
+    const unseen = who && !noBinary ? cannotTell(packageDir, name) : "";
     if (result.code !== code || !text.includes(wanted)) {
       bad(`${installer}: \`${line}\` exited ${result.code} and should exit ${code} and print "${wanted}". Output:\n${text}`);
     } else if (unwanted && text.includes(unwanted)) {
       bad(`${installer}: \`${line}\` must not print "${unwanted}". Output:\n${text}`);
+    } else if (who === "native" && noBinary) {
+      bad(`${installer}: \`${line}\` is marked [native], but the release was installed without its binary (--no-binary): nothing native can answer.`);
     } else if (unseen) {
       bad(`${installer}: \`${line}\` is marked [${who}], but who answered it cannot be seen: ${unseen}.`);
     } else if (who === "native" && handedBack) {

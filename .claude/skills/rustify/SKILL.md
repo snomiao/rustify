@@ -104,7 +104,7 @@ from a job in the project's own workflow. Projects never list platforms.
    commands that are still JavaScript or handed back to it, and for ported
    ones — one line each, `<command> [args] => <text it must print>`, with
    `[native]` or `[handback]` in front to say who must answer it, which needs
-   the hand-back helper v5 in the crate). The smoke commands run with an
+   the hand-back helper v5 or later in the crate). The smoke commands run with an
    empty home directory of their own; `[real-home]` on a line gives the real
    one. If the project's build needs its own runners or steps, keep its
    build jobs, have them upload `native-<platform key>` artifacts, and pass
@@ -125,9 +125,16 @@ from a job in the project's own workflow. Projects never list platforms.
    Only map a command to a cargo bin once that binary can answer every
    invocation of the command. While part of the command is still TypeScript,
    the Rust binary must hand those invocations back to the JavaScript entry:
-   copy `templates/rust/js_fallback.rs` into the crate. Hand back everything
+   copy `templates/rust/js_fallback.rs` into the crate (v7; a crate with v5
+   or v6 keeps working, and the pack log says what it misses: under bun on
+   Windows its command stays inside the installed package, where a running
+   one is in the way of an upgrade). Hand back everything
    that is not `verified` or at least `ported` in the parity ledger — a
    `partial` Rust command behaves differently from what users have today.
+   Leave the command in the project's own `bin`: the packer writes down the
+   file it names (`rustify.js`), and launcher v5 starts that file where there
+   is no native binary (a platform without a build, optional dependencies
+   left out) instead of ending with an error.
 3. Connect it to how the project releases today. If a workflow already decides
    versions (semantic-release, release-plz), have it call this one
    (`uses: ./.github/workflows/rust-npm-release.yml` with `version` and
@@ -166,8 +173,8 @@ move. The procedure is `docs/porting.md`; follow it exactly. In short:
    `setup` and `after` lines are POSIX shell, run on Windows by Git for
    Windows' bash), then switch the command over in `main.rs`.
    Rust takes only the situations it implements exactly and hands back the
-   rest, through `js_fallback::attempt` (helper v5); `--handback` proves which
-   cases it really answers itself.
+   rest, through `js_fallback::attempt` (helper v5 and later; the template is
+   v7); `--handback` proves which cases it really answers itself.
 3. Pass the test to the pipeline with `parity:` so CI holds the line, and
    name in `parity-platforms` every platform where the binary answers
    natively, or hand that platform back; `parity:` runs on each, and its
@@ -188,9 +195,14 @@ After changing anything in `templates/` or `.github/workflows/`:
 1. `node --test tests/unit/*.test.mjs` and `tests/e2e/run.sh` (builds a toy binary,
    publishes it to a throwaway local registry, installs it with bun and npm,
    and with pnpm when it is installed, into a temp directory, checks the
-   result).
+   result). For a change to where a command is kept or how it is started
+   (launcher v5: the commands directory, the JavaScript where there is no
+   binary), also `node tests/e2e/upgrade.mjs`, which upgrades a package
+   while one of its commands runs.
 2. Open a PR here. The `ci` workflow runs the whole pipeline on the toy binary
    on all six platforms. Windows and macOS behaviour is only ever proven there.
+   Its `old-helper` job installs a binary that carries hand-back helper v6,
+   as ported projects do: a project that changes nothing must keep working.
 3. After merging, and once `ci` is green on main, fast-forward the branch
    projects follow: `git push origin main:releases/v1`. Never force it. A
    change that projects must adapt to goes to a new `releases/v2` instead.
