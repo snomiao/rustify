@@ -22,9 +22,9 @@ Not released yet, on purpose:
   They wait for the launcher that keeps the Windows copy outside the package.
 - **wtx.** Its binary hands every invocation back, so a native release would
   only add a start.
-- **rustdesk-skill.** Not on npm yet, so there is no trusted publisher to set
-  up; its first version needs a token or a publish by hand. The packed
-  release is ready (run 47522076935 in its repository).
+- **rustdesk-skill.** Not published to npm: the owner decided on 2026-12-07
+  that it needs no npm package. The packed release (run 47522076935 in its
+  repository) stays unused.
 
 ### npm serves a version minutes after `npm publish` returned
 

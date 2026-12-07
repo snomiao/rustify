@@ -7,6 +7,12 @@ playwright-cli. It connects to a remote machine, finds the password field
 with OCR, types, clicks and takes screenshots, and keeps a password store and
 a recents list.
 
+## Distribution
+
+No npm package, by the owner's decision (2026-12-07). The publish workflow
+from snomiao/rustdesk.skill PR #9 stays off; `projects.toml` lists no `npm`
+for it.
+
 ## State
 
 - **Native on Linux and macOS:** every command in its plain spellings:

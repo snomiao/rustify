@@ -145,7 +145,7 @@ rust = ["rs/src"]
 [[project]]
 name = "rustdesk.skill"
 repo = "snomiao/rustdesk.skill"
-npm = "rustdesk-skill"
+# No npm package: the owner decided on 2026-12-07 that it is not needed.
 crate = "rustdesk-skill"
 manifest = "rs/Cargo.toml"
 ts = ["."]
