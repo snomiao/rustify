@@ -890,6 +890,36 @@ JavaScript name the same runtime, that a preload in `BUN_OPTIONS` or
         [1] mycli-native-only => is not installed
 ```
 
+### Report the runtime in `--version`
+
+Use `mycli --version` as the standard first check for which runtime is
+answering the installed command. Keep the version number first and append
+the runtime that actually produced the output, such as `rust`, `bun`, or
+`node`. Report the build profile (`debug` or `release`) and source (such as
+a registry release or a short Git commit) when the project can determine
+them. Leave out build information that the executable does not have.
+
+```text
+1.2.3 (rust, release)
+1.2.3 (rust, debug, git 0123456789ab)
+1.2.3 (bun, git 0123456789ab)
+```
+
+A launcher can itself start under Node or Bun and then run the Rust binary.
+The version output describes the implementation that answered the flag.
+For a hybrid CLI, a different subcommand may hand back to JavaScript. Set
+`RUSTIFY_HANDBACK_TRACE=1` when checking that subcommand.
+
+Projects own their version output. An install smoke test can check both
+the runtime and the expected banner:
+
+```yaml
+    with:
+      smoke: mycli --version
+      smoke-extra: |
+        [native] mycli --version => (rust, release)
+```
+
 ### Release pipeline
 
 Projects do not copy any of this. They call it from their own workflow. The
