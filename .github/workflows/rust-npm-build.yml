@@ -475,8 +475,11 @@ jobs:
         env:
           SMOKE: ${{ inputs.smoke }}
           EXPECT: ${{ inputs.smoke-expect }}
-          NODE_ONLY: ${{ inputs.smoke-node-only }}
-          BUN_ONLY: ${{ inputs.smoke-bun-only }}
+          # (Not NODE_* or BUN_*: the commands under test see the step's
+          # environment, and a careful port hands back wherever a runtime
+          # would read a variable of its own.)
+          ONLY_NODE_LINES: ${{ inputs.smoke-node-only }}
+          ONLY_BUN_LINES: ${{ inputs.smoke-bun-only }}
           SMOKE_ENV: ${{ inputs.smoke-env }}
         run: |
           envs=()
@@ -499,7 +502,7 @@ jobs:
           }
           status=0
           for runtime in node bun; do
-            if [ "$runtime" = node ]; then lines="$NODE_ONLY"; else lines="$BUN_ONLY"; fi
+            if [ "$runtime" = node ]; then lines="$ONLY_NODE_LINES"; else lines="$ONLY_BUN_LINES"; fi
             [ "$lines" = skip ] && { echo "== $runtime only: skipped"; continue; }
             run="" expect="" also=()
             if [ -z "$lines" ]; then
