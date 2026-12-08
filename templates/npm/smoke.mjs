@@ -66,12 +66,12 @@
 //                         out (on Linux and macOS replaced by one that holds
 //                         the rest of what they hold), for the installs and
 //                         the commands under test. node: installs with npm
-//                         and pnpm; bun: with bun. Where the launchers' #!
-//                         line names node, bun alone on Linux and macOS gets
-//                         a `node` that is bun at the end of PATH, as bun's
-//                         Docker images have it (without one, env cannot
-//                         start such a launcher there); on Windows bun's own
-//                         shim starts bun where node is missing.
+//                         and pnpm; bun: with bun. bun alone on Linux and
+//                         macOS gets a `node` that is bun at the end of PATH,
+//                         as bun's Docker images have it (without one, env
+//                         starts no file whose line names node there, the
+//                         launchers included); on Windows bun's own shim
+//                         starts bun where node is missing.
 //   --no-commands-dir     Windows: install so that no commands directory can
 //                         be had (the cache is a file, and under bun so is
 //                         the place beside bun's shims). A hybrid package's
@@ -974,8 +974,9 @@ function onlyThisRuntime() {
   const starts = (tool) => spawnSync(tool, ["--version"], { stdio: "ignore", shell: isWindows, timeout: PROBE_MS }).status === 0;
   for (const hidden of other.slice(0, 1)) if (starts(hidden)) bad(`--runtime ${onlyRuntime}: ${hidden} still starts with the PATH made for the test`);
   if (!starts(onlyRuntime)) bad(`--runtime ${onlyRuntime}: ${onlyRuntime} does not start`);
-  // bun alone on Linux and macOS, and launchers whose line names node: a node
-  // that is bun, last in PATH, as in bun's Docker images.
+  // bun alone on Linux and macOS: a node that is bun, last in PATH, as in
+  // bun's Docker images. Without one, env starts no file there whose line
+  // names node: the launchers, nor a JavaScript command of the package's own.
   const line = (() => {
     try {
       const first = plan.commands && plan.commands[0];
@@ -984,7 +985,7 @@ function onlyThisRuntime() {
       return "";
     }
   })();
-  if (onlyRuntime === "bun" && !isWindows && /^#!\s*\S*\/env\s+node\s*$/.test(line)) {
+  if (onlyRuntime === "bun" && !isWindows) {
     const asked = spawnSync("bun", ["-e", "console.log(process.execPath)"], { encoding: "utf8", timeout: PROBE_MS });
     const bun = asked.status === 0 ? String(asked.stdout).trim() : "";
     if (!bun) return bad("--runtime bun: cannot tell where bun is");
@@ -993,7 +994,8 @@ function onlyThisRuntime() {
     fs.symlinkSync(bun, path.join(fallback, "node"));
     const name = Object.keys(process.env).find((key) => key === "PATH") || "PATH";
     process.env[name] = [process.env[name], fallback].filter(Boolean).join(":");
-    console.log(`  note  --runtime bun: the launchers' line is "${line}", which env cannot start without a node: ${fallback}/node is bun, last in PATH, as in bun's Docker images`);
+    const why = line ? `the launchers' line is "${line}"` : "the package has no launcher";
+    console.log(`  note  --runtime bun: ${fallback}/node is bun, last in PATH, as in bun's Docker images (${why}; env starts no file whose line names node without one)`);
   }
 }
 

@@ -108,7 +108,7 @@ on:
         default: ""
         type: string
       smoke-bun-only:
-        description: "The same for a machine with bun and no node (bun i -g). On Linux and macOS, where the launchers' line names node, it gets a `node` that is bun last in PATH, as bun's Docker images have it. Default: `smoke` (and `smoke-expect`). `skip` skips the run."
+        description: "The same for a machine with bun and no node (bun i -g). On Linux and macOS it gets a `node` that is bun last in PATH, as bun's Docker images have it: without one, env starts no file whose line names node there, the launchers included. Default: `smoke` (and `smoke-expect`). `skip` skips the run."
         required: false
         default: ""
         type: string

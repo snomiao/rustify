@@ -258,7 +258,8 @@ function launcherLine(fields) {
     fs.writeFileSync(path.join(work, "artifacts", key, `toy${exe}`), "binary");
     const run = (args) => execFileSync(process.execPath, [PACK, "pack", "--artifacts", path.join(work, "artifacts"), "--out", path.join(work, "out"), "--allow-missing", ...args], { cwd: work, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
     const log = run([]);
-    return { line: fs.readFileSync(path.join(work, "out", "main", "rustify", "toy"), "utf8").split("\n")[0], log };
+    // (On Windows a checkout may give the template CRLF line ends.)
+    return { line: fs.readFileSync(path.join(work, "out", "main", "rustify", "toy"), "utf8").split(/\r?\n/)[0], log };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
