@@ -118,12 +118,15 @@ function shimDirs(root) {
   return [path.dirname(modules), path.join(modules, ".bin")];
 }
 
-// Whether the shim `text` starts the launcher of `command` in the package
-// named `name`: it names `node_modules/<name>/rustify/<command>`, with either
-// separator.
-function startsLauncher(text, name, command) {
-  const forward = `node_modules/${name}/rustify/${command}"`;
-  return text.includes(forward) || text.includes(forward.split("/").join("\\"));
+// Whether the shim `text`, in the directory `dir`, starts the file
+// `launcher`: it names it as cmd-shim does, by its path from `dir`, after
+// `%dp0%\` in a .cmd and after `$basedir/` in a .ps1 or an sh script
+// (`node_modules/<name>/rustify/<command>` from npm's global prefix,
+// `../<name>/rustify/<command>` from a project's node_modules/.bin).
+function startsLauncher(text, dir, launcher, p = path) {
+  const relative = p.relative(dir, launcher).split("\\").join("/");
+  if (!relative || p.isAbsolute(relative)) return false;
+  return text.includes(`"%dp0%\\${relative.split("/").join("\\")}"`) || text.includes(`"$basedir/${relative}"`);
 }
 
 function main() {
@@ -159,7 +162,7 @@ function main() {
         } catch {
           continue;
         }
-        if (!startsLauncher(text, pkg.name, command)) continue;
+        if (!startsLauncher(text, dir, path.join(__dirname, command))) continue;
         const next = nodeShim(text, kind);
         if (next !== null) replace(shim, next);
       }
