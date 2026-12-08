@@ -151,6 +151,8 @@ jobs:
         [handback] toy js handed back => js cli: js handed back
         [127] toy ts hello => toy needs bun for ts: https://bun.sh
         [native] toy answer => toy answers natively
+        [on:linux,darwin] [native] toy check => args=["check"]
+        [on:win32-x64,win32-arm64] toy-alias check => toy-alias
       smoke-bun-only: |
         toy --version
         [handback] toy js handed back => js cli: js handed back

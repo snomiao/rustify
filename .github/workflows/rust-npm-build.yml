@@ -103,7 +103,7 @@ on:
         default: ""
         type: string
       smoke-node-only:
-        description: "Commands for an install on a machine with node and no bun (npm and pnpm), one per line as for smoke-no-binary: the first is run first and twice and has to turn native (`<command> [args] => <text>`, with a leading `[N] ` for exit code N), the rest are smoke-extra lines. Default: `smoke` (and `smoke-expect`). A command whose JavaScript needs bun says so there, on every system: `[127] mycli serve => mycli needs bun for serve`. `skip` skips this run."
+        description: "Commands for an install on a machine with node and no bun (npm and pnpm), one per line as for smoke-no-binary: the first is run first and twice and has to turn native (`<command> [args] => <text>`, with a leading `[N] ` for exit code N), the rest are smoke-extra lines. Default: `smoke` (and `smoke-expect`). A command whose JavaScript needs bun says so there, on every system: `[127] mycli serve => mycli needs bun for serve`. A line that begins `[on:linux,darwin] ` (platforms or keys, as for the [native:…] marker) runs on those only, for a command that is native on some systems and handed back on others. `skip` skips this run."
         required: false
         default: ""
         type: string
@@ -483,6 +483,20 @@ jobs:
           while IFS= read -r line; do
             if [ -n "$line" ]; then envs+=(--env "$line"); fi
           done <<< "$SMOKE_ENV"
+          # A line that begins `[on:<platforms>] ` runs on those only
+          # (linux, darwin, win32, or a key such as linux-arm64).
+          key="$(node -p '(process.platform === "android" ? "linux" : process.platform) + "-" + process.arch')"
+          here() {
+            case "$1" in
+              "[on:"*"] "*)
+                local list="${1#\[on:}" part
+                list="${list%%\]*}"
+                for part in ${list//,/ }; do
+                  if [ "$part" = "$key" ] || [ "$part" = "${key%%-*}" ]; then printf '%s\n' "${1#*\] }"; return; fi
+                done ;;
+              *) printf '%s\n' "$1" ;;
+            esac
+          }
           status=0
           for runtime in node bun; do
             if [ "$runtime" = node ]; then lines="$NODE_ONLY"; else lines="$BUN_ONLY"; fi
@@ -492,6 +506,8 @@ jobs:
               run="$SMOKE" expect="$EXPECT"
             else
               while IFS= read -r line; do
+                [ -n "$line" ] || continue
+                line="$(here "$line")"
                 [ -n "$line" ] || continue
                 if [ -z "$run" ]; then
                   case "$line" in
