@@ -200,9 +200,9 @@ until it adopts a newer one; nothing changes for it until then.
 
 Version 8 (the current one) keeps every name of version 7 and replaces a
 version 7 file as it is. It is for a machine that has one of node and bun
-and not the other (launcher v6 starts with `#!/usr/bin/env node` for the same
-reason; see "Without bun, without node" in
-[npm-distribution.md](npm-distribution.md)). On Linux and macOS an entry
+and not the other (launcher v6, which gets `#!/usr/bin/env node` at install
+time where no bun is found, is for the same; see "Without bun, without
+node" in [npm-distribution.md](npm-distribution.md)). On Linux and macOS an entry
 whose line is `#!/usr/bin/env node`, where node is not on PATH, is started
 with bun; one whose line is `#!/usr/bin/env bun`, where bun is not, with
 node, but only where the package's `engines` names node and the entry is not

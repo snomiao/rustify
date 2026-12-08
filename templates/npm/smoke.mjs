@@ -65,13 +65,15 @@
 //                         directories of PATH that hold the other are left
 //                         out (on Linux and macOS replaced by one that holds
 //                         the rest of what they hold), for the installs and
-//                         the commands under test. node: installs with npm
-//                         and pnpm; bun: with bun. bun alone on Linux and
-//                         macOS gets a `node` that is bun at the end of PATH,
-//                         as bun's Docker images have it (without one, env
-//                         starts no file whose line names node there, the
-//                         launchers included); on Windows bun's own shim
-//                         starts bun where node is missing.
+//                         the commands under test; no stand-in for it is put
+//                         anywhere. node: installs with npm and pnpm (pnpm 10
+//                         and later told to run install scripts, as a user
+//                         does with `pnpm approve-builds -g`: without bun,
+//                         rustify's postinstall has to run); bun: with bun.
+//                         Before the first run the installed launchers are
+//                         checked: where bun is found, byte for byte as
+//                         packed; where not, `#!/usr/bin/env node` and the
+//                         rest as packed.
 //   --no-commands-dir     Windows: install so that no commands directory can
 //                         be had (the cache is a file, and under bun so is
 //                         the place beside bun's shims). A hybrid package's
@@ -150,7 +152,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { TRACE_ENV, TRACE_LINE, dependencyScriptFailure, exesInside, homeVariables, parseLine, parseRun, preloadVariable, smokeKind, withEnv, withPath } from "./smoke-command.mjs";
+import { RUSTIFY_POSTINSTALL, TRACE_ENV, TRACE_LINE, dependencyScriptFailure, exesInside, homeVariables, parseLine, parseRun, preloadVariable, smokeKind, withEnv, withPath } from "./smoke-command.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const isWindows = process.platform === "win32";
@@ -244,15 +246,26 @@ const noBuild = kind.kind === "no-build";
 const jsOnly = noBinary || noBuild || noCommandsDir;
 const runRealHome = runLine.realHome;
 const expect = opts.expect || plan.version;
-// Install scripts of the release itself, read from what was packed.
-const ownInstallScripts = (() => {
+// Install scripts of the release itself, read from what was packed, but for
+// rustify's own postinstall (RUSTIFY_POSTINSTALL), which only matters where
+// no bun is found and which bun need not run.
+const packedScripts = (() => {
   try {
-    const scripts = JSON.parse(fs.readFileSync(path.join(dist, "main", "package.json"), "utf8")).scripts || {};
-    return ["preinstall", "install", "postinstall"].filter((name) => scripts[name]);
+    return JSON.parse(fs.readFileSync(path.join(dist, "main", "package.json"), "utf8")).scripts || {};
   } catch {
-    return [];
+    return {};
   }
 })();
+const rustifyPostinstall = packedScripts.postinstall === RUSTIFY_POSTINSTALL;
+const ownInstallScripts = ["preinstall", "install", "postinstall"].filter((name) => packedScripts[name] && !(name === "postinstall" && rustifyPostinstall));
+// The launchers as they were packed, by command.
+const packedLauncher = (name) => {
+  try {
+    return fs.readFileSync(path.join(dist, "main", plan.launcherDir || "rustify", name));
+  } catch {
+    return null;
+  }
+};
 // Installs and the commands' home directories go here. rustify's own CI
 // recognises a path of this test by the name `rustify-smoke-`.
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-smoke-"));
@@ -502,6 +515,75 @@ function cannotTell(packageDir, name) {
   return cannotTellWhy.get(key);
 }
 
+// Whether bun can be found the way env finds it for the commands under test.
+let bunHere = null;
+function bunFound() {
+  if (bunHere === null) bunHere = has("bun");
+  return bunHere;
+}
+
+// The installed launchers, before anything ran: where bun is found, byte for
+// byte as packed (rustify's postinstall changes nothing there); where it is
+// not, a launcher that named bun names node, the rest as packed, wherever
+// the package manager ran the postinstall (npm; pnpm up to 9, or told to),
+// and on Windows npm's shim of the --run command names node too.
+function launcherLines(installer, home, packageDir, bin) {
+  const names = plan.commands || [];
+  if (!names.length) return;
+  const ranScripts = installer === "npm" || (installer === "pnpm" && (pnpmMajor() < 10 || allowPnpmBuilds()));
+  const bunLine = Buffer.from("#!/usr/bin/env bun");
+  const nodeLine = Buffer.from("#!/usr/bin/env node");
+  const off = [];
+  let changed = 0;
+  for (const name of names) {
+    const packed = packedLauncher(name);
+    let installed;
+    try {
+      installed = fs.readFileSync(path.join(packageDir, plan.launcherDir || "rustify", name));
+    } catch {
+      continue;
+    }
+    if (!packed) continue;
+    const switchable = rustifyPostinstall && packed.subarray(0, bunLine.length + 1).equals(Buffer.concat([bunLine, Buffer.from("\n")]));
+    if (!switchable || bunFound() || !ranScripts) {
+      if (!installed.equals(packed)) off.push(`${name}: not as packed (${installed.subarray(0, 40).toString().split("\n")[0]})`);
+      continue;
+    }
+    const wanted = Buffer.concat([nodeLine, packed.subarray(bunLine.length)]);
+    if (!installed.equals(wanted)) off.push(`${name}: ${installed.subarray(0, 40).toString().split("\n")[0]}, not #!/usr/bin/env node with the rest as packed`);
+    else changed++;
+  }
+  if (off.length) return bad(`${installer}: the installed launchers are not what they should be ${bunFound() ? "where bun is found" : "where no bun is found"}: ${off.join("; ")}`);
+  if (changed) ok(`${installer}: no bun here, so rustify's postinstall gave the launchers #!/usr/bin/env node, the rest as packed`);
+  else if (rustifyPostinstall && bunFound()) ok(`${installer}: bun is here, so the launchers are byte for byte as packed (#!/usr/bin/env bun)`);
+  else if (rustifyPostinstall && !ranScripts) console.log(`  note  ${installer}: ran no install script, so the launchers keep #!/usr/bin/env bun`);
+  if (changed && isWindows && installer === "npm") {
+    let text = "";
+    try {
+      text = fs.readFileSync(bin, "utf8");
+    } catch {}
+    if (/"_prog=node"/.test(text) && !/"_prog=bun"/.test(text)) ok(`${installer}: npm's shim of \`${command}\` starts node`);
+    else bad(`${installer}: npm's shim of \`${command}\` does not start node:\n${text}`);
+  }
+}
+
+// The major version of the pnpm in PATH, or 0.
+let pnpmVersion = null;
+function pnpmMajor() {
+  if (pnpmVersion === null) {
+    const out = spawnSync("pnpm", ["--version"], { encoding: "utf8", shell: isWindows, timeout: PROBE_MS });
+    pnpmVersion = Number(String(out.stdout || "").trim().split(".")[0]) || 0;
+  }
+  return pnpmVersion;
+}
+// pnpm 10 and later run no install script of a package unless told to.
+// Without bun, rustify's postinstall has to run for the commands to start:
+// the node-only run tells pnpm to run it, as a user does with `pnpm
+// approve-builds -g`, and says so.
+function allowPnpmBuilds() {
+  return onlyRuntime === "node" && rustifyPostinstall && pnpmMajor() >= 10;
+}
+
 function check(installer, registry) {
   const spec = `${plan.name}@${plan.version}`;
   const home = path.join(installer === "pnpm" ? pnpmWork() : work, installer);
@@ -513,7 +595,7 @@ function check(installer, registry) {
     installer === "bun"
       ? sh("bun", ["i", "-g", spec, "--registry", registry], { BUN_INSTALL: home, BUN_INSTALL_CACHE_DIR: path.join(work, "bun-cache") })
       : installer === "pnpm"
-        ? sh("pnpm", ["add", "-g", spec, "--registry", registry, ...pnpmArgs()], pnpmEnv(home))
+        ? sh("pnpm", ["add", "-g", spec, "--registry", registry, ...pnpmArgs(), ...(allowPnpmBuilds() ? ["--config.dangerously-allow-all-builds=true"] : [])], pnpmEnv(home))
         : sh("npm", ["i", "-g", "--prefix", home, spec, "--registry", registry]);
   let install;
   let bin;
@@ -553,7 +635,8 @@ function check(installer, registry) {
   if (ownInstallScripts.length && installer !== "npm") {
     bad(`${installer}: the package has its own ${ownInstallScripts.join(", ")} script, which ${installer} does not run for a global install`);
   } else if (/blocked \d+ postinstall/i.test(`${install.stdout}${install.stderr}`)) {
-    console.log(`  note  ${installer}: bun did not run an install script of a dependency (\`bun pm -g untrusted\` names it); the package behaves as it does for every bun user`);
+    const why = rustifyPostinstall ? "rustify's postinstall among them, which bun needs not: the launchers keep their line" : "of a dependency";
+    console.log(`  note  ${installer}: bun ran no untrusted install script (${why}; \`bun pm -g untrusted\` names them), as for every bun user`);
   }
   if (!fs.existsSync(bin)) return bad(`${installer}: ${bin} was not created`);
   if (noBinary) {
@@ -574,6 +657,7 @@ function check(installer, registry) {
   }
   const how = noBinary ? ", and its platform package taken away" : noBuild ? `, which has no build for ${hostKey}` : noCommandsDir ? ", with no place for a commands directory" : "";
   ok(`${installer}: installed ${spec}${how}`);
+  launcherLines(installer, home, packageDir, bin);
 
   // Launcher v5 starts a hybrid package's own JavaScript where the platform
   // package is missing. Without this check such an install would pass its
@@ -974,29 +1058,6 @@ function onlyThisRuntime() {
   const starts = (tool) => spawnSync(tool, ["--version"], { stdio: "ignore", shell: isWindows, timeout: PROBE_MS }).status === 0;
   for (const hidden of other.slice(0, 1)) if (starts(hidden)) bad(`--runtime ${onlyRuntime}: ${hidden} still starts with the PATH made for the test`);
   if (!starts(onlyRuntime)) bad(`--runtime ${onlyRuntime}: ${onlyRuntime} does not start`);
-  // bun alone on Linux and macOS: a node that is bun, last in PATH, as in
-  // bun's Docker images. Without one, env starts no file there whose line
-  // names node: the launchers, nor a JavaScript command of the package's own.
-  const line = (() => {
-    try {
-      const first = plan.commands && plan.commands[0];
-      return first ? launcher.firstLine(launcher.readHead(path.join(dist, "main", plan.launcherDir || "rustify", first))) : "";
-    } catch {
-      return "";
-    }
-  })();
-  if (onlyRuntime === "bun" && !isWindows) {
-    const asked = spawnSync("bun", ["-e", "console.log(process.execPath)"], { encoding: "utf8", timeout: PROBE_MS });
-    const bun = asked.status === 0 ? String(asked.stdout).trim() : "";
-    if (!bun) return bad("--runtime bun: cannot tell where bun is");
-    const fallback = path.join(work, "bun-node-fallback-bin");
-    fs.mkdirSync(fallback, { recursive: true });
-    fs.symlinkSync(bun, path.join(fallback, "node"));
-    const name = Object.keys(process.env).find((key) => key === "PATH") || "PATH";
-    process.env[name] = [process.env[name], fallback].filter(Boolean).join(":");
-    const why = line ? `the launchers' line is "${line}"` : "the package has no launcher";
-    console.log(`  note  --runtime bun: ${fallback}/node is bun, last in PATH, as in bun's Docker images (${why}; env starts no file whose line names node without one)`);
-  }
 }
 
 let registry = typeof opts.registry === "string" ? opts.registry : null;

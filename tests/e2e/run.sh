@@ -14,15 +14,15 @@
 # cache in which launcher v5 keeps commands under pnpm (RUSTIFY_CACHE_DIR is
 # set for everything started here).
 #
-#   tests/e2e/run.sh            launchers use node (the default)
-#   RUNTIME=bun tests/e2e/run.sh
+#   tests/e2e/run.sh            launchers use bun (the default)
+#   RUNTIME=node tests/e2e/run.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 PACK="$REPO/templates/npm/pack.mjs"
 SMOKE="$REPO/templates/npm/smoke.mjs"
-RUNTIME="${RUNTIME:-node}"
+RUNTIME="${RUNTIME:-bun}"
 # `toy node-path` answers only where this is not set, as a careful port does.
 unset NODE_PATH
 NAME="rustify-e2e-toy"
@@ -145,8 +145,18 @@ echo "== bun i -g"
 export BUN_INSTALL="$WORK/bun" BUN_INSTALL_CACHE_DIR="$WORK/bun-cache"
 BUN_MODS="$BUN_INSTALL/install/global/node_modules"
 bun i -g "$NAME" --registry "$REGISTRY" >"$WORK/bun-install.log" 2>&1 || { cat "$WORK/bun-install.log"; die "bun i -g failed"; }
-grep -qi "blocked" "$WORK/bun-install.log" && die "bun reported a blocked install script" \
-  || pass "bun: no install script involved"
+# bun runs no untrusted install script: it blocks rustify's postinstall
+# (where the launchers name bun), which bun needs not, and the launchers stay
+# as packed.
+if [ "$RUNTIME" = bun ]; then
+  grep -qi "Blocked 1 postinstall" "$WORK/bun-install.log" \
+    && cmp -s "$WORK/npm-dist-1.2.3/main/rustify/toy" "$BUN_MODS/$NAME/rustify/toy" \
+    && pass "bun: it blocked rustify's postinstall (\"Blocked 1 postinstall\"), and the launcher is byte for byte as packed" \
+    || die "bun: $(cat "$WORK/bun-install.log")"
+else
+  grep -qi "blocked" "$WORK/bun-install.log" && die "bun reported a blocked install script" \
+    || pass "bun: no install script involved"
+fi
 check_install bun "$BUN_INSTALL/bin" "$BUN_MODS"
 
 echo "== npm i -g"
@@ -157,6 +167,40 @@ if command -v npm >/dev/null 2>&1; then
 else
   echo "  skip  npm is not installed on this machine"
 fi
+echo "== rustify's postinstall: npm i -g with bun found, and with none"
+if command -v npm >/dev/null 2>&1 && [ "$RUNTIME" = bun ]; then
+  PACKED="$WORK/npm-dist-1.2.3/main/rustify/toy"
+  # With bun in PATH: the launchers are as packed (before any first run,
+  # which puts the binary in their place).
+  npm i -g --prefix "$WORK/npm-withbun" "$NAME@1.2.3" --registry "$REGISTRY" >/dev/null 2>&1 || die "npm i -g with bun failed"
+  cmp -s "$PACKED" "$WORK/npm-withbun/lib/node_modules/$NAME/rustify/toy" && cmp -s "$PACKED" "$WORK/npm-withbun/lib/node_modules/$NAME/rustify/toy-alias" \
+    && pass "npm, bun found: the postinstall changed nothing, the launchers are byte for byte as packed" \
+    || die "npm, bun found: an installed launcher differs from the packed one"
+  # A PATH without any directory that holds bun.
+  NOBUN_PATH=""
+  IFS=: read -ra DIRS <<< "$PATH"
+  for d in "${DIRS[@]}"; do [ -n "$d" ] && [ ! -x "$d/bun" ] && NOBUN_PATH="${NOBUN_PATH:+$NOBUN_PATH:}$d"; done
+  # (In a shell of its own: this one remembers where it found bun before.)
+  /usr/bin/env PATH="$NOBUN_PATH" sh -c 'command -v bun' >/dev/null 2>&1 && die "bun is still in the PATH made without it: $(/usr/bin/env PATH="$NOBUN_PATH" sh -c 'command -v bun')"
+  PATH="$NOBUN_PATH" npm i -g --prefix "$WORK/npm-nobun" "$NAME@1.2.3" --registry "$REGISTRY" >"$WORK/npm-nobun.log" 2>&1 \
+    || { cat "$WORK/npm-nobun.log"; die "npm i -g without bun failed"; }
+  LAUNCHER="$WORK/npm-nobun/lib/node_modules/$NAME/rustify/toy"
+  [ "$(head -1 "$LAUNCHER")" = "#!/usr/bin/env node" ] && cmp -s <(tail -n +2 "$LAUNCHER") <(tail -n +2 "$PACKED") \
+    && pass "npm, no bun: the postinstall gave the launcher #!/usr/bin/env node, the rest as packed" \
+    || die "npm, no bun: the launcher begins $(head -1 "$LAUNCHER")"
+  out="$(PATH="$NOBUN_PATH" "$WORK/npm-nobun/bin/toy" hello 2>&1)"
+  [[ "$out" == *"version=1.2.3"* ]] && pass "npm, no bun: the first run works, on node" || die "npm, no bun: the first run printed: $out"
+  is_script "$WORK/npm-nobun/bin/toy" && die "npm, no bun: the command is still a script after the first run" \
+    || pass "npm, no bun: and the command is the native binary afterwards"
+  # --ignore-scripts: no postinstall, so the launcher keeps bun's line.
+  PATH="$NOBUN_PATH" npm i -g --ignore-scripts --prefix "$WORK/npm-noscripts" "$NAME@1.2.3" --registry "$REGISTRY" >/dev/null 2>&1 || die "npm i -g --ignore-scripts failed"
+  [ "$(head -1 "$WORK/npm-noscripts/lib/node_modules/$NAME/rustify/toy")" = "#!/usr/bin/env bun" ] \
+    && pass "npm --ignore-scripts: the launcher keeps #!/usr/bin/env bun (without bun the command does not start: a known gap)" \
+    || die "npm --ignore-scripts changed the launcher"
+else
+  echo "  skip  npm is not installed, or the launchers name $RUNTIME"
+fi
+
 # Under bun and npm on Linux and macOS the command is the binary itself, inside
 # the package: a commands directory is for pnpm, and for Windows.
 case "$KEY" in
@@ -640,7 +684,7 @@ check_no_binary() {
   [ "$out" = "rustify: $why; the launcher starts $root/dist/cli.js"$'\n'"$TRACE"$'\n'"js cli: unset" ] \
     && pass "$label: RUSTIFY_HANDBACK_TRACE=1: the launcher says why and writes the hand-back line, and the JavaScript starts without the variable" \
     || die "$label: traced, toy printed: $out"
-  is_script "$bin/toy" && [ -z "$(find "$root/rustify" -type f ! -name toy ! -name toy-alias ! -name toy-v6 ! -name plain ! -name package.json)" ] \
+  is_script "$bin/toy" && [ -z "$(find "$root/rustify" -type f ! -name toy ! -name toy-alias ! -name toy-v6 ! -name plain ! -name package.json ! -name postinstall.cjs)" ] \
     && pass "$label: the command is still the launcher, and nothing was written beside it" \
     || die "$label: the launcher's directory holds: $(ls -la "$root/rustify")"
   [ "$("$bin/legacy" still here)" = "js cli: still here" ] || die "$label: the JavaScript command broke"

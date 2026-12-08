@@ -108,7 +108,7 @@ on:
         default: ""
         type: string
       smoke-bun-only:
-        description: "The same for a machine with bun and no node (bun i -g). On Linux and macOS it gets a `node` that is bun last in PATH, as bun's Docker images have it: without one, env starts no file whose line names node there, the launchers included. Default: `smoke` (and `smoke-expect`). `skip` skips the run."
+        description: "The same for a machine with bun and no node (bun i -g), with no node anywhere in PATH and nothing standing in for it. Default: `smoke` (and `smoke-expect`). A JavaScript command of the package's own whose line names node does not start there on Linux and macOS: give it `[on:win32]`, or `skip`."
         required: false
         default: ""
         type: string
@@ -519,6 +519,7 @@ jobs:
                 fi
               done <<< "$lines"
             fi
+            if [ -z "$run" ]; then echo "== $runtime only: no line for $key"; continue; fi
             first=(--run "$run")
             if [ -n "$expect" ]; then first+=("--expect=$expect"); fi
             node .rustify/templates/npm/smoke.mjs --dist npm-dist --runtime "$runtime" "${first[@]}" "${also[@]}" "${envs[@]}" || status=1

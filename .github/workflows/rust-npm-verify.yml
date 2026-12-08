@@ -193,6 +193,7 @@ jobs:
                 fi
               done <<< "$lines"
             fi
+            if [ -z "$run" ]; then echo "== $runtime only: no line for $key"; continue; fi
             first=(--run "$run")
             if [ -n "$expect" ]; then first+=("--expect=$expect"); fi
             node .rustify/templates/npm/smoke.mjs --dist npm-dist --registry "$REGISTRY" --runtime "$runtime" "${first[@]}" "${also[@]}" "${envs[@]}" || status=1
