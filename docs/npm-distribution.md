@@ -923,9 +923,11 @@ a helper for specific commands.
 ```text
 1.2.3 (bun, release)
 -> 0.4.0 (rust, release; search helper)
+-> 0.8.1 (go, release; indexing helper)
+-> 0.3.2 (py, git 0123456789ab; ML helper)
 ```
 
-Use the fallback or helper's own version when it differs from the main CLI.
+The runtime labels are extensible. Use the fallback or helper's own version when it differs from the main CLI.
 The version check can report installed components without launching them.
 
 Projects own their version output. An install smoke test can check both
