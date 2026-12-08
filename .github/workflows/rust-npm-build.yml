@@ -11,8 +11,10 @@
 # It builds the listed cargo bins for every supported platform, packs them as
 # npm packages (artifact `npm-dist`), then installs that release from a
 # throwaway local registry on real Linux, macOS and Windows machines, x64 and
-# arm64, with bun and with npm, and runs it. It never publishes: publishing is
-# a job in the calling repository (see actions/publish).
+# arm64, with bun, npm and pnpm, and runs it; then once more as a machine
+# with node and no bun has it, and as one with bun and no node. It never
+# publishes: publishing is a job in the calling repository (see
+# actions/publish).
 #
 # The platform list lives here and in templates/npm/platforms.json. Callers
 # never name a platform.
@@ -97,6 +99,16 @@ on:
         type: string
       smoke-no-binary:
         description: "Hybrid packages: commands for an install whose platform package is taken away, as when optional dependencies were left out or the download failed, one per line as for smoke-extra. The launcher then starts each command's own JavaScript: the lines say what that answers. The first line is run first and twice (`<command> [args] => <text>`; without `=> <text>` the version), and must be a command with JavaScript of its own: it is also checked that the launcher started it, in its own process (a preload runs once). `[1] <command> => is not installed` holds a command that has none. On Windows the first line runs once more on an install where no commands directory can be had (smoke.mjs --no-commands-dir), held to the same text and to no .exe inside the package. Runs on every platform. Default: not run."
+        required: false
+        default: ""
+        type: string
+      smoke-node-only:
+        description: "Commands for an install on a machine with node and no bun (npm and pnpm), one per line as for smoke-no-binary: the first is run first and twice and has to turn native (`<command> [args] => <text>`, with a leading `[N] ` for exit code N), the rest are smoke-extra lines. Default: `smoke` (and `smoke-expect`). A command whose JavaScript needs bun says so there, on every system: `[127] mycli serve => mycli needs bun for serve`. `skip` skips this run."
+        required: false
+        default: ""
+        type: string
+      smoke-bun-only:
+        description: "The same for a machine with bun and no node (bun i -g). On Linux and macOS, where the launchers' line names node, it gets a `node` that is bun last in PATH, as bun's Docker images have it. Default: `smoke` (and `smoke-expect`). `skip` skips the run."
         required: false
         default: ""
         type: string
@@ -454,3 +466,45 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             node .rustify/templates/npm/smoke.mjs --dist npm-dist --no-commands-dir "${first[@]}" "${envs[@]}"
           fi
+      # The same release on a machine that has node and no bun, and on one
+      # that has bun and no node: what the PATH of the installs and of the
+      # commands holds of the other runtime is taken out (smoke.mjs --runtime).
+      - name: Install and run with node only, and with bun only
+        if: ${{ inputs.smoke-node-only != 'skip' || inputs.smoke-bun-only != 'skip' }}
+        shell: bash
+        env:
+          SMOKE: ${{ inputs.smoke }}
+          EXPECT: ${{ inputs.smoke-expect }}
+          NODE_ONLY: ${{ inputs.smoke-node-only }}
+          BUN_ONLY: ${{ inputs.smoke-bun-only }}
+          SMOKE_ENV: ${{ inputs.smoke-env }}
+        run: |
+          envs=()
+          while IFS= read -r line; do
+            if [ -n "$line" ]; then envs+=(--env "$line"); fi
+          done <<< "$SMOKE_ENV"
+          status=0
+          for runtime in node bun; do
+            if [ "$runtime" = node ]; then lines="$NODE_ONLY"; else lines="$BUN_ONLY"; fi
+            [ "$lines" = skip ] && { echo "== $runtime only: skipped"; continue; }
+            run="" expect="" also=()
+            if [ -z "$lines" ]; then
+              run="$SMOKE" expect="$EXPECT"
+            else
+              while IFS= read -r line; do
+                [ -n "$line" ] || continue
+                if [ -z "$run" ]; then
+                  case "$line" in
+                    *" => "*) run="${line%% => *}" expect="${line#* => }" ;;
+                    *) run="$line" ;;
+                  esac
+                else
+                  also+=(--also "$line")
+                fi
+              done <<< "$lines"
+            fi
+            first=(--run "$run")
+            if [ -n "$expect" ]; then first+=("--expect=$expect"); fi
+            node .rustify/templates/npm/smoke.mjs --dist npm-dist --runtime "$runtime" "${first[@]}" "${also[@]}" "${envs[@]}" || status=1
+          done
+          exit "$status"

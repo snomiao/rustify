@@ -1,5 +1,12 @@
 #!/usr/bin/env node
-// rustify npm packer v5 — zero dependencies, runs on node or bun.
+// rustify npm packer v6 — zero dependencies, runs on node or bun.
+// (v6: launchers start with `#!/usr/bin/env node` unless rustify.runtime says
+// "bun": a machine with node and no bun is where most npm users are, and bun
+// runs such a file where node is missing on Windows (its shim) and in its
+// Docker images (a `node` that is bun on PATH). The packed package.json says
+// launcher 6, which starts a command's JavaScript with node where its line
+// names bun and bun is missing, and the other way round; the packer says
+// which commands' JavaScript only bun can run.)
 // (v5: the packed package.json says, for the binary behind each command, which
 // hand-back helper it carries, read from the binaries themselves (helper.mjs),
 // and whether the package is "native" or "hybrid". Launcher v5 goes by both
@@ -52,7 +59,7 @@
 //                // ride along in the platform packages, and the JavaScript
 //                // finds them with templates/npm/native-binary.mjs
 //     "mode":    "native" | "hybrid",   // hybrid keeps the package's JS files
-//     "runtime": "bun" | "node",        // shebang of the launcher
+//     "runtime": "node" | "bun",        // shebang of the launcher; default node
 //     "extra":   ["<cargo bin shipped beside the others, without a command>"],
 //     "extraPlatforms": { "<extra>": ["win32-x64", ...] },  // an extra that only
 //                // some platforms have; without an entry it ships everywhere
@@ -173,6 +180,21 @@ function jsEntryOf(target) {
   return outside || entry.endsWith("/") ? "" : entry;
 }
 
+// The first line of `file`, without its line end; "" where it cannot be read.
+function firstLineOf(file) {
+  try {
+    const fd = fs.openSync(file, "r");
+    try {
+      const head = Buffer.alloc(512);
+      return head.subarray(0, fs.readSync(fd, head, 0, 512, 0)).toString("utf8").split("\n")[0].replace(/\r$/, "");
+    } finally {
+      fs.closeSync(fd);
+    }
+  } catch {
+    return "";
+  }
+}
+
 // Whether the `files` list of a package.json names the file `entry` itself or
 // a directory it lies in. A pattern is not read: a file that only a pattern
 // names is taken for one the list leaves out, and named once more.
@@ -203,7 +225,8 @@ function pack(opts) {
   const tag = opts.tag || "latest";
   const out = path.resolve(opts.out || "npm-dist");
   const mode = cfg.mode || "native";
-  const runtime = cfg.runtime || "bun";
+  const runtime = cfg.runtime || "node";
+  if (runtime !== "node" && runtime !== "bun") fail(`rustify.runtime is "${runtime}": use "node" (the default) or "bun"`);
   cfg.extraPlatforms = cfg.extraPlatforms || {};
   for (const [bin, keys] of Object.entries(cfg.extraPlatforms)) {
     if (!cfg.extra.includes(bin)) fail(`rustify.extraPlatforms names "${bin}", which is not in rustify.extra`);
@@ -355,7 +378,7 @@ function pack(opts) {
   // carry (see helper.mjs: 7 reads the record of a commands directory, 0 is
   // none). `mode`: a "native" package holds no JavaScript to hand back to.
   const helper = Object.fromEntries(commandBins.map((bin) => [bin, leastHelper(helpers[bin])]));
-  manifest.rustify = { bins: cfg.bins, extra: cfg.extra, launcher: 5, mode, helper };
+  manifest.rustify = { bins: cfg.bins, extra: cfg.extra, launcher: 6, mode, helper };
   // `js`: per command, the file of the project's own that it was until now.
   if (Object.keys(js).length) manifest.rustify.js = js;
   if (Object.keys(cfg.extraPlatforms).length) manifest.rustify.extraPlatforms = cfg.extraPlatforms;
@@ -400,7 +423,7 @@ function pack(opts) {
   if (older.length) {
     console.log(
       `  note: under bun on Windows, ${older.join(", ")} will run from inside the package: its helper cannot find the package ` +
-        `from the commands directory. Copy the current templates/rust/js_fallback.rs (v7) into the crate to move it out.`,
+        `from the commands directory. Copy the current templates/rust/js_fallback.rs (v7 or later) into the crate to move it out.`,
     );
   }
   if (bare.length) {
@@ -414,6 +437,25 @@ function pack(opts) {
   if (Object.keys(js).length) {
     console.log(`  JavaScript where no native binary is installed: ${Object.entries(js).map(([npmBin, entry]) => `${npmBin} → ${entry}`).join("; ")}`);
   }
+  // What each command's JavaScript needs on a machine without bun, where the
+  // launcher (and helper v8) give node a file whose line names bun.
+  if (Object.keys(cfg.bins).length) console.log(`  launchers: #!/usr/bin/env ${runtime}`);
+  // A file whose line names bun goes to node where bun is missing only in a
+  // package whose engines name node, and never TypeScript (launcher v6,
+  // helper v8): name the others.
+  const onNode = Boolean(manifest.engines && typeof manifest.engines === "object" && !Array.isArray(manifest.engines) && Object.prototype.hasOwnProperty.call(manifest.engines, "node"));
+  const bunOnly = Object.entries(js).filter(([, entry]) => {
+    if (/\.(?:ts|mts|cts|tsx)$/.test(entry)) return true;
+    return /^#!\s*\/\S*\/env\s+bun\s*$/.test(firstLineOf(path.join(main, entry))) && !onNode;
+  });
+  if (bunOnly.length) {
+    console.log(
+      `  note: without bun, what the binary hands back to ${bunOnly.map(([npmBin, entry]) => `${npmBin} (${entry})`).join(", ")} does not run: ` +
+        `the command says "<command> needs bun for <subcommand>" there. node does not run TypeScript from inside node_modules, ` +
+        `and is given a JavaScript file whose #! line names bun only where package.json's "engines" names node.`,
+    );
+  }
+  if (runtime === "bun") console.log(`  note: the launchers name bun, so on a machine without bun no command of the package starts`);
   if (jsAbsent.length) {
     console.log(
       `  note: "bin" names a file the package does not ship for ${jsAbsent.join(", ")}: ` +

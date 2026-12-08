@@ -14,15 +14,15 @@
 # cache in which launcher v5 keeps commands under pnpm (RUSTIFY_CACHE_DIR is
 # set for everything started here).
 #
-#   tests/e2e/run.sh            launchers use bun (the default)
-#   RUNTIME=node tests/e2e/run.sh
+#   tests/e2e/run.sh            launchers use node (the default)
+#   RUNTIME=bun tests/e2e/run.sh
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
 PACK="$REPO/templates/npm/pack.mjs"
 SMOKE="$REPO/templates/npm/smoke.mjs"
-RUNTIME="${RUNTIME:-bun}"
+RUNTIME="${RUNTIME:-node}"
 # `toy node-path` answers only where this is not set, as a careful port does.
 unset NODE_PATH
 NAME="rustify-e2e-toy"
@@ -110,8 +110,8 @@ pass "packed and published $NAME@1.2.3 (+ $KEY and $FOREIGN builds)"
 # all platforms count. The stand-in for $FOREIGN's build has no helper in it,
 # so the answer for the toy's binary is "none" here; the hybrid package below,
 # packed from this machine's build alone, shows the helper itself.
-[ "$(node -p 'const r = require(process.argv[1]).rustify; [r.launcher, r.mode, r.helper.toy].join(" ")' "$WORK/npm-dist-1.2.3/main/package.json")" = "5 native 0" ] \
-  && pass "the packed package.json says launcher 5, native, and the least helper among the builds of the toy's binary" \
+[ "$(node -p 'const r = require(process.argv[1]).rustify; [r.launcher, r.mode, r.helper.toy].join(" ")' "$WORK/npm-dist-1.2.3/main/package.json")" = "6 native 0" ] \
+  && pass "the packed package.json says launcher 6, native, and the least helper among the builds of the toy's binary" \
   || die "the packed rustify block is $(node -p 'JSON.stringify(require(process.argv[1]).rustify)' "$WORK/npm-dist-1.2.3/main/package.json")"
 node "$PACK" publish --out "$WORK/npm-dist-1.2.3" --registry "$REGISTRY" | grep -q "already published" \
   && pass "publishing the same release again is a no-op" || die "re-publish was not tolerated"
@@ -436,6 +436,7 @@ printf '%s\n' \
   '  "files": ["dist"],' \
   '  "scripts": { "prepublishOnly": "exit 1" },' \
   '  "devDependencies": { "typescript": "^5" },' \
+  '  "engines": { "node": ">=18" },' \
   "  \"rustify\": { \"mode\": \"hybrid\", \"bins\": { \"toy\": \"toy\", \"toy-alias\": \"toy\", \"toy-v6\": \"toy-v6\", \"plain\": \"toy-helper\" }, \"runtime\": \"$RUNTIME\" }" \
   '}' > "$WORK/hybrid/package.json"
 # The JavaScript prints its arguments. `which-runtime`, `homedir`, `trace` and
@@ -456,11 +457,11 @@ node "$PACK" pack --package "$WORK/hybrid/package.json" --artifacts "$WORK/artif
 # carry it today; `toy-helper`, behind `plain`, none. In a package that still
 # ships JavaScript, only the first may be started from the commands directory
 # by bun's shim on Windows, and the packer says so, from a release build.
-[ "$(node -p 'const r = require(process.argv[1]).rustify; [r.mode, r.helper.toy, r.helper["toy-v6"], r.helper["toy-helper"]].join(" ")' "$WORK/npm-dist-hybrid/main/package.json")" = "hybrid 7 5 0" ] \
-  && grep -q "hand-back helper: toy v7 or later; toy-v6 v5 or v6; toy-helper none" "$WORK/pack-hybrid.log" \
+[ "$(node -p 'const r = require(process.argv[1]).rustify; [r.mode, r.helper.toy, r.helper["toy-v6"], r.helper["toy-helper"]].join(" ")' "$WORK/npm-dist-hybrid/main/package.json")" = "hybrid 8 5 0" ] \
+  && grep -q "hand-back helper: toy v8 or later; toy-v6 v5 or v6; toy-helper none" "$WORK/pack-hybrid.log" \
   && grep -q "note: under bun on Windows, toy-v6 will run from inside the package: its helper cannot find the package" "$WORK/pack-hybrid.log" \
   && grep -q "note: under bun on Windows, toy-helper will run from inside the package: a binary without the helper" "$WORK/pack-hybrid.log" \
-  && pass "the packer names the helper of each binary: v7 in toy, v5 or v6 in toy-v6, none in toy-helper; the last two stay inside a hybrid package under bun on Windows" \
+  && pass "the packer names the helper of each binary: v8 in toy, v5 or v6 in toy-v6, none in toy-helper; the last two stay inside a hybrid package under bun on Windows" \
   || die "the packer said: $(cat "$WORK/pack-hybrid.log")"
 node "$PACK" publish --out "$WORK/npm-dist-hybrid" --registry "$REGISTRY" >/dev/null
 export BUN_INSTALL="$WORK/bun-hybrid"
@@ -479,16 +480,25 @@ out="$("$BUN_INSTALL/bin/toy" js which-runtime)"
 [ "$out" = "js cli: js $RUNTIME" ] && pass "the JavaScript runs on the runtime its own first line names ($RUNTIME)" \
   || die "the hand-back ran: $out (expected $RUNTIME)"
 # The entry starts with `#!/usr/bin/env $RUNTIME`. Without that runtime on
-# PATH, env says so, as it did when the command was the script itself.
-mkdir -p "$WORK/no-runtime"
+# PATH the other one runs it (helper v8): bun for node, and node for bun, as
+# the package's engines name node. With neither, one line says which the
+# command needs, exit 127, where env would have said `No such file or
+# directory` (as it still does for the script itself).
+OTHER="$([ "$RUNTIME" = bun ] && echo node || echo bun)"
+case "$RUNTIME" in node) WHERE=https://nodejs.org ;; *) WHERE=https://bun.sh ;; esac
+mkdir -p "$WORK/no-runtime" "$WORK/only-$OTHER"
+ln -s "$(command -v "$OTHER")" "$WORK/only-$OTHER/$OTHER"
+out="$(PATH="$WORK/only-$OTHER" "$BUN_INSTALL/bin/toy" js which-runtime 2>&1)"
+[ "$out" = "js cli: js $OTHER" ] && pass "with no $RUNTIME on PATH, $OTHER runs the JavaScript its first line gives to $RUNTIME" \
+  || die "with only $OTHER on PATH the hand-back printed: $out"
 ENTRY="$BUN_INSTALL/install/global/node_modules/$HYBRID/dist/cli.js"
 set +e
 direct="$(PATH="$WORK/no-runtime" "$ENTRY" js gone 2>&1)"; direct_code=$?
 out="$(PATH="$WORK/no-runtime" "$BUN_INSTALL/bin/toy" js gone 2>&1)"; code=$?
 set -e
-[[ "$code" = 127 && "$code" = "$direct_code" && "$out" == "env: "* && "$out" == "$direct" ]] \
-  && pass "with no $RUNTIME on PATH, env reports it, in its words and with its exit code ($code), as for the script itself" \
-  || die "with no $RUNTIME on PATH the hand-back exited $code and printed: $out (the script itself: $direct_code, $direct)"
+[[ "$code" = 127 && "$direct_code" = 127 && "$direct" == "env: "* && "$out" == "toy needs $RUNTIME for js: $WHERE" ]] \
+  && pass "with neither on PATH, the hand-back says in one line that toy needs $RUNTIME, exit $code (the script itself: env's words)" \
+  || die "with no runtime on PATH the hand-back exited $code and printed: $out (the script itself: $direct_code, $direct)"
 # RUSTIFY_PACKAGE_ROOT naming this package is the launcher's, and the
 # JavaScript does not see it; a value of the user's naming something else stays.
 out="$(RUSTIFY_PACKAGE_ROOT="$BUN_INSTALL/install/global/node_modules/$HYBRID" "$BUN_INSTALL/bin/toy" js root)"

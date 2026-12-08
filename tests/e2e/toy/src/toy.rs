@@ -8,6 +8,11 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("js") {
         js_fallback::run("dist/cli.js");
     }
+    // `toy ts ...` for one whose JavaScript is TypeScript, which node does
+    // not run from inside node_modules: without bun it cannot run.
+    if std::env::args().nth(1).as_deref() == Some("ts") {
+        js_fallback::run("dist/cli.ts");
+    }
     // These stand for a ported command that goes through `js_fallback::attempt`:
     //   toy answer      works out its answer, which is then printed
     //   toy decline     does not implement the invocation: the JavaScript answers

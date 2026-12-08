@@ -14,7 +14,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { DEFAULT_ROOT_ENV, RECORD_MARK, STANDALONE_TEXT, helperIn, helperName, leastHelper } from "../../templates/npm/helper.mjs";
+import { DEFAULT_ROOT_ENV, RECORD_MARK, RUNTIME_MARK, STANDALONE_TEXT, helperIn, helperName, leastHelper } from "../../templates/npm/helper.mjs";
 import { TRACE_LINE } from "../../templates/npm/smoke-command.mjs";
 
 const PACK =fileURLToPath(new URL("../../templates/npm/pack.mjs", import.meta.url));
@@ -126,15 +126,18 @@ const artifact = (platform) => `artifacts/${platform}/toy${platform.startsWith("
 
 test("the packer and the Rust helper agree on the texts a binary is read by", () => {
   const helper = fs.readFileSync(new URL("../../templates/rust/js_fallback.rs", import.meta.url), "utf8");
-  assert.ok(Number(helper.match(/^\/\/! rustify JS fallback v(\d+)/)[1]) >= 7);
+  assert.ok(Number(helper.match(/^\/\/! rustify JS fallback v(\d+)/)[1]) >= 8);
   assert.ok(helper.includes(`pub const RECORD_MARK: &str = "${RECORD_MARK}";`));
   assert.ok(helper.includes("std::hint::black_box(RECORD_MARK);"), "the helper keeps the text in the binary");
+  assert.ok(helper.includes(`pub const RUNTIME_MARK: &str = "${RUNTIME_MARK}";`));
+  assert.ok(helper.includes("std::hint::black_box(RUNTIME_MARK);"), "and this one");
   // Rust joins the two lines of the message into one text.
   assert.ok(helper.replace(/\\\r?\n\s*/g, "").includes(`this command ${STANDALONE_TEXT}`));
   assert.ok(helper.includes(`pub const ROOT_ENV: &str = "${DEFAULT_ROOT_ENV}";`));
 });
 
 test("a binary's helper is read from the texts in it", () => {
+  assert.equal(helperIn(binaryWith(STANDALONE_TEXT, TRACE_LINE, RECORD_MARK, RUNTIME_MARK, DEFAULT_ROOT_ENV)), 8, "v8: node and bun stand in for each other");
   assert.equal(helperIn(binaryWith(STANDALONE_TEXT, TRACE_LINE, RECORD_MARK, DEFAULT_ROOT_ENV)), 7, "v7: every text, the record's among them");
   assert.equal(helperIn(binaryWith(STANDALONE_TEXT, TRACE_LINE, DEFAULT_ROOT_ENV)), 5, "v5 and v6 say when they hand back");
   assert.equal(helperIn(binaryWith(STANDALONE_TEXT, DEFAULT_ROOT_ENV)), 1, "v1 to v4");
@@ -145,18 +148,24 @@ test("a binary's helper is read from the texts in it", () => {
   assert.equal(helperIn(Buffer.alloc(0)), 0);
   // The builds of every platform count: an older helper anywhere decides.
   assert.equal(leastHelper([7, 7, 7]), 7);
+  assert.equal(leastHelper([8, 8]), 8);
+  assert.equal(leastHelper([8, 7, 8]), 7, "v7 in one build: not every build has the stand-in");
+  assert.equal(leastHelper([8, 5]), 5);
   assert.equal(leastHelper([7, 5, 7]), 5);
   assert.equal(leastHelper([7, 5, 1, 0]), 1);
   assert.equal(leastHelper([7, 0]), 0, "a build without the helper is not one that reads the record");
   assert.equal(leastHelper([0, 0]), 0);
   assert.equal(leastHelper([]), 0, "no build at all");
-  assert.deepEqual([7, 5, 1, 0].map(helperName), ["v7 or later", "v5 or v6", "older than v5, or the binary reads the root variable itself", "none"]);
+  assert.deepEqual([8, 7, 5, 1, 0].map(helperName), ["v8 or later", "v7", "v5 or v6", "older than v5, or the binary reads the root variable itself", "none"]);
 });
 
-test("the packed package.json names the helper of each command's binary, the mode and launcher 5", () => {
+test("the packed package.json names the helper of each command's binary, the mode and launcher 6", () => {
   const v7 = packed({ extraFiles: { [artifact(key)]: binaryWith(STANDALONE_TEXT, TRACE_LINE, RECORD_MARK) } });
-  assert.deepEqual(v7.manifest.rustify, { bins: { toy: "toy" }, extra: [], launcher: 5, mode: "hybrid", helper: { toy: 7 } });
-  assert.match(v7.log, /hand-back helper: toy v7 or later/);
+  assert.deepEqual(v7.manifest.rustify, { bins: { toy: "toy" }, extra: [], launcher: 6, mode: "hybrid", helper: { toy: 7 } });
+  assert.match(v7.log, /hand-back helper: toy v7\n/);
+  const v8 = packed({ extraFiles: { [artifact(key)]: binaryWith(STANDALONE_TEXT, TRACE_LINE, RECORD_MARK, RUNTIME_MARK) } });
+  assert.equal(v8.manifest.rustify.helper.toy, 8);
+  assert.match(v8.log, /hand-back helper: toy v8 or later/);
   assert.doesNotMatch(v7.log, /note: under bun on Windows/);
 
   // An older helper in the build of one platform is the answer for all of them.
@@ -179,7 +188,7 @@ test("the packed package.json names the helper of each command's binary, the mod
 
 test("a native package says so, and two commands of one binary share its helper", () => {
   const native = packed({ fields: { bin: undefined, rustify: { bins: { toy: "toy", "toy-alias": "toy" } } } });
-  assert.deepEqual(native.manifest.rustify, { bins: { toy: "toy", "toy-alias": "toy" }, extra: [], launcher: 5, mode: "native", helper: { toy: 0 } });
+  assert.deepEqual(native.manifest.rustify, { bins: { toy: "toy", "toy-alias": "toy" }, extra: [], launcher: 6, mode: "native", helper: { toy: 0 } });
   assert.match(native.log, /hand-back helper: toy none/);
   assert.doesNotMatch(native.log, /note: under bun on Windows/, "a native package's binary without the helper goes to the commands directory");
 });
@@ -236,4 +245,46 @@ test("a `bin` that names a file the package does not ship, or none inside it, gi
     assert.equal(manifest.rustify.js, undefined, JSON.stringify(target));
     assert.doesNotMatch(log, /JavaScript where no native binary/);
   }
+});
+
+// ───────────────────────── the launcher's runtime ────────────────────────────
+
+// The first line of the launcher the packer wrote for `toy`.
+function launcherLine(fields) {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-pack-"));
+  try {
+    fs.writeFileSync(path.join(work, "package.json"), JSON.stringify({ name: "rustify-unit-pack", version: "1.0.0", license: "MIT", rustify: { bins: { toy: "toy" }, ...fields } }));
+    fs.mkdirSync(path.join(work, "artifacts", key), { recursive: true });
+    fs.writeFileSync(path.join(work, "artifacts", key, `toy${exe}`), "binary");
+    const run = (args) => execFileSync(process.execPath, [PACK, "pack", "--artifacts", path.join(work, "artifacts"), "--out", path.join(work, "out"), "--allow-missing", ...args], { cwd: work, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const log = run([]);
+    return { line: fs.readFileSync(path.join(work, "out", "main", "rustify", "toy"), "utf8").split("\n")[0], log };
+  } finally {
+    fs.rmSync(work, { recursive: true, force: true });
+  }
+}
+
+test("launchers start with `#!/usr/bin/env node` unless rustify.runtime says bun; anything else stops the pack", () => {
+  const plain = launcherLine({});
+  assert.equal(plain.line, "#!/usr/bin/env node");
+  assert.match(plain.log, /launchers: #!\/usr\/bin\/env node/);
+  assert.doesNotMatch(plain.log, /no command of the package starts/);
+  assert.equal(launcherLine({ runtime: "node" }).line, "#!/usr/bin/env node");
+  const bun = launcherLine({ runtime: "bun" });
+  assert.equal(bun.line, "#!/usr/bin/env bun");
+  assert.match(bun.log, /note: the launchers name bun, so on a machine without bun no command of the package starts/);
+  assert.throws(() => launcherLine({ runtime: "deno" }), (error) => /rustify\.runtime is "deno": use "node" \(the default\) or "bun"/.test(String(error.stderr)));
+});
+
+test("the packer names the commands whose JavaScript only bun runs: TypeScript, and a file whose line names bun where the engines do not name node", () => {
+  const ts = packed({ fields: { bin: { toy: "src/cli.ts" }, engines: { node: ">=18" }, rustify: hybridBins }, extraFiles: { "src/cli.ts": "#!/usr/bin/env bun\nconst x: number = 1;\n" } });
+  assert.deepEqual(ts.manifest.rustify.js, { toy: "src/cli.ts" });
+  assert.match(ts.log, /note: without bun, what the binary hands back to toy \(src\/cli\.ts\) does not run/);
+  const bunLine = { "src/cli.js": "#!/usr/bin/env bun\nconsole.log(1)\n" };
+  const bun = packed({ fields: { bin: { toy: "src/cli.js" }, engines: { bun: ">=1" }, rustify: hybridBins }, extraFiles: bunLine });
+  assert.match(bun.log, /note: without bun, what the binary hands back to toy \(src\/cli\.js\) does not run/);
+  const onNode = packed({ fields: { bin: { toy: "src/cli.js" }, engines: { node: ">=18" }, rustify: hybridBins }, extraFiles: bunLine });
+  assert.doesNotMatch(onNode.log, /note: without bun/);
+  const nodeLine = packed({ fields: { bin: { toy: "src/cli.js" }, rustify: hybridBins } });
+  assert.doesNotMatch(nodeLine.log, /note: without bun/);
 });

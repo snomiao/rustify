@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env node
 // Stands for the JavaScript of a project that has a native build for one
 // platform only: everywhere else the launcher runs this. It says its version
 // as the toy binary does, and which runtime ran it and how often.

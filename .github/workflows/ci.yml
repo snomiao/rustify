@@ -139,6 +139,23 @@ jobs:
       # Stands for a project's parity tests: the freshly built binary is there
       # and runs, and so is the parity runner, on every system a project may
       # ask for (Git Bash on Windows).
+      # A machine with node and no bun, and one with bun and no node, on every
+      # platform. The launchers' line names node; on Linux and macOS bun alone
+      # gets a `node` that is bun, as bun's Docker images have it. `toy js`
+      # hands back to dist/cli.js, whose line names bun: without bun, node
+      # runs it (helper v8), as the toy's engines name node. `toy ts` hands
+      # back to dist/cli.ts, TypeScript, which node does not run from inside
+      # node_modules: without bun it says so in one line, exit 127 everywhere.
+      smoke-node-only: |
+        toy --version
+        [handback] toy js handed back => js cli: js handed back
+        [127] toy ts hello => toy needs bun for ts: https://bun.sh
+        [native] toy answer => toy answers natively
+      smoke-bun-only: |
+        toy --version
+        [handback] toy js handed back => js cli: js handed back
+        [handback] toy ts hello => ts cli: ts hello
+        [native] toy answer => toy answers natively
       parity-platforms: '["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64", "win32-x64", "win32-arm64"]'
       # Taken as given: a project with a long comparison asks for more.
       parity-timeout-minutes: 15
@@ -262,7 +279,7 @@ jobs:
         shell: bash
         run: |
           node -p 'JSON.stringify(require("./npm-dist/main/package.json").rustify)'
-          test "$(node -p 'const r = require("./npm-dist/main/package.json").rustify; [r.launcher, r.mode, r.helper.toy, r.helper["toy-v6"]].join(" ")')" = "5 hybrid 7 5"
+          test "$(node -p 'const r = require("./npm-dist/main/package.json").rustify; [r.launcher, r.mode, r.helper.toy, r.helper["toy-v6"]].join(" ")')" = "6 hybrid 8 5"
           # And the JavaScript of each command that has one, which the
           # launcher starts where there is no binary (the pipeline's
           # smoke-no-binary lines).

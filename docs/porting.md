@@ -198,7 +198,26 @@ own name back into `ROOT_ENV` (the scaffold wrote `<PROJECT>_PACKAGE_ROOT`
 there). Version 5 needs Rust 1.81 or later. A port keeps the copy it has
 until it adopts a newer one; nothing changes for it until then.
 
-Version 7 (the current one) keeps every name of version 6 and replaces a
+Version 8 (the current one) keeps every name of version 7 and replaces a
+version 7 file as it is. It is for a machine that has one of node and bun
+and not the other (launcher v6 starts with `#!/usr/bin/env node` for the same
+reason; see "Without bun, without node" in
+[npm-distribution.md](npm-distribution.md)). On Linux and macOS an entry
+whose line is `#!/usr/bin/env node`, where node is not on PATH, is started
+with bun; one whose line is `#!/usr/bin/env bun`, where bun is not, with
+node, but only where the package's `engines` names node and the entry is not
+TypeScript (node does not run TypeScript from inside `node_modules`). On
+Windows the same, after what the shims do. Where none can take it, the
+binary says in one line which runtime the command needs, `rech needs bun for
+serve: https://bun.sh`, exit 127, instead of env's `No such file or
+directory`. The packer reads version 8 out of a binary by the text
+`RUNTIME_MARK`; do not change it. A project whose JavaScript runs on node
+says so in `engines` (or gives the entry `#!/usr/bin/env node`), and its
+handed-back commands then work without bun; one whose entry is TypeScript
+has them work with bun only, until the JavaScript is built for node or the
+commands are ported.
+
+Version 7 keeps every name of version 6 and replaces a
 version 6 file as it is. It adds one thing: `package_root` also finds the
 package when the binary runs from a commands directory, the place outside
 every package manager's tree where launcher v5 keeps a command where it has

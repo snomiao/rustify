@@ -6,6 +6,7 @@
   "type": "module",
   "bin": { "toy": "dist/cli.js", "legacy": "dist/cli.js" },
   "files": ["dist"],
+  "engines": { "node": ">=18" },
   "rustify": {
     "mode": "hybrid",
     "bins": { "toy": "toy", "toy-alias": "toy", "toy-v6": "toy-v6" }

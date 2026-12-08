@@ -36,6 +36,16 @@ on:
         required: false
         default: ""
         type: string
+      smoke-node-only:
+        description: "As for rust-npm-build: commands for an install on a machine with node and no bun. Pass the same here. Default: `smoke`; `skip` skips the run."
+        required: false
+        default: ""
+        type: string
+      smoke-bun-only:
+        description: "As for rust-npm-build: commands for an install on a machine with bun and no node. Pass the same here. Default: `smoke`; `skip` skips the run."
+        required: false
+        default: ""
+        type: string
       registry:
         required: false
         default: https://registry.npmjs.org
@@ -130,3 +140,45 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             node .rustify/templates/npm/smoke.mjs --dist npm-dist --registry "$REGISTRY" --no-commands-dir "${first[@]}" "${envs[@]}"
           fi
+      # The release from the registry on a machine with node and no bun, and
+      # on one with bun and no node (smoke.mjs --runtime).
+      - name: Install from the registry with node only, and with bun only
+        if: ${{ inputs.smoke-node-only != 'skip' || inputs.smoke-bun-only != 'skip' }}
+        shell: bash
+        env:
+          SMOKE: ${{ inputs.smoke }}
+          EXPECT: ${{ inputs.smoke-expect }}
+          REGISTRY: ${{ inputs.registry }}
+          NODE_ONLY: ${{ inputs.smoke-node-only }}
+          BUN_ONLY: ${{ inputs.smoke-bun-only }}
+          SMOKE_ENV: ${{ inputs.smoke-env }}
+        run: |
+          envs=()
+          while IFS= read -r line; do
+            if [ -n "$line" ]; then envs+=(--env "$line"); fi
+          done <<< "$SMOKE_ENV"
+          status=0
+          for runtime in node bun; do
+            if [ "$runtime" = node ]; then lines="$NODE_ONLY"; else lines="$BUN_ONLY"; fi
+            [ "$lines" = skip ] && { echo "== $runtime only: skipped"; continue; }
+            run="" expect="" also=()
+            if [ -z "$lines" ]; then
+              run="$SMOKE" expect="$EXPECT"
+            else
+              while IFS= read -r line; do
+                [ -n "$line" ] || continue
+                if [ -z "$run" ]; then
+                  case "$line" in
+                    *" => "*) run="${line%% => *}" expect="${line#* => }" ;;
+                    *) run="$line" ;;
+                  esac
+                else
+                  also+=(--also "$line")
+                fi
+              done <<< "$lines"
+            fi
+            first=(--run "$run")
+            if [ -n "$expect" ]; then first+=("--expect=$expect"); fi
+            node .rustify/templates/npm/smoke.mjs --dist npm-dist --registry "$REGISTRY" --runtime "$runtime" "${first[@]}" "${also[@]}" "${envs[@]}" || status=1
+          done
+          exit "$status"

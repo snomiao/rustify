@@ -195,23 +195,69 @@ mod unix {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// `#!/usr/bin/env bun` with no bun on PATH: env says so, in its words and
-    /// with its exit code, as when the command was the script itself.
+    /// `#!/usr/bin/env bun` or `node` where that runtime is not on PATH (v8):
+    /// the other one runs the entry, node for bun only where the package's
+    /// engines name node and the entry is not TypeScript; where none can, one
+    /// line says which the command needs, exit 127, in place of env's `No
+    /// such file or directory`.
     #[test]
-    fn a_missing_bun_is_reported_by_env() {
+    fn a_missing_runtime_gives_way_to_the_other() {
         let _serial = serial();
-        let dir = scratch("no-bun");
+        let dir = scratch("stand-in");
         let root = dir.join("pkg");
-        let entry = package(&root, b"#!/usr/bin/env bun\nconsole.log(1)\n");
-        // A PATH with nothing on it: a system may have a bun in /usr/bin.
-        std::fs::create_dir_all(dir.join("empty")).unwrap();
-        let path = dir.join("empty").into_os_string();
-        let kernel = start(&entry, &ARGS, &dir, &path, &[]).unwrap();
-        let hand_back = start(Path::new(TOY), &ARGS, &dir, &path, &[(ROOT_ENV, root.as_os_str())]).unwrap();
-        println!("-- the kernel: {}-- toy js: {}", text(&kernel), text(&hand_back));
-        assert_eq!(hand_back.status.code(), Some(127));
-        assert!(String::from_utf8_lossy(&hand_back.stderr).starts_with("env: "), "env's own words");
-        assert_eq!(text(&hand_back), text(&kernel));
+        // PATH directories: none, one with a "node", one with a "bun"; each a
+        // copy of toy-argv, which prints how it was started.
+        let empty = dir.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        runtime_at(&dir.join("node-only").join("node"));
+        runtime_at(&dir.join("bun-only").join("bun"));
+        // `on_node`: the package's engines name node.
+        let run_on = |head: &str, entry: &str, path: &Path, on_node: bool| {
+            let file = package(&root, head.as_bytes());
+            if on_node {
+                std::fs::write(root.join("package.json"), "{\n  \"name\": \"stand-in\",\n  \"engines\": {\n    \"node\": \">=18\"\n  }\n}\n").unwrap();
+            }
+            if entry != "cli.js" {
+                std::fs::rename(&file, root.join("dist").join(entry)).unwrap();
+            }
+            let verb = if entry.ends_with(".ts") { "ts" } else { "js" };
+            let args = [verb, "one", "two words"];
+            let out = start(Path::new(TOY), &args, &dir, path.as_os_str(), &[(ROOT_ENV, root.as_os_str())]).unwrap();
+            println!("== {head:?} {entry} PATH={}\n{}", path.display(), text(&out));
+            (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned(), root.join("dist").join(entry))
+        };
+        let run = |head: &str, entry: &str, path: &Path| run_on(head, entry, path, true);
+        // bun's line, no bun, a node, a package whose engines name node: node
+        // runs the file, as `node <file> <args>`.
+        let (code, stdout, _, file) = run("#!/usr/bin/env bun\nconsole.log(1)\n", "cli.js", &dir.join("node-only"));
+        assert_eq!(code, Some(0));
+        assert!(stdout.starts_with(&format!("node\n{}\njs\none\ntwo words\n", file.display())), "{stdout}");
+        // One that does not say so: bun is what it needs.
+        let (code, stdout, stderr, _) = run_on("#!/usr/bin/env bun\nconsole.log(1)\n", "cli.js", &dir.join("node-only"), false);
+        assert_eq!((code, stdout.as_str(), stderr.as_str()), (Some(127), "", "toy needs bun for js: https://bun.sh\n"));
+        // node's line, no node, a bun: bun runs it.
+        let (code, stdout, _, file) = run("#!/usr/bin/env node\nconsole.log(1)\n", "cli.js", &dir.join("bun-only"));
+        assert_eq!(code, Some(0));
+        assert!(stdout.starts_with(&format!("bun\n{}\njs\none\ntwo words\n", file.display())), "{stdout}");
+        // TypeScript: node is not offered.
+        let (code, stdout, stderr, _) = run("#!/usr/bin/env bun\nconst x: number = 1\n", "cli.ts", &dir.join("node-only"));
+        assert_eq!((code, stdout.as_str(), stderr.as_str()), (Some(127), "", "toy needs bun for ts: https://bun.sh\n"));
+        // Neither.
+        let (code, _, stderr, _) = run("#!/usr/bin/env bun\nconsole.log(1)\n", "cli.js", &empty);
+        assert_eq!((code, stderr.as_str()), (Some(127), "toy needs bun for js: https://bun.sh\n"));
+        let (code, _, stderr, _) = run("#!/usr/bin/env node\nconsole.log(1)\n", "cli.js", &empty);
+        assert_eq!((code, stderr.as_str()), (Some(127), "toy needs node for js: https://nodejs.org\n"));
+        // No #! line, and no runtime at all: bun is what it needs first.
+        let (code, _, stderr, _) = run("console.log(1)\n", "cli.js", &empty);
+        assert_eq!((code, stderr.as_str()), (Some(127), "toy needs bun for js: https://bun.sh\n"));
+        // The runtime the line names is there: env starts it, as the kernel would.
+        let (code, stdout, _, _) = run("#!/usr/bin/env bun\nconsole.log(1)\n", "cli.js", &dir.join("bun-only"));
+        assert_eq!(code, Some(0));
+        assert!(stdout.starts_with("bun\n"), "{stdout}");
+        // A line env is to read in full (a carriage return, -S) is left to env.
+        let (code, _, stderr, _) = run("#!/usr/bin/env bun\r\nconsole.log(1)\n", "cli.js", &dir.join("node-only"));
+        assert_eq!(code, Some(127));
+        assert!(stderr.starts_with("env: "), "env's own words: {stderr}");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -338,10 +384,11 @@ fn the_binary_carries_the_texts_the_pipeline_looks_for() {
         binary.windows(text.len()).any(|window| window == text.as_bytes())
     };
     const RECORD_MARK: &str = "rustify: reads the package-root record of a commands directory";
-    for text in [RECORD_MARK, "rustify: handed back to the JavaScript", "is not available in the standalone binary yet"] {
+    const RUNTIME_MARK: &str = "rustify: node and bun stand in for each other";
+    for text in [RUNTIME_MARK, RECORD_MARK, "rustify: handed back to the JavaScript", "is not available in the standalone binary yet"] {
         assert!(has(TOY, text), "the toy lacks {text:?}");
         assert!(!has(ARGV, text), "toy-argv, which has no helper, has {text:?}");
-        assert_eq!(has(TOY_V6, text), text != RECORD_MARK, "toy-v6 and {text:?}");
+        assert_eq!(has(TOY_V6, text), text != RECORD_MARK && text != RUNTIME_MARK, "toy-v6 and {text:?}");
     }
 }
 
@@ -438,11 +485,12 @@ mod windows {
 
     /// The entry is started as the package managers' shims start it
     /// (measured on Windows 11 with npm 11 and bun 1.4.2): with what its `#!`
-    /// line names and nothing else, except that bun's shim takes bun where
-    /// the line names node and node is missing. So an entry whose line names
-    /// bun never goes to node, as wtx's `wtx.mjs` did, where node then failed
-    /// on its first import. With nothing to start, the binary says what is
-    /// missing and exits 1, as npm's shim does from a command prompt.
+    /// line names, and bun where the line names node and node is missing, as
+    /// bun's shim does. Since v8 also node where the line names bun and bun
+    /// is missing (the entry here is JavaScript; TypeScript never goes to
+    /// node), which no shim does. With nothing to start, the binary says what
+    /// is missing and exits 1, as npm's shim does from a command prompt; where
+    /// that is node or bun, in one line naming it, exit 127 as elsewhere.
     #[test]
     fn the_runtime_is_the_one_the_line_names() {
         let _serial = serial();
@@ -450,9 +498,12 @@ mod windows {
         let root = dir.join("pkg");
         let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
         // The entry's first bytes, the runtimes on PATH, and the one started (None: none).
-        let cases: [(&str, &[&str], Option<&str>); 7] = [
+        let cases: [(&str, &[&str], Option<&str>); 9] = [
+            // The package does not say it runs on node: bun only, as wtx's wtx.mjs needs.
             ("#!/usr/bin/env bun\nimport { serve } from \"./src/server\";\n", &["node"], None),
+            ("#!/usr/bin/env bun\nconsole.log(1)\n", &[], None),
             ("#!/usr/bin/env bun\r\nconsole.log(1)\r\n", &["node", "bun"], Some("bun")),
+            ("#!/usr/bin/env -S bun --smol\n", &["node"], None),
             ("#!/usr/bin/env node\n", &["bun"], Some("bun")),
             ("#!/usr/bin/env node\n", &["bun", "node"], Some("node")),
             ("#!/usr/bin/env node\n", &[], None),
@@ -478,14 +529,30 @@ mod windows {
                     assert_eq!(printed.lines().next(), Some(name), "{label}");
                 }
                 None => {
-                    assert_eq!(output.status.code(), Some(1), "{label}");
                     assert!(printed.is_empty(), "nothing was to be started: {label}");
                     let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
-                    let named = head.trim_start_matches("#!/usr/bin/env ").split(['\r', '\n']).next().unwrap();
-                    assert!(stderr.starts_with(&format!("cannot run {}: its #! line names {named}; ", entry.display())), "{label}");
+                    let named = head.trim_start_matches("#!/usr/bin/env ").trim_start_matches("-S ").split(['\r', '\n', ' ']).next().unwrap();
+                    if named == "node" || named == "bun" {
+                        assert_eq!(output.status.code(), Some(127), "{label}");
+                        let home = if named == "node" { "https://nodejs.org" } else { "https://bun.sh" };
+                        assert_eq!(stderr.trim_end(), format!("toy needs {named} for js: {home}"), "{label}");
+                    } else {
+                        assert_eq!(output.status.code(), Some(1), "{label}");
+                        assert!(stderr.starts_with(&format!("cannot run {}: its #! line names {named}", entry.display())), "{label}");
+                    }
                 }
             }
         }
+        // A package whose engines name node: a line naming bun goes to node
+        // where bun is missing.
+        let bin = dir.join("bin-node-engines");
+        runtime_at(&bin.join("node.exe"));
+        package(&root, b"#!/usr/bin/env bun\nconsole.log(1)\n");
+        std::fs::write(root.join("package.json"), "{\"name\":\"stand-in\",\"engines\":{\"node\":\">=18\"}}").unwrap();
+        let path = std::env::join_paths([bin, system.clone()]).unwrap();
+        let output = start(Path::new(TOY), &["js", "one"], &dir, &path, &[(ROOT_ENV, root.as_os_str())]).unwrap();
+        assert!(output.status.success(), "{}", text(&output));
+        assert_eq!(String::from_utf8_lossy(&output.stdout).lines().next(), Some("node"), "{}", text(&output));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
