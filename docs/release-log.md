@@ -4,6 +4,36 @@ What each native release through the pipeline showed about the pipeline
 itself. A project's own state is on its page; this is for whoever changes
 `templates/`, the workflows, or releases the next project.
 
+## 2026-12-08: rechrome 1.57.0
+
+rechrome's first native slice (its PR #157, squash-merged as `d5fa55c`):
+`rech --version`, the not-connected message and browser commands sent over
+plain HTTP to another machine's daemon, on Linux and macOS. Released as
+1.57.0 on `latest` with six platform packages, through `releases/v1` (run
+48162604996 in its repository). What is native and what goes back is on
+[its page](rechrome.md).
+
+- **The parity job carries a large case file.** 354 cases on linux-x64,
+  darwin-arm64 and win32-x64, three passes each (TS against Rust,
+  `--handback`, and `--tty` except on Windows). On the release run they
+  took 12.5 minutes on Linux, 19 on macOS and 7.5 on Windows (everything
+  goes back there); the project sets `parity-timeout-minutes: 60`. The
+  release ran them again on the stable build, although the pull request's
+  last run had passed on the same tree.
+- **Cases may be skipped per system, with a reason.** The cases for answers
+  the owner accepted as a deviation (2026-12-07: malformed or unusual HTTP
+  answers, worded the binary's own way) are skipped on Linux and macOS and
+  still compared on Windows, where they go back. The pull request's run
+  reported 43 skips on Linux, 49 on macOS and 53 on Windows.
+- **npm took 25 minutes to list the package.** The six platform builds went
+  out at 21:54:13 to 21:54:34 UTC; `pack.mjs publish` waited about four and
+  a half minutes until all were listed, then published the package at
+  21:59:01. verify then waited 1,505 seconds before npm listed
+  `rechrome@1.57.0` (npm records its time as 22:24:18). Earlier releases
+  waited 2 to 11 minutes. `await-registry.mjs` gives up after 30 minutes
+  (`DEFAULT_TIMEOUT_S`), so this one passed with 5 minutes to spare. If
+  waits like this repeat, the timeout needs raising.
+
 ## 2026-12-05: onenote-cli 0.2.1, dotenvdotenc 0.4.1, qqdocs 1.26.1
 
 Three projects had the pipeline merged since 2026-11-29 and had never
