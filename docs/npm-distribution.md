@@ -79,13 +79,93 @@ Packaging follows codex; the speed comes from a step none of them have.
   starts the file the command was before the native release, instead of
   ending with an error. See
   [While a project still has TypeScript](#while-a-project-still-has-typescript).
-- **Launchers use bun** (`#!/usr/bin/env bun`), like these projects' current
-  entry points; `rustify.runtime` can switch a project to node. The launcher
-  code itself runs on either.
+- **Launchers use node** (`#!/usr/bin/env node`, launcher v6), so that a
+  machine with node and no bun, where most npm users are, starts them.
+  `rustify.runtime: "bun"` switches a project back. The launcher code itself
+  runs on either. See [Without bun, without node](#without-bun-without-node)
+  for what each kind of machine gets.
 - **Static Linux binaries** (musl), one per CPU, so glibc and musl
   distributions share a build.
 - **Six platforms**, listed once in `templates/npm/platforms.json`: Linux,
   macOS and Windows, each on x64 and arm64.
+
+### Without bun, without node
+
+Up to launcher v5 every launcher started with `#!/usr/bin/env bun`, and on a
+machine with node and no bun every command of every rustify package ended
+with `/usr/bin/env: 'bun': No such file or directory` (seen on 2026-12-08 in
+a `node:22.12.0-bookworm` container, `npm i -g` of each package), including
+those whose binary needs no JavaScript at all. Launcher v6 starts with
+`#!/usr/bin/env node`. One line has to serve every system and every package
+manager, and none serves all of them:
+
+- A `#!/bin/sh` line that tries node, then bun, breaks Windows: npm's
+  cmd-shim and bun's `.bunx` both start the program the line names, and
+  there is no `/bin/sh`. `env -S` with a small script breaks busybox's env
+  (Alpine, where the musl builds run) and turns into a `SET` that cmd.exe
+  reads as a redirection in npm's `.cmd`.
+- `#!/usr/bin/env node` works wherever node is. Where it is not:
+  - **Windows, bun alone:** bun's shim starts bun when the line names node and
+    node is not found (`src/install/windows-shim/bun_shim_impl.rs`, bun
+    1.4.5: on `FILE_NOT_FOUND` with `is_node` set it rewrites the command
+    line from `node` to `bun` and tries again). Works.
+  - **Linux and macOS, bun alone:** env cannot find node and the first run
+    fails with env's own message, before any launcher code runs. bun does
+    not rewrite a node line when it links a command (`src/install/bin.rs`
+    only turns CRLF into LF). Works where a `node` that is bun is on PATH:
+    bun's own Docker images put one there
+    (`/usr/local/bun-node-fallback-bin/node`), and on a machine installed
+    with bun's script `ln -s "$(command -v bun)" ~/.bun/bin/node` does the
+    same. This is the one install that worked with launcher v5 and needs
+    that link with v6.
+- `#!/usr/bin/env bun` (what `rustify.runtime: "bun"` still gives) works
+  with bun alone everywhere and fails everywhere without bun, npm users
+  included.
+
+The command's own JavaScript, wherever it runs (the launcher where there is
+no binary, the binary's hand-back for a command it has not ported), keeps
+the runtime its own `#!` line names. Where that line is `#!/usr/bin/env bun`
+or `#!/usr/bin/env node` and that runtime is missing, the other may take its
+place (launcher v6, hand-back helper v8, `js_fallback.rs`):
+
+| The JavaScript's line | node only | bun only |
+|---|---|---|
+| `#!/usr/bin/env node` | node | bun |
+| `#!/usr/bin/env bun`, a `.js`, `.mjs` or `.cjs` file, in a package whose `engines` names node | node | bun |
+| `#!/usr/bin/env bun`, any other file | `<command> needs bun for <subcommand>: https://bun.sh`, exit 127 | bun |
+
+bun runs what node runs, so a node line always has bun to fall back on, as
+bun's own shim does on Windows. The other way needs the package's word:
+
+- node does not run TypeScript from inside `node_modules`, where every
+  installed package is (`ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING`, node
+  24.23; its type stripping, on by default since 22.18 and 23.6, is for
+  files outside it). A TypeScript entry is never given to node.
+- A JavaScript file whose line names bun may need bun. wtx's `wtx.mjs`
+  imports `./src/server`, which node cannot resolve: launcher v5 and helper
+  v6 stopped giving such a file to node after it failed there with
+  `ERR_MODULE_NOT_FOUND` and a stack trace (see [porting.md](porting.md)).
+  wtx says `"engines": { "bun": ">=1.0.0" }`. A package that says
+  `"engines": { "node": … }` (agent-yes: `>=22.0.0`) declares that its
+  JavaScript runs on node, and only then is such a file given to node
+  where bun is missing. bun stays first wherever it is installed, so
+  nothing changes for those who have it.
+
+A project whose JavaScript runs on node either names node in `engines` or
+gives the file `#!/usr/bin/env node`; the second also makes the command
+work without bun where it is started directly, as a `bin` of the project's
+own that has no launcher. Where none of the runtimes is found, one line
+says which one the command needs, instead of env's `No such file or
+directory`, with exit code 127 on every system. The first argument is named
+when it looks like a subcommand or an option, and nothing else of the
+command line is repeated.
+
+The packer names the commands whose JavaScript does not run without bun
+(`note: without bun, what the binary hands back to … does not run`), and
+the pipeline installs
+every release once more as a machine with node and no bun has it and once as
+one with bun and no node (`smoke-node-only`, `smoke-bun-only` in
+`rust-npm-build.yml`; `smoke.mjs --runtime`).
 
 ### Why the Windows shim can be rewritten safely
 
@@ -703,12 +783,17 @@ invocation of it. Two ways to get there before the port is complete:
 The hand-back starts the JavaScript as it was started before the binary
 existed. On Linux and macOS an entry with a `#!` line (`#!/usr/bin/env
 node`, `bun`, `npx tsx`) is started as the system starts it, and a missing
-runtime is reported by env, exit 127. On Windows it is started as the
-package managers' shims start it: with the runtime the line names and no
-other, except bun where the line names node and node is missing, as bun's
-shim does; so an entry whose line names bun never goes to node. Nothing to
+runtime is reported by env, exit 127; but since helper v8 a line that is
+`#!/usr/bin/env bun` or `#!/usr/bin/env node` where that runtime is missing
+gets the other one (see [Without bun, without node](#without-bun-without-node)).
+On Windows it is started as the
+package managers' shims start it: with the runtime the line names, and bun
+where the line names node and node is missing, as bun's shim does; since v8
+also node where the line names bun alone and bun is missing, unless the
+entry is TypeScript. Nothing to
 start is said in the binary's words, with exit code 1, as npm's shim exits
-from a command prompt (bun's exits 255). An entry without a `#!` line goes
+from a command prompt (bun's exits 255); where that is node or bun, in one
+line, `<command> needs bun for <subcommand>: https://bun.sh`, exit 127. An entry without a `#!` line goes
 to bun, then to node unless it is TypeScript. See
 [porting.md](porting.md), step 1.
 
@@ -735,8 +820,10 @@ cannot build one platform would have broken that platform by going native.
 - Where there is no binary, the launcher starts that file, by the hand-back's
   rules above: on Linux and macOS with the interpreter of its `#!` line as
   the kernel reads it (the file need not be executable: package managers
-  make only `bin` files so, which it no longer is), on Windows with the
-  runtime the line names and no other, but bun after node. There the runtime
+  make only `bin` files so, which it no longer is), node and bun standing in
+  for each other as there (launcher v6); on Windows with the
+  runtime the line names, bun after node, and node after bun for a file
+  that is not TypeScript. There the runtime
   that runs the launcher is the one the shim chose by that name, so a file
   whose line names it gets the same one; any other is looked up in PATH with
   PATHEXT, and a batch file (`npx.cmd`, `tsx.cmd`, the `bun.cmd` of
@@ -970,6 +1057,13 @@ macOS arm64 and Windows x64, in the `pnpm-versions` job):
   command's file in the commands directory, and nothing in pnpm's store was
   written)
 - installing the same version again leaves a working command
+- the same release on a machine with node and no bun (npm, pnpm) and on one
+  with bun and no node (bun; on Linux and macOS with bun as `node` last in
+  PATH, as bun's Docker images have it): the node launcher starts, the
+  command turns native, a command handed back to JavaScript whose line names
+  bun runs on node there (the toy's `engines` names node), and one handed
+  back to TypeScript says `toy needs bun for ts`, exit 127
+  (`smoke-node-only`, `smoke-bun-only`)
 - `pnpm remove -g` takes a rewritten command away
 - a second command name for the same binary works, and under pnpm it is
   native too: the `[native]` line holds for `toy-alias node-path`, which the

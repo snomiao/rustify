@@ -119,16 +119,20 @@ from a job in the project's own workflow. Projects never list platforms.
      binaries move into the platform packages; the JavaScript finds them with
      `templates/npm/native-binary.mjs`. Use that for a package whose
      JavaScript command already starts a native core.
-   - `runtime`: `bun` (the default, matching these projects' existing
-     `#!/usr/bin/env bun`) or `node`.
+   - `runtime`: `node` (the default since launcher v6, so that a machine
+     with node and no bun starts the commands) or `bun`. A project whose
+     JavaScript runs on node names node in `engines`; then what the binary
+     hands back runs on node where bun is missing.
    - `rootEnv`: a project-specific variable name such as `SLACK_HUB_PACKAGE_ROOT`.
    Only map a command to a cargo bin once that binary can answer every
    invocation of the command. While part of the command is still TypeScript,
    the Rust binary must hand those invocations back to the JavaScript entry:
-   copy `templates/rust/js_fallback.rs` into the crate (v7; a crate with v5
-   or v6 keeps working, and the pack log says what it misses: under bun on
-   Windows its command stays inside the installed package, where a running
-   one is in the way of an upgrade). Hand back everything
+   copy `templates/rust/js_fallback.rs` into the crate (v8; a crate with v5
+   to v7 keeps working, and the pack log says what it misses: with v5 or v6,
+   under bun on Windows its command stays inside the installed package,
+   where a running one is in the way of an upgrade; before v8, a command
+   handed back on a machine without the runtime its JavaScript names ends
+   with env's `No such file or directory`). Hand back everything
    that is not `verified` or at least `ported` in the parity ledger — a
    `partial` Rust command behaves differently from what users have today.
    Leave the command in the project's own `bin`: the packer writes down the

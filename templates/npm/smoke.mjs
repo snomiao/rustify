@@ -1,5 +1,8 @@
 #!/usr/bin/env node
 // rustify install smoke test v4 — zero dependencies, runs on node or bun.
+// (Later in v4: --runtime node|bun installs and runs on a machine that has
+// that runtime and not the other, as far as the commands under test and the
+// package managers can tell: the other is taken out of PATH.)
 // (Later in v4: on a platform the project has no build for, a hybrid
 // package's command is installed and held to what its own JavaScript
 // answers, where it was skipped; --no-commands-dir holds a command on Windows
@@ -58,6 +61,17 @@
 //                         launcher handed to it, and
 //                         `[1] <command> => is not installed` for one that has
 //                         no JavaScript. Nothing may be rewired.
+//   --runtime node|bun    a machine with this runtime and not the other: the
+//                         directories of PATH that hold the other are left
+//                         out (on Linux and macOS replaced by one that holds
+//                         the rest of what they hold), for the installs and
+//                         the commands under test. node: installs with npm
+//                         and pnpm; bun: with bun. bun alone on Linux and
+//                         macOS gets a `node` that is bun at the end of PATH,
+//                         as bun's Docker images have it (without one, env
+//                         starts no file whose line names node there, the
+//                         launchers included); on Windows bun's own shim
+//                         starts bun where node is missing.
 //   --no-commands-dir     Windows: install so that no commands directory can
 //                         be had (the cache is a file, and under bun so is
 //                         the place beside bun's shims). A hybrid package's
@@ -162,7 +176,7 @@ const opts = parseArgs(process.argv.slice(2));
 if (!opts.run) {
   console.error(
     'usage: smoke.mjs --dist <dir> --run "<command> [args]" [--expect <text>] [--also "<command> [args] => <text>"]... ' +
-      "[--registry <url>] [--installer bun|npm|pnpm] [--env NAME=value]... [--real-home] [--no-binary] [--no-commands-dir]",
+      "[--registry <url>] [--installer bun|npm|pnpm] [--runtime node|bun] [--env NAME=value]... [--real-home] [--no-binary] [--no-commands-dir]",
   );
   process.exit(2);
 }
@@ -172,6 +186,12 @@ const noBinary = opts["no-binary"] !== undefined && opts["no-binary"] !== "false
 const noCommandsDir = opts["no-commands-dir"] !== undefined && opts["no-commands-dir"] !== "false";
 if (noBinary && noCommandsDir) {
   console.error("smoke.mjs: --no-binary and --no-commands-dir are two tests; run them one at a time");
+  process.exit(2);
+}
+// --runtime: the only JavaScript runtime the installs and commands may find.
+const onlyRuntime = typeof opts.runtime === "string" ? opts.runtime : null;
+if (opts.runtime !== undefined && onlyRuntime !== "node" && onlyRuntime !== "bun") {
+  console.error("smoke.mjs: --runtime takes node or bun");
   process.exit(2);
 }
 // --env NAME=value, for the commands under test only (not for the install).
@@ -901,10 +921,88 @@ function startLocalRegistry() {
   });
 }
 
+// --runtime: what is left of PATH (the variable as this system spells it) once
+// the directories that hold `hidden` are taken out. On Linux and macOS each of
+// them is replaced by a directory of links to the rest of what it holds, so
+// that a system directory with a node in it (/usr/bin, /usr/local/bin) keeps
+// its other programs. `notes` collects what was done.
+function withoutRuntime(env, hidden, notes) {
+  const name = Object.keys(env).find((key) => (isWindows ? key.toUpperCase() === "PATH" : key === "PATH")) || "PATH";
+  const sep = isWindows ? ";" : ":";
+  const names = isWindows ? [".exe", ".cmd", ".bat", ".ps1", ""].flatMap((ext) => hidden.map((h) => h + ext)) : hidden;
+  const holds = (dir) => names.some((file) => {
+    try {
+      return fs.statSync(path.join(dir, file)).isFile();
+    } catch {
+      return false;
+    }
+  });
+  const dirs = String(env[name] || "").split(sep);
+  const kept = [];
+  for (const [at, dir] of dirs.entries()) {
+    if (!dir || !holds(dir)) {
+      kept.push(dir);
+      continue;
+    }
+    if (isWindows) {
+      notes.push(`left out ${dir}`);
+      continue;
+    }
+    const shadow = path.join(work, "path", String(at));
+    fs.mkdirSync(shadow, { recursive: true });
+    for (const entry of fs.readdirSync(dir)) {
+      if (names.includes(entry)) continue;
+      try {
+        fs.symlinkSync(path.join(dir, entry), path.join(shadow, entry));
+      } catch {}
+    }
+    kept.push(shadow);
+    notes.push(`${dir} without ${hidden.join(", ")}`);
+  }
+  return withEnv(env, { [name]: kept.join(sep) });
+}
+
+// --runtime: makes this process's environment, which the installs and the
+// commands under test start from, one of a machine with `onlyRuntime` alone.
+function onlyThisRuntime() {
+  const other = onlyRuntime === "node" ? ["bun", "bunx"] : ["node"];
+  const notes = [];
+  const env = withoutRuntime(process.env, other, notes);
+  for (const key of Object.keys(process.env)) delete process.env[key];
+  Object.assign(process.env, env);
+  for (const note of new Set(notes)) console.log(`  note  --runtime ${onlyRuntime}: PATH has ${note}`);
+  const starts = (tool) => spawnSync(tool, ["--version"], { stdio: "ignore", shell: isWindows, timeout: PROBE_MS }).status === 0;
+  for (const hidden of other.slice(0, 1)) if (starts(hidden)) bad(`--runtime ${onlyRuntime}: ${hidden} still starts with the PATH made for the test`);
+  if (!starts(onlyRuntime)) bad(`--runtime ${onlyRuntime}: ${onlyRuntime} does not start`);
+  // bun alone on Linux and macOS: a node that is bun, last in PATH, as in
+  // bun's Docker images. Without one, env starts no file there whose line
+  // names node: the launchers, nor a JavaScript command of the package's own.
+  const line = (() => {
+    try {
+      const first = plan.commands && plan.commands[0];
+      return first ? launcher.firstLine(launcher.readHead(path.join(dist, "main", plan.launcherDir || "rustify", first))) : "";
+    } catch {
+      return "";
+    }
+  })();
+  if (onlyRuntime === "bun" && !isWindows) {
+    const asked = spawnSync("bun", ["-e", "console.log(process.execPath)"], { encoding: "utf8", timeout: PROBE_MS });
+    const bun = asked.status === 0 ? String(asked.stdout).trim() : "";
+    if (!bun) return bad("--runtime bun: cannot tell where bun is");
+    const fallback = path.join(work, "bun-node-fallback-bin");
+    fs.mkdirSync(fallback, { recursive: true });
+    fs.symlinkSync(bun, path.join(fallback, "node"));
+    const name = Object.keys(process.env).find((key) => key === "PATH") || "PATH";
+    process.env[name] = [process.env[name], fallback].filter(Boolean).join(":");
+    const why = line ? `the launchers' line is "${line}"` : "the package has no launcher";
+    console.log(`  note  --runtime bun: ${fallback}/node is bun, last in PATH, as in bun's Docker images (${why}; env starts no file whose line names node without one)`);
+  }
+}
+
 let registry = typeof opts.registry === "string" ? opts.registry : null;
 let local = null;
 try {
-  console.log(`== ${plan.name}@${plan.version} on ${process.platform}-${process.arch}`);
+  console.log(`== ${plan.name}@${plan.version} on ${process.platform}-${process.arch}${onlyRuntime ? `, with ${onlyRuntime} and no ${onlyRuntime === "node" ? "bun" : "node"}` : ""}`);
   if (!registry) {
     local = await startLocalRegistry();
     registry = local.url;
@@ -917,8 +1015,10 @@ try {
     });
     ok(`published to a local registry (${registry})`);
   }
+  if (onlyRuntime) onlyThisRuntime();
   if (!everyRealHome) findRuntimes();
-  const wanted = typeof opts.installer === "string" ? [opts.installer] : ["bun", "npm", "pnpm"];
+  const byRuntime = onlyRuntime === "node" ? ["npm", "pnpm"] : onlyRuntime === "bun" ? ["bun"] : ["bun", "npm", "pnpm"];
+  const wanted = typeof opts.installer === "string" ? [opts.installer] : byRuntime;
   const usable = wanted.filter(has);
   if (!usable.length) bad(`none of ${wanted.join(", ")} is installed`);
   for (const installer of usable) check(installer, registry);
