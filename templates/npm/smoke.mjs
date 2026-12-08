@@ -995,7 +995,13 @@ function onlyThisRuntime() {
     const name = Object.keys(process.env).find((key) => key === "PATH") || "PATH";
     process.env[name] = [process.env[name], fallback].filter(Boolean).join(":");
     const why = line ? `the launchers' line is "${line}"` : "the package has no launcher";
-    console.log(`  note  --runtime bun: ${fallback}/node is bun, last in PATH, as in bun's Docker images (${why}; env starts no file whose line names node without one)`);
+    // The limit, said as it is: with bun and no node, env starts no file
+    // whose line names node, the launchers included. What users do about it
+    // (bun's Docker images have it already) is what the test does next.
+    console.log(
+      `  note  --runtime bun: ${why}. With bun and no node on Linux and macOS, env cannot start it: no command of the package starts ` +
+        `until a node is in PATH (ln -s "$(command -v bun)" ~/.bun/bin/node, as bun's Docker images have it). ${fallback}/node is that link, last in PATH.`,
+    );
   }
 }
 
