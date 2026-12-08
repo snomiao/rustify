@@ -324,10 +324,19 @@ if command -v pnpm >/dev/null 2>&1; then
   # A project's own install, its command started from the project's directory
   # (`pnpm exec` and package scripts put node_modules/.bin in PATH instead).
   # Its user names no cache: the commands go to HOME/.cache.
+  # pnpm 11 and later stop a project's install at a dependency's install
+  # script nobody approved (the launcher's postinstall), whatever runtimes the
+  # machine has: a known gap, written in docs/npm-distribution.md. Approved,
+  # the install goes on.
+  pnpm_project_add() {
+    (cd "$1" && "${PNPM_ENV[@]}" pnpm add "$NAME@1.2.4" "${PNPM_OPTS[@]}" >"$1.log" 2>&1) && return 0
+    grep -q ERR_PNPM_IGNORED_BUILDS "$1.log" || return 1
+    pass "pnpm: adding the package to a project stops at ERR_PNPM_IGNORED_BUILDS until its postinstall is approved (a known gap)"
+    (cd "$1" && "${PNPM_ENV[@]}" pnpm add "$NAME@1.2.4" "${PNPM_OPTS[@]}" "--allow-build=$NAME" >"$1.log" 2>&1)
+  }
   mkdir -p "$WORK/pnpm-project" "$WORK/pnpm-user"
   printf '{ "name": "pnpm-project", "version": "1.0.0", "private": true }\n' > "$WORK/pnpm-project/package.json"
-  (cd "$WORK/pnpm-project" && "${PNPM_ENV[@]}" pnpm add "$NAME@1.2.4" "${PNPM_OPTS[@]}" >"$WORK/pnpm-project.log" 2>&1) \
-    || { cat "$WORK/pnpm-project.log"; die "pnpm add in a project failed"; }
+  pnpm_project_add "$WORK/pnpm-project" || { cat "$WORK/pnpm-project.log"; die "pnpm add in a project failed"; }
   out="$(cd "$WORK/pnpm-project" && env -u RUSTIFY_CACHE_DIR -u XDG_CACHE_HOME "HOME=$WORK/pnpm-user" "${PNPM_ENV[@]:1}" ./node_modules/.bin/toy hello)"
   [[ "$out" == *"version=1.2.4"* ]] && starts_command "$WORK/pnpm-project/node_modules/.bin/toy" toy 1.2.4 "$WORK/pnpm-user/.cache" \
     && pass "pnpm: a project's node_modules/.bin/toy gets its short cut too, to a commands directory in the user's own cache" \
@@ -340,8 +349,7 @@ if command -v pnpm >/dev/null 2>&1; then
   rm -rf "$WORK/pnpm-project"
   mkdir -p "$WORK/pnpm-project-2"
   printf '{ "name": "pnpm-project-2", "version": "1.0.0", "private": true }\n' > "$WORK/pnpm-project-2/package.json"
-  (cd "$WORK/pnpm-project-2" && "${PNPM_ENV[@]}" pnpm add "$NAME@1.2.4" "${PNPM_OPTS[@]}" >"$WORK/pnpm-project-2.log" 2>&1) \
-    || { cat "$WORK/pnpm-project-2.log"; die "pnpm add in a second project failed"; }
+  pnpm_project_add "$WORK/pnpm-project-2" || { cat "$WORK/pnpm-project-2.log"; die "pnpm add in a second project failed"; }
   out="$(cd "$WORK/pnpm-project-2" && env -u RUSTIFY_CACHE_DIR -u XDG_CACHE_HOME "HOME=$WORK/pnpm-user" "${PNPM_ENV[@]:1}" ./node_modules/.bin/toy hello)"
   SECOND_CMDS="$(commands_dir "$WORK/pnpm-project-2/node_modules/.bin/toy")"
   [[ "$out" == *"version=1.2.4"* && "$out" == *"exe=$SECOND_CMDS/toy "* ]] || die "pnpm: in a second project: $out"

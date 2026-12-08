@@ -149,11 +149,17 @@ What each package manager does with it:
 | `npm i -g` | — | runs it after linking; node | runs it; nothing changes; bun |
 | `pnpm add -g`, pnpm 9 | — | runs it; node | nothing changes; bun |
 | `pnpm add -g`, pnpm 10 and later | — | **does not start**: pnpm runs no install script unless told (`Ignored build scripts: … Run "pnpm approve-builds -g"`); after approving, or with `--config.dangerously-allow-all-builds=true`, node | bun |
+| `pnpm add` in a project, pnpm 10 | — | **does not start**, as above, until approved (`pnpm approve-builds`) | bun |
+| `pnpm add` in a project, pnpm 11 and later | **the install fails**: `ERR_PNPM_IGNORED_BUILDS`, `Ignored build scripts: <package>`, exit 1, until the script is approved (`pnpm approve-builds`, or `pnpm add <package> --allow-build=<package>`); then bun | the same; then node | the same; then bun |
 | any, `--ignore-scripts` | — | **does not start** (the line names bun) | bun |
 
-The two gaps are the price of bun staying first everywhere: a node-only
-machine that installs with pnpm 10 or later, or without install scripts.
-The command then ends with the shell's or env's `bun: not found`.
+The gaps are the price of bun staying first everywhere: a node-only machine
+that installs with pnpm 10 or later, or without install scripts, where the
+command ends with the shell's or env's `bun: not found`; and a project of
+pnpm 11 or later, whatever runtimes the machine has, where adding the package
+fails until its postinstall is approved. pnpm asks that once per project and
+keeps the answer in `pnpm-workspace.yaml` (`allowBuilds`), as it does for
+every package with an install script.
 
 The command's own JavaScript, wherever it runs (the launcher where there is
 no binary, the binary's hand-back for a command it has not ported), keeps
