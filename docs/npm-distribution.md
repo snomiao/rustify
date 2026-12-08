@@ -910,6 +910,24 @@ The version output describes the implementation that answered the flag.
 For a hybrid CLI, a different subcommand may hand back to JavaScript. Set
 `RUSTIFY_HANDBACK_TRACE=1` when checking that subcommand.
 
+List configured fallbacks or native helpers on separate lines prefixed with
+`->`. The first line still reports who answered `--version`. An arrow describes
+a route used by some commands. It can include a label when the component is
+a helper for specific commands.
+
+```text
+1.2.3 (rust, release)
+-> 1.2.3 (bun, release)
+```
+
+```text
+1.2.3 (bun, release)
+-> 0.4.0 (rust, release; search helper)
+```
+
+Use the fallback or helper's own version when it differs from the main CLI.
+The version check can report installed components without launching them.
+
 Projects own their version output. An install smoke test can check both
 the runtime and the expected banner:
 
