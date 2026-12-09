@@ -148,11 +148,15 @@ export function pnpmScriptFailure(output) {
   if (!/ELIFECYCLE|ERR_PNPM_EXECUTOR_LIFECYCLE_SCRIPT_FAILED|ERR_PNPM_LIFECYCLE/.test(text)) return null;
   const lines = text.split(/\r?\n/).map((l) => l.trimEnd());
   const stage = "(?:preinstall|install|postinstall)";
+  const failedLine = lines.find((l) => new RegExp(`\\s${stage}: Failed$`).test(l));
+  if (!failedLine && !lines.some((l) => new RegExp(`╰─▶ \\S+@\\S+ ${stage}: `).test(l))) return null;
+  // The failed script's own lines (other scripts run beside it), without
+  // node's warnings about how the script was started.
+  const own = failedLine ? failedLine.replace(/: Failed$/, ": ") : null;
   const wrote = lines
-    .filter((l) => new RegExp(`\\s${stage}: `).test(l) && !/^\s*(?:╰─▶|\|)/.test(l) && !new RegExp(`\\s${stage}: Failed$`).test(l))
-    .map((l) => l.replace(new RegExp(`^.*?\\s${stage}: `), ""));
-  const failed = lines.some((l) => new RegExp(`\\s${stage}: Failed$`).test(l) || new RegExp(`╰─▶ \\S+@\\S+ ${stage}: `).test(l));
-  if (!failed) return null;
+    .filter((l) => (own ? l.startsWith(own) : new RegExp(`\\s${stage}: `).test(l) && !/^\s*(?:╰─▶|\|)/.test(l)))
+    .map((l) => l.replace(new RegExp(`^.*?\\s${stage}: `), ""))
+    .filter((l) => l && l !== "Failed" && !/^\(node:\d+\)|--trace-deprecation|DeprecationWarning/.test(l));
   const v12 = text.match(new RegExp(`╰─▶ (\\S+@[^\\s@]+) ${stage}: `));
   const v10 = text.match(new RegExp(`\\.pnpm/(\\S+?)/node_modules/\\S+ ${stage}: Failed`));
   const dependency = v12 ? v12[1] : v10 ? v10[1].replace(/^(@[^+]+)\+/, "$1/").replace(/_.*$/, "") : null;

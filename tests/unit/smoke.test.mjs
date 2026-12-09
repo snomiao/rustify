@@ -195,6 +195,13 @@ test("pnpmScriptFailure reads which install script failed from pnpm 10, 11 and 1
     ".../node_modules/.pnpm-e51f16c9 postinstall$ node scripts/install.js",
     ".../node_modules/.pnpm-e51f16c9 postinstall: Unsupported platform: win32/arm64",
     ".../node_modules/.pnpm-e51f16c9 postinstall: Failed",
+    // Another dependency's script, running beside it, with node's warnings.
+    ".../node_modules/.pnpm-e51f16c9 install$ prebuild-install -r napi || (npm install --ignore-scripts --production=false && npm run _prebuild)",
+    ".../node_modules/.pnpm-e51f16c9 install: (node:984) [DEP0176] DeprecationWarning: fs.R_OK is deprecated, use fs.constants.R_OK instead",
+    ".../node_modules/.pnpm-e51f16c9 install: (Use `node --trace-deprecation ...` to show where the warning was created)",
+    "",
+    "✗ 1 package is deprecated: prebuild-install@7.1.3",
+    "",
     "Error: ERR_PNPM_EXECUTOR_LIFECYCLE_SCRIPT_FAILED",
     "",
     "  × adding a new package",
