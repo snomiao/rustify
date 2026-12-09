@@ -1,0 +1,37 @@
+# CLI rollout through npm
+
+## Project pull requests
+
+| Package | What to review | Pull request |
+|---|---|---|
+| cpu-wait | Native Linux CPU monitoring for quiet waits without a child command. Version and numeric errors run in Rust on all targets. | [cpu-wait #1](https://github.com/snomiao/cpu-wait/pull/1) |
+| globflow | Rust handles flat scans and the version. Recursive scans, Markdown output and complex patterns use the existing Bun entry. | [glob-flow #2](https://github.com/snomiao/glob-flow/pull/2) |
+| stdout2webstream | The Rust HTTP server streams stdin to concurrent readers and replays existing bytes to a newly connected reader. | [stdout2webstream #1](https://github.com/snomiao/stdout2webstream/pull/1) |
+| @snomiao/wtx | Rust answers the version. The terminal server and help still require Bun. The packaging follow-up builds on the CLI behavior in #8. | [wtx #9](https://github.com/snomiao/wtx/pull/9) |
+| otoji | Five native builds and six install environments. Windows ARM64 uses JavaScript. A present but unloadable binary can prevent JavaScript-only commands from starting. | [otoji #174](https://github.com/snomiao/otoji/pull/174) |
+| rechrome | The CLI has both native and JavaScript commands. The stable pipeline packs six targets. The separate Rust HTTP host is experimental. | [stable pipeline](https://github.com/snomiao/rechrome/pull/155), [launcher](https://github.com/snomiao/rechrome/pull/160), [host](https://github.com/snomiao/rechrome/pull/166) |
+
+Eight existing PRs adapt projects already on the Rustify pipeline to Node-only installations. Their individual port ledgers describe which commands still use JavaScript.
+
+| Package | Pull request | Package | Pull request |
+|---|---|---|---|
+| slack-hub | [#138](https://github.com/snomiao/slack-hub/pull/138) | dotenvdotenc | [#10](https://github.com/snomiao/dotenvdotenc/pull/10) |
+| agent-yes | [#679](https://github.com/snomiao/agent-yes/pull/679) | codehost | [#13](https://github.com/snomiao/codehost/pull/13) |
+| onenote-cli | [#8](https://github.com/snomiao/onenote-cli/pull/8) | qqdocs | [#6](https://github.com/snomiao/qqdocs/pull/6) |
+| winrpc | [#7](https://github.com/snomiao/winrpc/pull/7) | comfy-ai | [#4](https://github.com/snomiao/Comfy-AI/pull/4) |
+
+The `fbi-proxy` package already uses the shared build workflow and delivers its Rust process as a platform-specific binary alongside the existing JavaScript entry. [Project workflow](https://github.com/snomiao/fbi-proxy/blob/main/.github/workflows/rust-npm-release.yml)
+
+## Remaining inventory
+
+On 2026-12-10, 37 of 203 public, unarchived, non-fork repositories examined had a non-private root package with a `bin` entry. Monorepos can contain additional commands. A registry version and a source entry establish a candidate for migration. A platform package that only delegates to JavaScript does not demonstrate a native port.
+
+| Next source review | Packages and considerations |
+|---|---|
+| Standalone npm CLIs | gptflow, comfy-codesearch, rime-snomiao, tomato-life, gemini-yes, userbuild, setup-lefthook, intemp, bunproxy, @snomiao/commit, schcal, telegram-qr-filter, enviropath |
+| Confirm the current publishing repository first | chrome-dev and junction-move appear in standalone repositories and in the js monorepo. @snomiao/setup-semantic-release names a different repository in its published metadata. The capslockx entry names a Windows executable and its npm metadata points to a separate repository. |
+| Workspaces | gh-live already has a Rust CLI and a custom npm packer. The js monorepo also declares monopkgs, my-version, piserve, snogwt, snohmr and snosay. The say workspace declares @snomiao/say. Check each package's current registry entry and consumer before creating a release path. |
+| Existing project decisions | genvx is deprecated in favor of dotenvdotenc. gchat-cli and chatwork-cli are set aside. bunto and snocommit are archived. rustdesk-skill is intentionally distributed outside npm. [Recorded decisions](purpose.md) |
+| Unavailable on the public registry at inventory time | The btsync-enhance-14111 source declares a command but an npm latest lookup returned no package. |
+
+Each project's PR should identify the command Rust implements, its comparison to the original, and the published entry that the launcher must keep working. Package builds and installs run on that project's workflow. The release record comes from a public installation of a particular version. [Distribution standard](npm-distribution.md)

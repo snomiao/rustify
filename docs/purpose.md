@@ -53,6 +53,7 @@ and their ledgers stay as a record (2026-11-27):
 
 ## Where things are
 
+- [CLI rollout and pending source reviews](cli-rollout.md)
 - [Latest status](status.md) — written by `rustify audit --write`
 - [Release log](release-log.md) — what each native release showed about the pipeline
 - [Porting a project, command by command](porting.md) — the procedure

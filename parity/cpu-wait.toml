@@ -1,0 +1,46 @@
+reconciled = "e55e851"
+
+[[feature]]
+name = "Print the package version (-V, --version)"
+status = "verified"
+ts = "cpu-wait.js"
+rs = "rs/src/main.rs"
+proof = "rs/tests/parity.mjs"
+
+[[feature]]
+name = "Validate CPU threshold, interval and duration"
+status = "partial"
+ts = "cpu-wait.js"
+rs = "rs/src/main.rs"
+proof = "rs/tests/parity.mjs"
+note = "Paired numeric options are handled in Rust. Commander handles combined, attached and noncanonical inputs."
+
+[[feature]]
+name = "Wait for low CPU across a continuous interval"
+status = "partial"
+ts = "index.ts"
+rs = "rs/src/linux.rs"
+proof = "rs/tests/parity.mjs"
+note = "Native on Linux for quiet waits without a child command. The CLI and programmatic API use the original implementation for other forms."
+
+[[feature]]
+name = "Print help, settings and verbose progress"
+status = "missing"
+ts = "cpu-wait.js"
+
+[[feature]]
+name = "Run a child command and propagate its status"
+status = "missing"
+ts = "cpu-wait.js"
+
+[[feature]]
+name = "Handle interrupt signals during a wait"
+status = "partial"
+ts = "cpu-wait.js"
+rs = "rs/src/linux.rs"
+note = "The Linux quiet path has a native SIGINT handler. Cross-platform interrupt parity has not been demonstrated."
+
+[[feature]]
+name = "Call cpuWait with an onProgress callback from JavaScript"
+status = "missing"
+ts = "index.ts"
