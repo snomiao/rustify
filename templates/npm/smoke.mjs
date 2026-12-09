@@ -67,9 +67,10 @@
 //                         the rest of what they hold), for the installs and
 //                         the commands under test; no stand-in for it is put
 //                         anywhere. node: installs with npm and pnpm (pnpm 10
-//                         and later told to run install scripts, as a user
-//                         does with `pnpm approve-builds -g`: without bun,
-//                         rustify's postinstall has to run); bun: with bun.
+//                         and later told to run the package's own install
+//                         script, --allow-build=<name>, as a user does with
+//                         `pnpm approve-builds -g`: without bun, rustify's
+//                         postinstall has to run); bun: with bun.
 //                         Before the first run the installed launchers are
 //                         checked: where bun is found, byte for byte as
 //                         packed; where not, `#!/usr/bin/env node` and the
@@ -578,8 +579,11 @@ function pnpmMajor() {
 }
 // pnpm 10 and later run no install script of a package unless told to.
 // Without bun, rustify's postinstall has to run for the commands to start:
-// the node-only run tells pnpm to run it, as a user does with `pnpm
-// approve-builds -g`, and says so.
+// the node-only run approves the package's own, as a user does with `pnpm
+// approve-builds -g`. Only that one (--allow-build=<name>, pnpm 10, 11 and
+// 12): with every build allowed, a dependency's script runs too, and one
+// that fails on this platform (codehost's oxmgr on win32-arm64) fails the
+// install, where a user who approved this package alone has none of that.
 function allowPnpmBuilds() {
   return onlyRuntime === "node" && rustifyPostinstall && pnpmMajor() >= 10;
 }
@@ -595,7 +599,7 @@ function check(installer, registry) {
     installer === "bun"
       ? sh("bun", ["i", "-g", spec, "--registry", registry], { BUN_INSTALL: home, BUN_INSTALL_CACHE_DIR: path.join(work, "bun-cache") })
       : installer === "pnpm"
-        ? sh("pnpm", ["add", "-g", spec, "--registry", registry, ...pnpmArgs(), ...(allowPnpmBuilds() ? ["--config.dangerously-allow-all-builds=true"] : [])], pnpmEnv(home))
+        ? sh("pnpm", ["add", "-g", spec, "--registry", registry, ...pnpmArgs(), ...(allowPnpmBuilds() ? [`--allow-build=${plan.name}`] : [])], pnpmEnv(home))
         : sh("npm", ["i", "-g", "--prefix", home, spec, "--registry", registry]);
   let install;
   let bin;
