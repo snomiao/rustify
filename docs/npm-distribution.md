@@ -79,7 +79,8 @@ Packaging follows codex; the speed comes from a step none of them have.
   starts the file the command was before the native release, instead of
   ending with an error. See
   [While a project still has TypeScript](#while-a-project-still-has-typescript).
-- **Launchers use bun, and node where there is no bun** (launcher v6):
+- **Launchers use bun, and node where there is no bun** (launcher v6; the
+  standard for every rustify package, owner's choice 2026-12-10):
   `#!/usr/bin/env bun`, which a postinstall of the package's
   (`rustify/postinstall.cjs`) makes `#!/usr/bin/env node` at install time
   where no bun is found. `rustify.runtime: "node"` writes node launchers
@@ -110,9 +111,18 @@ alone:
 - `#!/usr/bin/env node` fails on Linux and macOS with bun alone: env cannot
   find node, before any launcher code runs. (bun's Windows shim does start
   bun for a line that names node where node is missing:
-  `bun_shim_impl.rs`, bun 1.4.5. bun's Docker images put a `node` that is
-  bun in PATH. A machine installed with bun's script has neither.) Launcher
-  v6 shipped with this line first (#80), and the owner's review of
+  `bun_shim_impl.rs`, bun 1.4.5.) A standard install of bun puts no `node`
+  in PATH: bun's script (`curl -fsSL https://bun.sh/install | bash`) leaves
+  `bun` and `bunx` in `~/.bun/bin`, and Homebrew's formula
+  (`oven-sh/bun/bun`) installs `bun` alone. Only bun's Docker images have a
+  `node` that is bun (`/usr/local/bun-node-fallback-bin/node` in
+  `oven/bun:1-debian`), and `bun run` and `bunx` put one in PATH for what
+  they start, which a command typed in a shell does not get. Seen with bun
+  1.4.5 on 2026-12-10: after `bun i -g rechrome@1.57.0`, whose launchers
+  name node, on Debian with bun's script, `rech --version` ended with
+  `/usr/bin/env: 'node': No such file or directory`, exit 127, and ran
+  once the user had added `ln -s "$(command -v bun)" ~/.bun/bin/node`.
+  Launcher v6 shipped with this line first (#80), and the owner's review of
   rechrome#158 refused it: bun alone worked with v5.
 - `#!/usr/bin/env bun` fails everywhere without bun.
 - `#!/bin/sh` with a script that looks for bun, then node, breaks every
@@ -151,7 +161,17 @@ What each package manager does with it:
 | `pnpm add -g`, pnpm 10 and later | — | **does not start**: pnpm runs no install script unless told (`Ignored build scripts: … Run "pnpm approve-builds -g"`); after approving it (or `pnpm add -g <package> --allow-build=<package>`, which approves that package's script alone), node | bun |
 | `pnpm add` in a project, pnpm 10 | — | **does not start**, as above, until approved (`pnpm approve-builds`) | bun |
 | `pnpm add` in a project, pnpm 11 and later | **the install fails**: `ERR_PNPM_IGNORED_BUILDS`, `Ignored build scripts: <package>`, exit 1, until the script is approved (`pnpm approve-builds`, or `pnpm add <package> --allow-build=<package>`); then bun | the same; then node | the same; then bun |
-| any, `--ignore-scripts` | — | **does not start** (the line names bun) | bun |
+| `bun add` in a project | runs nothing; prints `Blocked 1 postinstall`; bun | — | the same; bun |
+| `bunx <package>` | bun | — | bun |
+| `npm i` in a project | — | runs it; node | nothing changes; bun |
+| `npx <package>` | — | runs it; node | nothing changes; bun |
+| `pnpm dlx <package>` (`pnpx`), pnpm 10 and 12 | — | runs it; node | bun |
+| `yarn global add`, yarn 1 | — | runs it; node | nothing changes; bun |
+| any, `--ignore-scripts`, or `ignore-scripts=true` in npm's config | — | **does not start** (the line names bun) | bun |
+
+The rows from `bun add` to `yarn global add` were run by hand, on Linux (see
+[Which line](#which-line-the-owners-choice-2026-12-10)); CI installs
+globally with bun, npm and pnpm.
 
 The gaps are the price of bun staying first everywhere: a node-only machine
 that installs with pnpm 10 or later, or without install scripts, where the
@@ -160,6 +180,51 @@ pnpm 11 or later, whatever runtimes the machine has, where adding the package
 fails until its postinstall is approved. pnpm asks that once per project and
 keeps the answer in `pnpm-workspace.yaml` (`allowBuilds`), as it does for
 every package with an install script.
+
+Approving is a step of whoever installs, on their own machine, and it covers
+the named package's script alone:
+
+- a global install: `pnpm approve-builds -g`, or
+  `pnpm add -g <package> --allow-build=<package>` when installing;
+- a project: `pnpm approve-builds`, or
+  `pnpm add <package> --allow-build=<package>`; pnpm keeps the answer in the
+  project and does not ask again there;
+- `pnpm dlx` needs none: it ran the script of the package it starts
+  (pnpm 10.34.9 and 12.28.0).
+
+`--config.dangerously-allow-all-builds=true` approves every dependency's
+script, not only this one. The pipeline's node-only pnpm install uses it, and
+where a dependency's own script fails on the platform (codehost's oxmgr on
+win32-arm64) approves the package's script alone instead (#85).
+
+#### Which line: the owner's choice, 2026-12-10
+
+Both lines were run side by side, as a user installs them, with one package:
+rechrome 1.57.0 from npm (launchers that name node and no install script,
+#80) and rechrome 1.57.1 as `releases/v1` packed it at 14d82cb (launchers
+that name bun and the postinstall, #81 with #86). The machines were Linux
+arm64 containers: `node:22.12.0-bookworm` for node alone,
+`debian:bookworm-slim` with bun's script for bun alone, and the first with
+bun's script added for both; bun 1.4.5, pnpm 10.34.9 and 12.28.0, yarn 1.
+Each command ran twice under `strace -f`. Every run that started reached the
+binary, and from the second run on the binary answered `rech --version`
+itself. The first run through pnpm's script went back to the JavaScript once,
+because pnpm sets `NODE_PATH` and rechrome's binary hands back on it.
+
+| | node line, no script | bun line and postinstall |
+|---|---|---|
+| node alone: `npm i -g`, `npm i`, `npx`, `pnpm dlx`, `yarn global add` | starts | starts |
+| node alone: `pnpm add -g` (pnpm 10, 12), `pnpm add` in a project (pnpm 12) | starts | **does not start** until approved; adding to a project exits 1 |
+| node alone: `npm i -g --ignore-scripts` | starts | **does not start**: `env: 'bun': No such file or directory` |
+| bun alone: `bun i -g` | **does not start**: `env: 'node': No such file or directory` | starts; prints `Blocked 1 postinstall` |
+| bun alone: `bunx`, `bun add` in a project | starts | starts |
+| both | starts | starts, on bun; adding to a pnpm 12 project exits 1 until approved |
+
+The owner chose the bun line and the postinstall, and made it the standard
+for every rustify package. Bun runs where there is bun, node where there is
+not, and a machine with bun alone needs no `node` of its own. The packer
+writes it unless the package says `"rustify": { "runtime": "node" }`, which
+gives the node line and no install script, with the gap in the first column.
 
 The command's own JavaScript, wherever it runs (the launcher where there is
 no binary, the binary's hand-back for a command it has not ported), keeps
@@ -517,8 +582,10 @@ directory, as for npm).
 
 ### yarn
 
-Not supported, and not tested. yarn classic's global installs link commands
-the way npm does, so the launcher probably turns native there as under npm.
+Not supported: CI does not run yarn. yarn classic's global installs link
+commands the way npm does, and by hand (yarn 1, Linux, 2026-12-10)
+`yarn global add` ran the postinstall where there was no bun, and the
+command answered natively from its first run, with node alone and with both.
 yarn berry has no global installs; with Plug'n'Play, its default and also
 what `yarn dlx` uses, the launcher leaves every file alone
 (`process.versions.pnp`), and since the platform packages do not set
@@ -878,6 +945,16 @@ cannot build one platform would have broken that platform by going native.
   working directory's `bunfig.toml` or of `BUN_OPTIONS` runs once. Any
   other runtime gets a process of its own: on Linux and macOS in the
   launcher's place, on Windows as a child the launcher waits for.
+- While the imported file loads, a timer holds the launcher's process
+  (#86). bun 1.4.5 on Windows ended the process while the import was still
+  pending: rechrome reads its `.env` with `Bun.file().text()` at the top
+  level, and with the platform package taken away `rech --version` printed
+  nothing and exited 0: on Windows x64 and arm64 with the bun line (#81,
+  rechrome's rehearsal 48234887455), and on Windows arm64 with the node
+  line (#80, rechrome#161's CI). The
+  toy's `cli.js` reads a file the same way, so `smoke-no-binary` would see
+  it again. A file whose top-level `await` never settles is therefore held
+  for good, where the runtime alone would end.
 - It gets the arguments and the environment the command was started with
   (see [The launcher's environment](#the-launchers-environment)). Nothing is
   rewired and no file is written: the launcher stays in front, so on such a
@@ -1356,6 +1433,14 @@ the main package (a command that is the binary, on Linux and macOS), in the
 commands directory (on Windows and under pnpm), and in the platform package
 only (a JavaScript command that starts it).
 
+By hand on 2026-12-10, in Linux arm64 containers with node alone, bun alone
+and both (see [Which line](#which-line-the-owners-choice-2026-12-10)):
+`npm i -g`, `npm i` in a project, `npx`, `pnpm add -g` and `pnpm dlx` with
+pnpm 10 and 12, `pnpm add` in a project with pnpm 12, `yarn global add`
+with yarn 1, `bun i -g`, `bun add` in a project and `bunx`. Each ran twice,
+with the launchers that name bun and the postinstall and with those that
+name node, and `strace -f` showed which program answered.
+
 Not verified:
 
 - `npm publish` against the real registry with a suffixed version, a dist-tag
@@ -1385,10 +1470,18 @@ Not verified:
   binary: the toy's is
 - pnpm's `prefer-symlinked-executables` and `node-linker=hoisted` (the
   launcher stays; see "Under pnpm")
-- yarn, which is not supported (see "yarn")
+- `npx`, `pnpm dlx`, `bunx`, `npm i` and `bun add` in a project on macOS and
+  Windows: run by hand on Linux only
+- yarn, which is not supported (see "yarn"); yarn 4's `dlx` was not run
 
 ## Known limits
 
+- Without bun, a package installed by pnpm 10 or later, globally or in a
+  project, or installed without scripts (`--ignore-scripts`,
+  `ignore-scripts=true`), keeps launchers that name bun. Its commands do not
+  start until the postinstall is approved or bun is installed. Adding the
+  package to a project of pnpm 11 or later fails until it is approved,
+  whatever runtimes the machine has (see "Without bun, without node").
 - The first run after every install or upgrade goes through the launcher once.
   A `preload` of the working directory's `bunfig.toml`, or one in
   `BUN_OPTIONS`, runs in it. On Windows what such a preload sets in
