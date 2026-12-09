@@ -135,6 +135,30 @@ export function dependencyScriptFailure(output, packageName) {
   return { dependency, top, reason: reason ? reason.replace(/^npm (?:error|ERR!) /, "") : "its install script failed" };
 }
 
+// A pnpm install that failed in an install script, read from pnpm's output:
+// { dependency, reason }, `dependency` the package whose script failed
+// ("name@version"; null where pnpm does not say, as pnpm 11 does not) and
+// `reason` the last line that script wrote. null when the failure is not an
+// install script's. pnpm 10 prefixes the script's lines with
+// `.pnpm/<name>@<version>/node_modules/<name> postinstall:`, pnpm 11 with
+// `.../node_modules/.pnpm-<hash> postinstall:`, and pnpm 12 ends with
+// `╰─▶ <name>@<version> postinstall: \`…\` exited with …`.
+export function pnpmScriptFailure(output) {
+  const text = String(output);
+  if (!/ELIFECYCLE|ERR_PNPM_EXECUTOR_LIFECYCLE_SCRIPT_FAILED|ERR_PNPM_LIFECYCLE/.test(text)) return null;
+  const lines = text.split(/\r?\n/).map((l) => l.trimEnd());
+  const stage = "(?:preinstall|install|postinstall)";
+  const wrote = lines
+    .filter((l) => new RegExp(`\\s${stage}: `).test(l) && !/^\s*(?:╰─▶|\|)/.test(l) && !new RegExp(`\\s${stage}: Failed$`).test(l))
+    .map((l) => l.replace(new RegExp(`^.*?\\s${stage}: `), ""));
+  const failed = lines.some((l) => new RegExp(`\\s${stage}: Failed$`).test(l) || new RegExp(`╰─▶ \\S+@\\S+ ${stage}: `).test(l));
+  if (!failed) return null;
+  const v12 = text.match(new RegExp(`╰─▶ (\\S+@[^\\s@]+) ${stage}: `));
+  const v10 = text.match(new RegExp(`\\.pnpm/(\\S+?)/node_modules/\\S+ ${stage}: Failed`));
+  const dependency = v12 ? v12[1] : v10 ? v10[1].replace(/^(@[^+]+)\+/, "$1/").replace(/_.*$/, "") : null;
+  return { dependency, reason: wrote.length ? wrote[wrote.length - 1] : "its install script failed" };
+}
+
 export function homeVariables(home, platform = process.platform) {
   const variables = {
     HOME: home,

@@ -67,10 +67,9 @@
 //                         the rest of what they hold), for the installs and
 //                         the commands under test; no stand-in for it is put
 //                         anywhere. node: installs with npm and pnpm (pnpm 10
-//                         and later told to run the package's own install
-//                         script, --allow-build=<name>, as a user does with
-//                         `pnpm approve-builds -g`: without bun, rustify's
-//                         postinstall has to run); bun: with bun.
+//                         and later told to run install scripts, as a user
+//                         does with `pnpm approve-builds -g`: without bun,
+//                         rustify's postinstall has to run); bun: with bun.
 //                         Before the first run the installed launchers are
 //                         checked: where bun is found, byte for byte as
 //                         packed; where not, `#!/usr/bin/env node` and the
@@ -153,7 +152,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { RUSTIFY_POSTINSTALL, TRACE_ENV, TRACE_LINE, dependencyScriptFailure, exesInside, homeVariables, parseLine, parseRun, preloadVariable, smokeKind, withEnv, withPath } from "./smoke-command.mjs";
+import { RUSTIFY_POSTINSTALL, TRACE_ENV, TRACE_LINE, dependencyScriptFailure, exesInside, homeVariables, parseLine, parseRun, pnpmScriptFailure, preloadVariable, smokeKind, withEnv, withPath } from "./smoke-command.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const isWindows = process.platform === "win32";
@@ -579,11 +578,14 @@ function pnpmMajor() {
 }
 // pnpm 10 and later run no install script of a package unless told to.
 // Without bun, rustify's postinstall has to run for the commands to start:
-// the node-only run approves the package's own, as a user does with `pnpm
-// approve-builds -g`. Only that one (--allow-build=<name>, pnpm 10, 11 and
-// 12): with every build allowed, a dependency's script runs too, and one
-// that fails on this platform (codehost's oxmgr on win32-arm64) fails the
-// install, where a user who approved this package alone has none of that.
+// the node-only run approves the builds, as a user does with `pnpm
+// approve-builds -g`, and says so. Every build, as npm runs every install
+// script: a dependency's build can be what the binary needs to answer
+// natively (codehost's binary hands back where node-datachannel's addon was
+// not built). Where a dependency's script fails on this platform (codehost's
+// oxmgr on win32-arm64), the install is made again with the package's own
+// script approved alone (--allow-build=<name>, pnpm 10, 11 and 12), as a user
+// would, and that is noted.
 function allowPnpmBuilds() {
   return onlyRuntime === "node" && rustifyPostinstall && pnpmMajor() >= 10;
 }
@@ -595,11 +597,12 @@ function check(installer, registry) {
   const pnpmHome = installer === "pnpm" ? home : null;
   const env = environment(userHome, { realHome: runRealHome, pnpmHome });
   const run = (file) => runOnce(file, args, env);
+  let pnpmApproval = allowPnpmBuilds() ? ["--config.dangerously-allow-all-builds=true"] : [];
   const installAgain = () =>
     installer === "bun"
       ? sh("bun", ["i", "-g", spec, "--registry", registry], { BUN_INSTALL: home, BUN_INSTALL_CACHE_DIR: path.join(work, "bun-cache") })
       : installer === "pnpm"
-        ? sh("pnpm", ["add", "-g", spec, "--registry", registry, ...pnpmArgs(), ...(allowPnpmBuilds() ? [`--allow-build=${plan.name}`] : [])], pnpmEnv(home))
+        ? sh("pnpm", ["add", "-g", spec, "--registry", registry, ...pnpmArgs(), ...pnpmApproval], pnpmEnv(home))
         : sh("npm", ["i", "-g", "--prefix", home, spec, "--registry", registry]);
   let install;
   let bin;
@@ -611,6 +614,22 @@ function check(installer, registry) {
   } else if (installer === "pnpm") {
     fs.mkdirSync(home, { recursive: true });
     install = installAgain();
+    const failure = install.status !== 0 && pnpmApproval.length ? pnpmScriptFailure(`${install.stdout || ""}${install.stderr || ""}`) : null;
+    if (failure && !(failure.dependency || "").startsWith(`${plan.name}@`)) {
+      // rustify's postinstall cannot fail (`|| exit 0`), and a package with
+      // a script of its own is not packed: a dependency's failed.
+      pnpmApproval = [`--allow-build=${plan.name}`];
+      const alone = installAgain();
+      if (alone.status === 0) {
+        const message =
+          `pnpm cannot install ${spec} on ${hostKey} with every build approved: the install script of ` +
+          `${failure.dependency ? `its dependency ${failure.dependency}` : "one of its dependencies"} fails (${failure.reason}); ` +
+          `with the package's own script approved alone (--allow-build=${plan.name}) it installs, and that install is checked`;
+        console.log(`  note  ${message}`);
+        if (process.env.GITHUB_ACTIONS) console.log(`::warning::${message}`);
+        install = alone;
+      }
+    }
     bin = binFor(installer, home, command);
     packageDir = pnpmPackageDir(home);
   } else {

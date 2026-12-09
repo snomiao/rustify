@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 
-import { TRACE_ENV, TRACE_LINE, dependencyScriptFailure, exesInside, homeVariables, parseLine, parseRun, preloadVariable, smokeKind, withEnv, withPath } from "../../templates/npm/smoke-command.mjs";
+import { TRACE_ENV, TRACE_LINE, dependencyScriptFailure, exesInside, homeVariables, parseLine, parseRun, pnpmScriptFailure, preloadVariable, smokeKind, withEnv, withPath } from "../../templates/npm/smoke-command.mjs";
 
 const { readsRecord } = createRequire(import.meta.url)("../../templates/npm/launcher.cjs");
 
@@ -171,6 +171,41 @@ test("a dependency's failing install script is told apart from the package's own
   assert.equal(dependencyScriptFailure("npm error path /p/lib/node_modules/codehost/node_modules/codehost-win32-arm64\nnpm error command failed", "codehost"), null);
   assert.equal(dependencyScriptFailure("npm error code E404\nnpm error 404 Not Found - GET http://x/codehost", "codehost"), null);
   assert.equal(dependencyScriptFailure("npm error path /p/lib/node_modules/other/node_modules/oxmgr\nnpm error command failed", "codehost"), null);
+});
+
+test("pnpmScriptFailure reads which install script failed from pnpm 10, 11 and 12", () => {
+  // `pnpm add -g` with every build approved, a dependency's postinstall
+  // exiting 1, as each pnpm printed it in node:24-slim.
+  const v10 = [
+    ".pnpm/bad-dep@1.2.3/node_modules/bad-dep postinstall$ node -e \"process.exit(1)\"",
+    ".pnpm/bad-dep@1.2.3/node_modules/bad-dep postinstall: Unsupported platform: test/x",
+    ".pnpm/bad-dep@1.2.3/node_modules/bad-dep postinstall: Failed",
+    " ELIFECYCLE  Command failed with exit code 1.",
+  ].join("\n");
+  assert.deepEqual(pnpmScriptFailure(v10), { dependency: "bad-dep@1.2.3", reason: "Unsupported platform: test/x" });
+  const v11 = [
+    ".../node_modules/.pnpm-e8342d26 postinstall$ node -e \"process.exit(1)\"",
+    ".../node_modules/.pnpm-e8342d26 postinstall: Unsupported platform: test/x",
+    ".../node_modules/.pnpm-e8342d26 postinstall: Failed",
+    "[ELIFECYCLE] Command failed with exit code 1.",
+  ].join("\n");
+  assert.deepEqual(pnpmScriptFailure(v11), { dependency: null, reason: "Unsupported platform: test/x" });
+  // pnpm 12 on GitHub's windows-11-arm runner, for codehost.
+  const v12 = [
+    ".../node_modules/.pnpm-e51f16c9 postinstall$ node scripts/install.js",
+    ".../node_modules/.pnpm-e51f16c9 postinstall: Unsupported platform: win32/arm64",
+    ".../node_modules/.pnpm-e51f16c9 postinstall: Failed",
+    "Error: ERR_PNPM_EXECUTOR_LIFECYCLE_SCRIPT_FAILED",
+    "",
+    "  × adding a new package",
+    "  ╰─▶ oxmgr@0.4.0 postinstall: `node scripts/install.js` exited with exit code: 1",
+  ].join("\r\n");
+  assert.deepEqual(pnpmScriptFailure(v12), { dependency: "oxmgr@0.4.0", reason: "Unsupported platform: win32/arm64" });
+  // A scoped dependency in pnpm 10's store path.
+  assert.equal(pnpmScriptFailure(".pnpm/@x+b@1.0.0/node_modules/@x/b install: Failed\n ELIFECYCLE  Command failed with exit code 1.").dependency, "@x/b@1.0.0");
+  // Not an install script: a build nobody approved, or a package that is not there.
+  assert.equal(pnpmScriptFailure("Error: ERR_PNPM_IGNORED_BUILDS\n  ╰─▶ Ignored build scripts: toy@1.2.4"), null);
+  assert.equal(pnpmScriptFailure(" ERR_PNPM_FETCH_404  GET http://x/toy: Not Found - 404"), null);
 });
 
 test("which run there is: native, without the platform package, on a platform without a build (a hybrid package's command with JavaScript only), and on Windows without a commands directory (a binary with helper v7 only)", () => {
