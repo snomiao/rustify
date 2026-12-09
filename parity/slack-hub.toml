@@ -1335,10 +1335,10 @@ note = "The binary has yargs' text only in English at 80 columns. When the local
 [[feature]]
 name = "--version"
 status = "verified"
-ts = "ts/cli.ts:6270 .version(pkgJson.version)"
+ts = "ts/cli.ts:6300 .version(…); ts/cli.ts:5952 versionBanner"
 rs = "rs/src/main.rs version"
 proof = "tests/parity/cli.test.ts"
-note = "The version in the package.json of the npm package the binary was installed with, anywhere on the command line (--help wins). Proven by `cli: --version` (6; run with the real package as root, so these alone would pass handed back) and `cli: --version is answered by the binary` (a stand-in package's 9.8.7). Without a package root the binary prints the version built into it. A package.json without a version hands back."
+note = "The version in the package.json of the npm package the binary was installed with, anywhere on the command line (--help wins). Proven by `cli: --version` (6; run with the real package as root, so these alone would pass handed back) and `cli: --version is answered by the binary` (a stand-in package's 9.8.7). Without a package root the binary prints the version built into it, as `<version> (rust, dev)`. A package.json without a version hands back. Since slack-hub #140 (08f7507; this entry was checked there, the rest of the ledger is still reconciled at 1e0a142) both print a banner, `<version> (<runtime>, <source>)`: TypeScript `(bun|node, release|git <sha>|dev)`, Rust `(rust, …)` and, where the package's JavaScript entry exists, a second line `-> <version> (bun, …)`, which TypeScript does not print. A bare `--version` is answered before the checks that hand other command lines back. The six `cli: --version` cases and `@bot --version` mask the runtime part (`VERSION_RUNTIME`), so they prove the version, not the banner; `cli: --version is answered by the binary` checks the Rust banner exactly. The different runtime and the arrow line are by design (rustify docs/npm-distribution.md, `Report the runtime in --version`)."
 
 [[feature]]
 name = "complete output on a pipe; exit 141 when the reader goes away"

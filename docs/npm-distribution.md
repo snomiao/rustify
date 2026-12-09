@@ -893,11 +893,20 @@ JavaScript name the same runtime, that a preload in `BUN_OPTIONS` or
 ### Report the runtime in `--version`
 
 Use `mycli --version` as the standard first check for which runtime is
-answering the installed command. Keep the version number first and append
-the runtime that actually produced the output, such as `rust`, `bun`, or
-`node`. Report the build profile (`debug` or `release`) and source (such as
-a registry release or a short Git commit) when the project can determine
-them. Leave out build information that the executable does not have.
+answering the installed command. Keep the version number first and append,
+in parentheses, the runtime that actually produced the output (`rust`, `bun`
+or `node`) and where the build came from:
+
+- `release`: the installed npm package. The Rust binary knows it by the
+  package root it finds (`package_root()` of the hand-back helper) with no
+  `.git` there; the JavaScript by the `rustify.launcher` field the packer
+  wrote into its package's package.json.
+- `git <commit>`: a checkout, with its short commit where git answers.
+- `dev`: anything else, such as a binary built and run on its own.
+
+Only a debug build names its build profile, before the source. A release
+build says nothing about its profile, so `release` always means the source.
+Leave out what the executable cannot know.
 
 ```text
 1.2.3 (rust, release)
@@ -923,12 +932,25 @@ a helper for specific commands.
 ```text
 1.2.3 (bun, release)
 -> 0.4.0 (rust, release; search helper)
--> 0.8.1 (go, release; indexing helper)
--> 0.3.2 (py, git 0123456789ab; ML helper)
 ```
 
-The runtime labels are extensible. Use the fallback or helper's own version when it differs from the main CLI.
-The version check can report installed components without launching them.
+Use the fallback or helper's own version when it differs from the main CLI.
+Report installed components without starting them: read the version from
+their package.json, and list a route only where its file is there. slack-hub's
+binary finds its package with `package_root()`, prints that package.json's
+version, and adds the `-> … (bun, …)` line where the package's JavaScript
+entry exists.
+
+`--version` is a ledger feature like any other: Rust has to print what the
+JavaScript prints. So a project adopts the banner in its JavaScript and its
+Rust in the same release. Its parity cases then compare the version and mask
+the runtime part, as slack-hub's `tests/parity/cli.test.ts` does with its
+`VERSION_RUNTIME` pattern, and the ledger entry's `note` says so.
+
+The output is then no longer a bare version, and it can be more than one
+line. Whatever reads `mycli --version` takes the first word of the first
+line. A command that other programs ask for a bare version (as bunto's binary
+asks `bun --version`) keeps printing only the version.
 
 Projects own their version output. An install smoke test can check both
 the runtime and the expected banner:
