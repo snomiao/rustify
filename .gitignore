@@ -4,3 +4,4 @@ npm-dist/
 .env*
 !.env.example
 /tmp/
+/tests/e2e/cli/target

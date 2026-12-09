@@ -1,0 +1,21 @@
+{
+  "$comment": "The example of templates/cli for a program without commands. tests/e2e/cli/run.sh runs its parity cases against both halves, with CLI_SPEC=single.",
+  "program": "solo",
+  "usageExit": 2,
+  "help": "usage: solo [-v] [-o FILE] [--dry-run] <input> [output]\n\n  -v, --verbose       say more\n  -o, --out <FILE>    write here\n  --dry-run           change nothing (also -dr)",
+  "options": [
+    { "long": "verbose", "short": "v" },
+    { "long": "out", "short": "o", "value": "FILE" },
+    { "long": "dry-run" }
+  ],
+  "legacy": { "-dr": "--dry-run" },
+  "args": "<input> [output]",
+  "messages": {
+    "unknownCommand": "{help}",
+    "unknownOption": "solo: no such option: {arg}\n{help}",
+    "missingValue": "solo: option {arg} requires an argument",
+    "flagValue": "solo: option {arg} does not take an argument",
+    "missingArgument": "solo: missing <{arg}>",
+    "extraArgument": "solo: too many arguments, starting at {arg}"
+  }
+}

@@ -33,6 +33,8 @@ jobs:
       # The hand-back helper is a template; the toy compiles it, so its tests run there.
       - run: cargo test --manifest-path tests/e2e/toy/Cargo.toml
       - run: node --test tests/unit/*.test.mjs
+      # templates/cli (proposed): both halves on the example, case by case.
+      - run: tests/e2e/cli/run.sh
       # run.sh installs with pnpm too, when there is one.
       - name: Install pnpm
         run: npm install -g pnpm@latest && pnpm --version
