@@ -119,9 +119,13 @@ from a job in the project's own workflow. Projects never list platforms.
      binaries move into the platform packages; the JavaScript finds them with
      `templates/npm/native-binary.mjs`. Use that for a package whose
      JavaScript command already starts a native core.
-   - `runtime`: `bun` (the default: launchers name bun, and the package's
-     postinstall makes them name node where no bun is found) or `node`
-     (node launchers, no install script). A project whose JavaScript runs
+   - `runtime`: `bun` (the default, and the standard for every rustify
+     package since the owner's choice of 2026-12-10: launchers name bun, and
+     the package's postinstall makes them name node where no bun is found)
+     or `node` (node launchers, no install script; they do not start where
+     bun is installed alone on Linux and macOS). Without bun, the bun
+     default does not start under pnpm 10+ until the postinstall is approved,
+     or under `--ignore-scripts`; see docs/npm-distribution.md, "Which line". A project whose JavaScript runs
      on node names node in `engines`; then what the binary hands back runs
      on node where bun is missing. The package may have no install script
      of its own.
