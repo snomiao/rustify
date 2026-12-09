@@ -148,7 +148,7 @@ What each package manager does with it:
 | `bun i -g` | runs nothing; prints `Blocked 1 postinstall. Run \`bun pm -g untrusted\` for details.`; the line stays bun | — | the same; bun runs it |
 | `npm i -g` | — | runs it after linking; node | runs it; nothing changes; bun |
 | `pnpm add -g`, pnpm 9 | — | runs it; node | nothing changes; bun |
-| `pnpm add -g`, pnpm 10 and later | — | **does not start**: pnpm runs no install script unless told (`Ignored build scripts: … Run "pnpm approve-builds -g"`); after approving, or with `--config.dangerously-allow-all-builds=true`, node | bun |
+| `pnpm add -g`, pnpm 10 and later | — | **does not start**: pnpm runs no install script unless told (`Ignored build scripts: … Run "pnpm approve-builds -g"`); after approving it (or `pnpm add -g <package> --allow-build=<package>`, which approves that package's script alone), node | bun |
 | `pnpm add` in a project, pnpm 10 | — | **does not start**, as above, until approved (`pnpm approve-builds`) | bun |
 | `pnpm add` in a project, pnpm 11 and later | **the install fails**: `ERR_PNPM_IGNORED_BUILDS`, `Ignored build scripts: <package>`, exit 1, until the script is approved (`pnpm approve-builds`, or `pnpm add <package> --allow-build=<package>`); then bun | the same; then node | the same; then bun |
 | any, `--ignore-scripts` | — | **does not start** (the line names bun) | bun |
