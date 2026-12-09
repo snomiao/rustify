@@ -108,7 +108,7 @@ on:
         default: ""
         type: string
       smoke-bun-only:
-        description: "The same for a machine with bun and no node (bun i -g). On Linux and macOS it gets a `node` that is bun last in PATH, as bun's Docker images have it: without one, env starts no file whose line names node there, the launchers included. Default: `smoke` (and `smoke-expect`). `skip` skips the run."
+        description: "The same for a machine with bun and no node (bun i -g), with no node anywhere in PATH and nothing standing in for it. Default: `smoke` (and `smoke-expect`). A JavaScript command of the package's own whose line names node does not start there on Linux and macOS: give it `[on:win32]`, or `skip`."
         required: false
         default: ""
         type: string
@@ -475,8 +475,11 @@ jobs:
         env:
           SMOKE: ${{ inputs.smoke }}
           EXPECT: ${{ inputs.smoke-expect }}
-          NODE_ONLY: ${{ inputs.smoke-node-only }}
-          BUN_ONLY: ${{ inputs.smoke-bun-only }}
+          # (Not NODE_* or BUN_*: the commands under test see the step's
+          # environment, and a careful port hands back wherever a runtime
+          # would read a variable of its own.)
+          ONLY_NODE_LINES: ${{ inputs.smoke-node-only }}
+          ONLY_BUN_LINES: ${{ inputs.smoke-bun-only }}
           SMOKE_ENV: ${{ inputs.smoke-env }}
         run: |
           envs=()
@@ -499,7 +502,7 @@ jobs:
           }
           status=0
           for runtime in node bun; do
-            if [ "$runtime" = node ]; then lines="$NODE_ONLY"; else lines="$BUN_ONLY"; fi
+            if [ "$runtime" = node ]; then lines="$ONLY_NODE_LINES"; else lines="$ONLY_BUN_LINES"; fi
             [ "$lines" = skip ] && { echo "== $runtime only: skipped"; continue; }
             run="" expect="" also=()
             if [ -z "$lines" ]; then
@@ -519,6 +522,7 @@ jobs:
                 fi
               done <<< "$lines"
             fi
+            if [ -z "$run" ]; then echo "== $runtime only: no line for $key"; continue; fi
             first=(--run "$run")
             if [ -n "$expect" ]; then first+=("--expect=$expect"); fi
             node .rustify/templates/npm/smoke.mjs --dist npm-dist --runtime "$runtime" "${first[@]}" "${also[@]}" "${envs[@]}" || status=1

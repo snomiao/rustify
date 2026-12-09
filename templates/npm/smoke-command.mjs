@@ -11,6 +11,12 @@ import path from "node:path";
 export const TRACE_ENV = "RUSTIFY_HANDBACK_TRACE";
 export const TRACE_LINE = "rustify: handed back to the JavaScript";
 
+// The postinstall the packer gives a package whose launchers name bun
+// (templates/npm/postinstall.cjs): where no bun is found it gives them
+// `#!/usr/bin/env node`. The install test knows it by these words, and holds
+// it to that: no other install script of the package's own is allowed.
+export const RUSTIFY_POSTINSTALL = "node rustify/postinstall.cjs || exit 0";
+
 // Reads one `--also` line:
 //
 //   [marker]... <command> [args] => <text it must print> !> <text it must not print>

@@ -5,6 +5,7 @@
   "license": "MIT",
   "type": "module",
   "bin": { "toy": "cli.mjs" },
+  "engines": { "node": ">=18" },
   "rustify": {
     "mode": "hybrid",
     "bins": { "toy": "toy" },

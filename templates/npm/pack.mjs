@@ -1,12 +1,15 @@
 #!/usr/bin/env node
 // rustify npm packer v6 — zero dependencies, runs on node or bun.
-// (v6: launchers start with `#!/usr/bin/env node` unless rustify.runtime says
-// "bun": a machine with node and no bun is where most npm users are, and bun
-// runs such a file where node is missing on Windows (its shim) and in its
-// Docker images (a `node` that is bun on PATH). The packed package.json says
-// launcher 6, which starts a command's JavaScript with node where its line
-// names bun and bun is missing, and the other way round; the packer says
-// which commands' JavaScript only bun can run.)
+// (v6: launchers keep `#!/usr/bin/env bun`, bun first, and the package gets
+// a postinstall (templates/npm/postinstall.cjs, as rustify/postinstall.cjs)
+// that gives them `#!/usr/bin/env node` where no bun can be found, so that a
+// machine with node and no bun starts the commands too; bun runs no such
+// script and needs none. rustify.runtime "node" writes node launchers and no
+// postinstall. The packed package.json says launcher 6, which starts a
+// command's JavaScript with node where its line names bun and bun is
+// missing, in a package whose engines name node, and with bun where its line
+// names node and node is missing; the packer says which commands'
+// JavaScript only bun can run.)
 // (v5: the packed package.json says, for the binary behind each command, which
 // hand-back helper it carries, read from the binaries themselves (helper.mjs),
 // and whether the package is "native" or "hybrid". Launcher v5 goes by both
@@ -59,7 +62,8 @@
 //                // ride along in the platform packages, and the JavaScript
 //                // finds them with templates/npm/native-binary.mjs
 //     "mode":    "native" | "hybrid",   // hybrid keeps the package's JS files
-//     "runtime": "node" | "bun",        // shebang of the launcher; default node
+//     "runtime": "bun" | "node",        // shebang of the launcher; default bun,
+//                // with a postinstall that switches it to node where no bun is
 //     "extra":   ["<cargo bin shipped beside the others, without a command>"],
 //     "extraPlatforms": { "<extra>": ["win32-x64", ...] },  // an extra that only
 //                // some platforms have; without an entry it ships everywhere
@@ -74,6 +78,7 @@ import { fileURLToPath } from "node:url";
 
 import { DEFAULT_REGISTRY, awaitRegistry, describe, packedVersions } from "./await-registry.mjs";
 import { helperIn, helperName, leastHelper } from "./helper.mjs";
+import { RUSTIFY_POSTINSTALL } from "./smoke-command.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -112,6 +117,10 @@ function copyIfExists(from, to) {
 // Where the main package keeps its launchers. Its own directory, so that it
 // cannot collide with a `bin/` the project already ships.
 const LAUNCHER_DIR = "rustify";
+
+// The postinstall of a package whose launchers name bun. `|| exit 0` keeps
+// an install going where no node can be started (sh and cmd.exe both read it).
+const POSTINSTALL = RUSTIFY_POSTINSTALL;
 
 const SHARED_FIELDS = ["description", "license", "author", "homepage", "repository", "bugs", "keywords"];
 
@@ -225,8 +234,8 @@ function pack(opts) {
   const tag = opts.tag || "latest";
   const out = path.resolve(opts.out || "npm-dist");
   const mode = cfg.mode || "native";
-  const runtime = cfg.runtime || "node";
-  if (runtime !== "node" && runtime !== "bun") fail(`rustify.runtime is "${runtime}": use "node" (the default) or "bun"`);
+  const runtime = cfg.runtime || "bun";
+  if (runtime !== "node" && runtime !== "bun") fail(`rustify.runtime is "${runtime}": use "bun" (the default) or "node"`);
   cfg.extraPlatforms = cfg.extraPlatforms || {};
   for (const [bin, keys] of Object.entries(cfg.extraPlatforms)) {
     if (!cfg.extra.includes(bin)) fail(`rustify.extraPlatforms names "${bin}", which is not in rustify.extra`);
@@ -387,6 +396,18 @@ function pack(opts) {
   const launcher = fs
     .readFileSync(path.join(HERE, "launcher.cjs"), "utf8")
     .replace("__RUNTIME__", runtime);
+  // Launchers that name bun get the script that names node instead where no
+  // bun is found (templates/npm/postinstall.cjs). It is the package's only
+  // install script: one of the project's own would run for every npm user.
+  const postinstall = runtime === "bun" && Object.keys(cfg.bins).length > 0;
+  if (postinstall) {
+    manifest.scripts = { ...(manifest.scripts || {}) };
+    const own = ["preinstall", "install", "postinstall"].filter((name) => manifest.scripts[name]);
+    if (own.length) fail(`the package has a ${own.join(", ")} script of its own; the launchers need "postinstall" for theirs (${POSTINSTALL}). Take it out of the published package.json.`);
+    manifest.scripts.postinstall = POSTINSTALL;
+    fs.mkdirSync(path.join(main, LAUNCHER_DIR), { recursive: true });
+    fs.copyFileSync(path.join(HERE, "postinstall.cjs"), path.join(main, LAUNCHER_DIR, "postinstall.cjs"));
+  }
   for (const npmBin of Object.keys(cfg.bins)) {
     if (!/^[A-Za-z0-9._-]+$/.test(npmBin)) fail(`"${npmBin}" is not a usable command name`);
     manifest.bin[npmBin] = `${LAUNCHER_DIR}/${npmBin}`;
@@ -439,7 +460,9 @@ function pack(opts) {
   }
   // What each command's JavaScript needs on a machine without bun, where the
   // launcher (and helper v8) give node a file whose line names bun.
-  if (Object.keys(cfg.bins).length) console.log(`  launchers: #!/usr/bin/env ${runtime}`);
+  if (Object.keys(cfg.bins).length) {
+    console.log(`  launchers: #!/usr/bin/env ${runtime}${postinstall ? `, made #!/usr/bin/env node by "${POSTINSTALL}" where no bun is found (not under pnpm 10 and later, nor with --ignore-scripts)` : ""}`);
+  }
   // A file whose line names bun goes to node where bun is missing only in a
   // package whose engines name node, and never TypeScript (launcher v6,
   // helper v8): name the others.
@@ -455,7 +478,7 @@ function pack(opts) {
         `and is given a JavaScript file whose #! line names bun only where package.json's "engines" names node.`,
     );
   }
-  if (runtime === "bun") console.log(`  note: the launchers name bun, so on a machine without bun no command of the package starts`);
+  if (runtime === "node") console.log(`  note: the launchers name node, so on Linux and macOS with bun and no node no command of the package starts`);
   if (jsAbsent.length) {
     console.log(
       `  note: "bin" names a file the package does not ship for ${jsAbsent.join(", ")}: ` +

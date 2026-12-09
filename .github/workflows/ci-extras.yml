@@ -32,6 +32,11 @@ jobs:
       js-build: cp .rustify/templates/npm/native-binary.mjs tests/e2e/toy-extras/
       # `toyjs` is JavaScript; it prints what the native binary it found prints.
       smoke: toyjs --version
+      # `toyjs` is the package's own JavaScript command, and its line names
+      # node: with bun and no node, Linux and macOS cannot start it (no
+      # launcher is involved). bun's own shim on Windows starts bun for it.
+      smoke-bun-only: |
+        [on:win32] toyjs --version => --version"]
       # Starts with `--` on purpose: such a text has to survive as well.
       smoke-expect: --version"]
       # The toy echoes the first variable, and never prints the forbidden

@@ -139,13 +139,14 @@ jobs:
       # Stands for a project's parity tests: the freshly built binary is there
       # and runs, and so is the parity runner, on every system a project may
       # ask for (Git Bash on Windows).
-      # A machine with node and no bun, and one with bun and no node, on every
-      # platform. The launchers' line names node; on Linux and macOS bun alone
-      # gets a `node` that is bun, as bun's Docker images have it. `toy js`
-      # hands back to dist/cli.js, whose line names bun: without bun, node
-      # runs it (helper v8), as the toy's engines name node. `toy ts` hands
-      # back to dist/cli.ts, TypeScript, which node does not run from inside
-      # node_modules: without bun it says so in one line, exit 127 everywhere.
+      # A machine with node and no bun, and one with bun and no node anywhere
+      # in PATH, on every platform. The launchers name bun; without bun the
+      # package's postinstall has given them node (npm; pnpm told to run it).
+      # `toy js` hands back to dist/cli.js, whose line names bun: without
+      # bun, node runs it (helper v8), as the toy's engines name node. `toy
+      # ts` hands back to dist/cli.ts, TypeScript, which node does not run
+      # from inside node_modules: without bun it says so in one line, exit
+      # 127 everywhere.
       smoke-node-only: |
         toy --version
         [handback] toy js handed back => js cli: js handed back

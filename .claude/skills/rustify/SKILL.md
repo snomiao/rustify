@@ -119,10 +119,12 @@ from a job in the project's own workflow. Projects never list platforms.
      binaries move into the platform packages; the JavaScript finds them with
      `templates/npm/native-binary.mjs`. Use that for a package whose
      JavaScript command already starts a native core.
-   - `runtime`: `node` (the default since launcher v6, so that a machine
-     with node and no bun starts the commands) or `bun`. A project whose
-     JavaScript runs on node names node in `engines`; then what the binary
-     hands back runs on node where bun is missing.
+   - `runtime`: `bun` (the default: launchers name bun, and the package's
+     postinstall makes them name node where no bun is found) or `node`
+     (node launchers, no install script). A project whose JavaScript runs
+     on node names node in `engines`; then what the binary hands back runs
+     on node where bun is missing. The package may have no install script
+     of its own.
    - `rootEnv`: a project-specific variable name such as `SLACK_HUB_PACKAGE_ROOT`.
    Only map a command to a cargo bin once that binary can answer every
    invocation of the command. While part of the command is still TypeScript,

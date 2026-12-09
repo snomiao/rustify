@@ -15,7 +15,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { DEFAULT_ROOT_ENV, RECORD_MARK, RUNTIME_MARK, STANDALONE_TEXT, helperIn, helperName, leastHelper } from "../../templates/npm/helper.mjs";
-import { TRACE_LINE } from "../../templates/npm/smoke-command.mjs";
+import { RUSTIFY_POSTINSTALL, TRACE_LINE } from "../../templates/npm/smoke-command.mjs";
 
 const PACK =fileURLToPath(new URL("../../templates/npm/pack.mjs", import.meta.url));
 const key = `${process.platform}-${process.arch}`;
@@ -71,7 +71,7 @@ function packed({ fields = {}, args = [], extraFiles = {} } = {}) {
 }
 
 const CRATE = ["rs/Cargo.toml", "rs/parity.json", "rs/src/main.rs"];
-const REST = ["package.json", "rs-notes/readme.txt", "rustify/package.json", "rustify/toy", "src/cli.js"];
+const REST = ["package.json", "rs-notes/readme.txt", "rustify/package.json", "rustify/postinstall.cjs", "rustify/toy", "src/cli.js"];
 
 test("without --manifest the crate is shipped, as before", () => {
   const { list, log } = packed();
@@ -87,7 +87,7 @@ test("--manifest leaves the crate's directory out of a package without a files l
 
 test("a package with a files list is not affected", () => {
   const { list, log } = packed({ fields: { files: ["src", "rs"] }, args: ["--manifest", "rs/Cargo.toml"] });
-  assert.deepEqual(list, [...CRATE, "package.json", "rustify/package.json", "rustify/toy", "src/cli.js"].sort());
+  assert.deepEqual(list, [...CRATE, "package.json", "rustify/package.json", "rustify/postinstall.cjs", "rustify/toy", "src/cli.js"].sort());
   assert.doesNotMatch(log, /left out/);
 });
 
@@ -249,32 +249,55 @@ test("a `bin` that names a file the package does not ship, or none inside it, gi
 
 // ───────────────────────── the launcher's runtime ────────────────────────────
 
-// The first line of the launcher the packer wrote for `toy`.
-function launcherLine(fields) {
+// The first line of the launcher the packer wrote for `toy`, the packed
+// package.json, the files of the main package, and what the packer printed.
+function launcherLine(fields, extra = {}) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-pack-"));
   try {
-    fs.writeFileSync(path.join(work, "package.json"), JSON.stringify({ name: "rustify-unit-pack", version: "1.0.0", license: "MIT", rustify: { bins: { toy: "toy" }, ...fields } }));
+    fs.writeFileSync(path.join(work, "package.json"), JSON.stringify({ name: "rustify-unit-pack", version: "1.0.0", license: "MIT", rustify: { bins: { toy: "toy" }, ...fields }, ...extra }));
     fs.mkdirSync(path.join(work, "artifacts", key), { recursive: true });
     fs.writeFileSync(path.join(work, "artifacts", key, `toy${exe}`), "binary");
-    const run = (args) => execFileSync(process.execPath, [PACK, "pack", "--artifacts", path.join(work, "artifacts"), "--out", path.join(work, "out"), "--allow-missing", ...args], { cwd: work, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
-    const log = run([]);
+    const log = execFileSync(process.execPath, [PACK, "pack", "--artifacts", path.join(work, "artifacts"), "--out", path.join(work, "out"), "--allow-missing"], { cwd: work, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    const main = path.join(work, "out", "main");
+    const manifest = JSON.parse(fs.readFileSync(path.join(main, "package.json"), "utf8"));
     // (On Windows a checkout may give the template CRLF line ends.)
-    return { line: fs.readFileSync(path.join(work, "out", "main", "rustify", "toy"), "utf8").split(/\r?\n/)[0], log };
+    const line = fs.readFileSync(path.join(main, "rustify", "toy"), "utf8").split(/\r?\n/)[0];
+    const shipped = fs.readdirSync(path.join(main, "rustify")).sort();
+    const postinstall = shipped.includes("postinstall.cjs") ? fs.readFileSync(path.join(main, "rustify", "postinstall.cjs")) : null;
+    return { line, log, manifest, shipped, postinstall };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
 }
 
-test("launchers start with `#!/usr/bin/env node` unless rustify.runtime says bun; anything else stops the pack", () => {
+test("launchers start with `#!/usr/bin/env bun` and the package gets rustify's postinstall, which names node where no bun is; rustify.runtime node writes node launchers and no script; anything else stops the pack", () => {
   const plain = launcherLine({});
-  assert.equal(plain.line, "#!/usr/bin/env node");
-  assert.match(plain.log, /launchers: #!\/usr\/bin\/env node/);
-  assert.doesNotMatch(plain.log, /no command of the package starts/);
-  assert.equal(launcherLine({ runtime: "node" }).line, "#!/usr/bin/env node");
-  const bun = launcherLine({ runtime: "bun" });
-  assert.equal(bun.line, "#!/usr/bin/env bun");
-  assert.match(bun.log, /note: the launchers name bun, so on a machine without bun no command of the package starts/);
-  assert.throws(() => launcherLine({ runtime: "deno" }), (error) => /rustify\.runtime is "deno": use "node" \(the default\) or "bun"/.test(String(error.stderr)));
+  assert.equal(plain.line, "#!/usr/bin/env bun");
+  assert.deepEqual(plain.manifest.scripts, { postinstall: RUSTIFY_POSTINSTALL });
+  assert.equal(RUSTIFY_POSTINSTALL, "node rustify/postinstall.cjs || exit 0");
+  assert.deepEqual(plain.shipped, ["package.json", "postinstall.cjs", "toy"]);
+  assert.ok(plain.postinstall.equals(fs.readFileSync(new URL("../../templates/npm/postinstall.cjs", import.meta.url))), "the template, as it is");
+  assert.match(plain.log, /launchers: #!\/usr\/bin\/env bun, made #!\/usr\/bin\/env node by "node rustify\/postinstall\.cjs \|\| exit 0" where no bun is found/);
+  assert.equal(launcherLine({ runtime: "bun" }).line, "#!/usr/bin/env bun");
+  const node = launcherLine({ runtime: "node" });
+  assert.equal(node.line, "#!/usr/bin/env node");
+  assert.equal(node.manifest.scripts, undefined);
+  assert.deepEqual(node.shipped, ["package.json", "toy"]);
+  assert.match(node.log, /note: the launchers name node, so on Linux and macOS with bun and no node no command of the package starts/);
+  assert.throws(() => launcherLine({ runtime: "deno" }), (error) => /rustify\.runtime is "deno": use "bun" \(the default\) or "node"/.test(String(error.stderr)));
+});
+
+test("a hybrid package with an install script of its own cannot have the launchers' postinstall, and the pack says so", () => {
+  for (const name of ["preinstall", "install", "postinstall"]) {
+    assert.throws(
+      () => packed({ fields: { scripts: { [name]: "echo mine" }, rustify: { mode: "hybrid", bins: { toy: "toy" } } } }),
+      (error) => new RegExp(`has a ${name} script of its own; the launchers need "postinstall"`).test(String(error.stderr)),
+      name,
+    );
+  }
+  // Other scripts stay as they are.
+  const { manifest } = packed({ fields: { scripts: { test: "echo test" }, rustify: { mode: "hybrid", bins: { toy: "toy" } } } });
+  assert.deepEqual(manifest.scripts, { test: "echo test", postinstall: RUSTIFY_POSTINSTALL });
 });
 
 test("the packer names the commands whose JavaScript only bun runs: TypeScript, and a file whose line names bun where the engines do not name node", () => {
