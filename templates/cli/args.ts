@@ -1,5 +1,5 @@
 // rustify cli args v1 — the TypeScript half of templates/cli.
-// Proposed, awaiting the owner: see docs/cli-arguments.md.
+// The rustify argument standard: see docs/cli-arguments.md.
 //
 // Reads a command line by the project's cli.json (its format is at the top of
 // cli-spec.mjs) with node's util.parseArgs, which node and bun both carry,

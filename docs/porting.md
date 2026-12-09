@@ -124,10 +124,10 @@ found by a port or by the verification of one, and each was visible to a user.
   cannot be ported at all until the project reports its errors itself (see
   "What to hand back").
 
-A standard for parsing arguments on both sides, with one `cli.json` for the
-help and usage errors of both, is proposed in
-[cli-arguments.md](cli-arguments.md). It is not a rule until the owner
-decides; until then a port copies its TypeScript's parser as it is.
+Arguments are parsed by the standard in [cli-arguments.md](cli-arguments.md)
+(adopted 2026-12-09): clap and `util.parseArgs`, with one `cli.json` for the
+help and usage errors of both sides. A project moves to it as one change on
+both sides; until it has, a port copies its TypeScript's parser as it is.
 
 Find out which of these the project's users can observe before deciding what
 a case has to cover. It is the largest part of the work.

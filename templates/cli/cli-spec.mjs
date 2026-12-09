@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // rustify cli-spec v1 — no npm dependencies, runs on node or bun.
-// Proposed, awaiting the owner: see docs/cli-arguments.md.
+// The rustify argument standard: see docs/cli-arguments.md.
 //
 // One JSON file (cli.json) describes a command line: its commands, their
 // options and arguments, the help text and the words of every usage error.

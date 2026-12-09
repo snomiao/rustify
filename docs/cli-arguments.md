@@ -1,14 +1,18 @@
 # Argument parsing: a standard for ported command lines
 
-**Status: Proposed, awaiting the owner.** Nothing here is a rule yet. Until
-the owner decides, every project parses its arguments as it does today, and a
-port copies what its TypeScript does, as [porting.md](porting.md) says.
+**Status: Adopted by the owner on 2026-12-09**, as proposed below: clap in
+Rust, `util.parseArgs` in TypeScript, and one `cli.json` holding the help and
+usage-error text of both sides. Two decisions stay open (see "Decisions"):
+which projects take the unknown-flag change, and how projects get
+`cli-spec.mjs`. A project that already ships keeps parsing as it does today
+until it moves to this standard; a port of such a project copies its
+TypeScript, as [porting.md](porting.md) says.
 
 The owner asked that ported command lines parse their arguments with a
 standard parser on both sides, TypeScript and Rust, instead of loops written
-by hand. This page proposes how, with what was measured to decide it, and
+by hand. This page says how, with what was measured to decide it, and
 lists the decisions that are the owner's. A template that implements the
-proposal is in [`templates/cli/`](../templates/cli), with an example that
+standard is in [`templates/cli/`](../templates/cli), with an example that
 runs both halves against each other in [`tests/e2e/cli/`](../tests/e2e/cli).
 
 ## In short
@@ -374,15 +378,18 @@ What stays: `usageExit: 4`; `unknownCommand: "{help}"` (the usage on stderr,
 exit 4, as now); `-fk` through `legacy`; `--key`'s check of the name, done
 by the command after parsing.
 
-## For the owner to decide
+## Decisions
 
-1. Whether to have a standard at all. The alternative is to keep loops
-   written by hand and to rely on parity cases alone.
-2. TypeScript: `util.parseArgs` (proposed) or commander.
-3. Rust: clap with two features (proposed, +266 KB), or lexopt (+9 KB) for
-   small binaries.
-4. Parity: one `cli.json` with the text as data (proposed), or each side its
-   own text with exit codes compared.
+Adopted by the owner on 2026-12-09:
+
+1. There is a standard: no more argument loops written by hand on either
+   side.
+2. TypeScript: `util.parseArgs`.
+3. Rust: clap with two features (+266 KB).
+4. Parity: one `cli.json` with the text as data.
+
+Still open, for the owner:
+
 5. Unknown flags (section 3): approved per project. dotenvdotenc would be
    the first.
 6. The yargs projects: no change now. When one of them goes native (its

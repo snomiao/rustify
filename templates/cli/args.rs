@@ -1,5 +1,5 @@
 //! rustify cli args v1 — the Rust half of templates/cli.
-//! Proposed, awaiting the owner: see docs/cli-arguments.md in rustify.
+//! The rustify argument standard: see docs/cli-arguments.md in rustify.
 //!
 //! Reads a command line by the tables in `cli_spec.rs`, which
 //! `cli-spec.mjs rust` writes from the project's cli.json, with clap, and
