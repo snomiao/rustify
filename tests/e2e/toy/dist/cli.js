@@ -6,6 +6,11 @@
 // it was installed (a file whose name starts with a dot, as .env.example).
 import fs from "node:fs";
 import os from "node:os";
+// Before it answers, it awaits a file read under bun, as rechrome's .env
+// loading does at its top level. Where the launcher runs this file in its own
+// process, bun on Windows ended the process during such a read with nothing
+// printed, until the launcher held it until the import settled.
+if (typeof Bun !== "undefined") await Bun.file(new URL("./.toyrc-missing", import.meta.url)).text().catch(() => "");
 const answers = {
   homedir: () => os.homedir(),
   dotfile: () => (fs.existsSync(new URL("./.toyrc", import.meta.url)) ? "dotfile:present" : "dotfile:missing"),
