@@ -473,7 +473,8 @@ function main(argv) {
   const text = rustTables(spec, path.basename(file));
   if (flags["--check"]) {
     if (flags["--out"] === undefined) usage("--check needs --out");
-    const now = fs.existsSync(flags["--out"]) ? fs.readFileSync(flags["--out"], "utf8") : null;
+    // A checkout on Windows may have turned the file's line ends into CR LF.
+    const now = fs.existsSync(flags["--out"]) ? fs.readFileSync(flags["--out"], "utf8").replace(/\r\n/g, "\n") : null;
     if (now !== text) {
       process.stderr.write(`${flags["--out"]} is not what ${file} gives: run node cli-spec.mjs rust ${file} --out ${flags["--out"]}\n`);
       process.exit(1);

@@ -91,7 +91,8 @@ test("Rust string literals keep every character", () => {
 });
 
 test("the example's Rust tables are what cli.json gives", () => {
-  const committed = fs.readFileSync(path.join(REPO, "tests/e2e/cli/src/cli_spec.rs"), "utf8");
+  // On Windows the checkout may have given it CR LF line ends.
+  const committed = fs.readFileSync(path.join(REPO, "tests/e2e/cli/src/cli_spec.rs"), "utf8").replace(/\r\n/g, "\n");
   assert.equal(rustTables(example(), "cli.json"), committed);
   const run = spawnSync(process.execPath, [CLI_SPEC, "rust", EXAMPLE, "--out", path.join(REPO, "tests/e2e/cli/src/cli_spec.rs"), "--check"], { encoding: "utf8" });
   assert.equal(run.status, 0, run.stderr);

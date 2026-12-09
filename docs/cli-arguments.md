@@ -34,7 +34,8 @@ runs both halves against each other in [`tests/e2e/cli/`](../tests/e2e/cli).
    and `cli-spec.mjs`, which checks `cli.json`, writes the Rust tables and
    generates the parity cases. On the example, 121 cases (a program with
    commands) and 43 (one without) give the same bytes and exit codes from
-   the TypeScript under bun 1.4.5 and from the Rust with clap 4.6.10.
+   the TypeScript under bun 1.4.5, from the same TypeScript under node
+   24.22, and from the Rust with clap 4.6.10.
 
 ## Why now
 
@@ -156,7 +157,8 @@ Why parseArgs:
   `tokens: true` it hands back the line as tokens (option, value, typed name,
   position), and `args.ts` checks them in the order of the line. That is the
   order clap reports in. The tokens of node 20.19 and bun 1.4.5 were the
-  same for 36 of the 37 spellings tried. In the other, `-- -v`, bun had
+  same for 36 of the 37 spellings tried, and in CI node 24.22 and bun 1.4.5
+  gave the same bytes for all 164 generated cases. In the other, `-- -v`, bun had
   dropped the `--` before the program saw it (see "The grammar"). The
   messages were not the same: for `-fk`, node says `Unknown option '-f'` and
   bun says `Unknown option 'f'`. So its messages are never shown.
@@ -324,6 +326,9 @@ missing and extra arguments, names that every JavaScript object has
 only the cases that print help or a usage error are kept; none of them
 reaches a command. Without it, cases such as `-c=x` run the command, which
 should then show what it got.
+
+`rust --check` reads CR LF as LF: a Windows checkout may have given the file
+CR LF line ends (the unit test found this on GitHub's Windows runner).
 
 The second example found one fault while this was written: `args.ts`
 dropped a first `--` under bun as well, after bun had already dropped one,
