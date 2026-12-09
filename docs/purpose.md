@@ -57,6 +57,7 @@ and their ledgers stay as a record (2026-11-27):
 - [Release log](release-log.md) — what each native release showed about the pipeline
 - [Porting a project, command by command](porting.md) — the procedure
 - [Delivering Rust through npm](npm-distribution.md) — design and what is verified
+- [Argument parsing](cli-arguments.md) — a standard for both sides, proposed and awaiting the owner
 - [全平台原生速度方案](native-speed.zh.md) — Windows plan and the public-repo layout (Chinese)
 - Parity ledgers: [`parity/`](../parity/README.md)
 - Per project: [agent-yes](agent-yes.md), [slack-hub](slack-hub.md), [rechrome](rechrome.md), [otoji](otoji.md), [fbi-proxy](fbi-proxy.md), [qqdocs](qqdocs.md), [onenote-cli](onenote-cli.md), [codehost](codehost.md), [dotenvdotenc](dotenvdotenc.md), [snocommit](snocommit.md), [bunto](bunto.md), [Comfy-AI](comfy-ai.md), [winrpc](winrpc.md), [rustdesk.skill](rustdesk-skill.md), [wtx](wtx.md), [genvx](genvx.md), [gchat-cli](gchat-cli.md)
