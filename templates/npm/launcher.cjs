@@ -2404,11 +2404,22 @@ function main() {
       const Module = require("module");
       if (typeof Module.runMain === "function") return Module.runMain(file);
     }
-    import(require("url").pathToFileURL(file).href).catch((err) =>
-      process.nextTick(() => {
-        throw err;
-      }),
-    );
+    // bun on Windows can end the process while the import is still loading
+    // the file's modules: nothing in the event loop holds it then.
+    // rechrome-cli.mjs, which awaits rechrome.ts, printed nothing and exited
+    // 0 there (rehearsal 48234887455; bun 1.4.5 fires beforeExit while the
+    // import is pending). A timer holds the process until the import
+    // settles; after that the file's own work holds it, or nothing does, as
+    // when the runtime runs the file itself. (A file whose top-level await
+    // never settles is held for good, where the runtime alone would end.)
+    const hold = setInterval(() => {}, 1 << 30);
+    import(require("url").pathToFileURL(file).href)
+      .finally(() => clearInterval(hold))
+      .catch((err) =>
+        process.nextTick(() => {
+          throw err;
+        }),
+      );
   }
 
   // Starts `script`, the command's own JavaScript, as the package manager's
