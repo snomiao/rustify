@@ -4,6 +4,44 @@ What each native release through the pipeline showed about the pipeline
 itself. A project's own state is on its page; this is for whoever changes
 `templates/`, the workflows, or releases the next project.
 
+## 2026-12-10: published packages had lost the executable bit (fixed in #91)
+
+`rech open` on macOS failed with `EACCES: permission denied, posix_spawn
+'…/node_modules/rechrome/vendor/playwright-cli/playwright-cli.js'`. rechrome
+runs that file by its path, through its `#!` line. The file is 0755 in
+rechrome 1.55.3 and earlier, and 0644 from 1.56.0 (its first release through
+the pipeline) to 1.58.1.
+
+- **Cause.** `npm-dist` goes from the pack job to the smoke and publish jobs
+  as a GitHub artifact, and artifacts keep no file modes. `actions/publish`
+  gave the bit back only to `npm-dist/*/bin/*`, the platform binaries.
+  npm and bun make the files `bin` names executable on install, and nothing
+  else.
+- **Why the smoke test missed it.** It installs from the same stripped
+  artifact and runs only the commands, which start through `bin`.
+- **What else lost the bit.** Compared with each package's last release
+  before the pipeline:
+  - rechrome 1.58.1: 15 files. Besides `playwright-cli.js` they include
+    playwright-core's `cli.js`, `lib/xdg-open` and its `reinstall_*.sh`
+    scripts, and `rechrome.ts`.
+  - slack-hub 2.1.3: `dist/cli.js` and `ts/cli.ts`.
+  - dotenvdotenc 0.4.1: `dede.ts`.
+  - codehost 0.40.1: `src/cli/index.ts`.
+  - onenote-cli 0.2.1: `src/index.ts`.
+  - comfy-ai 1.2.3: `dist/cli.js`.
+
+  These are each package's former `bin` files. The launchers start them
+  through bun or node, not by their path, so only rechrome's vendored files
+  broke anything that is known.
+- **Fix.** `pack.mjs pack` records each package's executable files in
+  `publish.json` (`executables`). `pack.mjs publish` makes them executable
+  again before npm packs them, and the smoke tests publish through it too.
+  `tests/unit/pack.test.mjs` strips the modes as an artifact does, publishes
+  to a local registry and reads the modes in the tarballs. Without the fix
+  it fails with 644 where 755 is expected.
+- **What a project does.** Nothing but release again: each package is fixed
+  in its first release built on `releases/v1` at or after `507571f` (2026-12-10 01:55 UTC).
+
 ## 2026-12-08: rechrome 1.57.0
 
 rechrome's first native slice (its PR #157, squash-merged as `d5fa55c`):
