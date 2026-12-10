@@ -7,17 +7,19 @@
 // Each test packs a small project in a temp directory. Listing a package's
 // files asks npm (or bun), so one of the two has to be installed.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 import { DEFAULT_ROOT_ENV, RECORD_MARK, RUNTIME_MARK, STANDALONE_TEXT, helperIn, helperName, leastHelper } from "../../templates/npm/helper.mjs";
 import { RUSTIFY_POSTINSTALL, TRACE_LINE } from "../../templates/npm/smoke-command.mjs";
 
 const PACK =fileURLToPath(new URL("../../templates/npm/pack.mjs", import.meta.url));
+const REGISTRY = fileURLToPath(new URL("../../templates/npm/registry.mjs", import.meta.url));
 const key = `${process.platform}-${process.arch}`;
 const exe = process.platform === "win32" ? ".exe" : "";
 
@@ -311,4 +313,81 @@ test("the packer names the commands whose JavaScript only bun runs: TypeScript, 
   assert.doesNotMatch(onNode.log, /note: without bun/);
   const nodeLine = packed({ fields: { bin: { toy: "src/cli.js" }, rustify: hybridBins } });
   assert.doesNotMatch(nodeLine.log, /note: without bun/);
+});
+
+// Each regular file in a .tgz and its mode. npm writes ustar; the names here
+// are short, so no pax header carries them.
+function tarModes(tgz) {
+  const tar = zlib.gunzipSync(tgz);
+  const modes = {};
+  for (let at = 0; at + 512 <= tar.length; ) {
+    const header = tar.subarray(at, at + 512);
+    if (header.every((byte) => byte === 0)) break;
+    const field = (from, length) => header.subarray(from, from + length).toString("utf8").replace(/\0[\s\S]*$/, "");
+    const name = [field(345, 155), field(0, 100)].filter(Boolean).join("/");
+    const size = parseInt(field(124, 12).trim() || "0", 8);
+    if (["0", ""].includes(field(156, 1))) modes[name] = parseInt(field(100, 8).trim(), 8);
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return modes;
+}
+
+test("a file that was executable when packed is executable in the published tarball, also after the packed directory lost its modes on the way, as in a CI artifact", { skip: process.platform === "win32" }, async () => {
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-modes-"));
+  let registry;
+  try {
+    const project = path.join(work, "project");
+    const files = {
+      "package.json": [0o644, JSON.stringify({ name: "rustify-unit-modes", version: "1.0.0", license: "MIT", bin: { legacy: "src/cli.js" }, rustify: { mode: "hybrid", bins: { toy: "toy" } } })],
+      "src/cli.js": [0o644, "#!/usr/bin/env node\n"],
+      // Run by its path, not through `bin`: nothing but its mode makes it executable.
+      "vendor/tool.js": [0o755, "#!/usr/bin/env node\n"],
+      "notes.txt": [0o644, "plain\n"],
+    };
+    for (const [file, [mode, content]] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(project, file)), { recursive: true });
+      fs.writeFileSync(path.join(project, file), content, { mode });
+      fs.chmodSync(path.join(project, file), mode);
+    }
+    fs.mkdirSync(path.join(work, "artifacts", key), { recursive: true });
+    fs.writeFileSync(path.join(work, "artifacts", key, "toy"), "binary");
+    const out = path.join(work, "npm-dist");
+    execFileSync(process.execPath, [PACK, "pack", "--artifacts", path.join(work, "artifacts"), "--out", out, "--allow-missing"], { cwd: project, encoding: "utf8" });
+    const plan = JSON.parse(fs.readFileSync(path.join(out, "publish.json"), "utf8"));
+    assert.deepEqual(plan.executables, { [key]: ["bin/toy"], main: ["rustify/toy", "vendor/tool.js"] });
+
+    // What actions/upload-artifact and download-artifact leave: no file executable.
+    for (const file of fs.readdirSync(out, { recursive: true })) {
+      const target = path.join(out, String(file));
+      if (fs.statSync(target).isFile()) fs.chmodSync(target, 0o644);
+    }
+
+    const storage = path.join(work, "registry");
+    const child = spawn(process.execPath, [REGISTRY, storage], { stdio: ["ignore", "pipe", "inherit"], env: { ...process.env, RUSTIFY_UPSTREAM_REGISTRY: "" } });
+    registry = child;
+    const url = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code) => reject(new Error(`registry exited with ${code}`)));
+      child.stdout.once("data", (line) => resolve(String(line).trim()));
+    });
+    const npmrc = path.join(work, "npmrc");
+    fs.writeFileSync(npmrc, `//${url.replace(/^https?:\/\//, "")}/:_authToken=unit\n`);
+    const log = execFileSync(process.execPath, [PACK, "publish", "--out", out, "--registry", url, "--await-platforms", "0"], {
+      encoding: "utf8",
+      env: { ...process.env, NPM_CONFIG_USERCONFIG: npmrc },
+    });
+
+    const tarball = (name) => tarModes(fs.readFileSync(path.join(storage, name)));
+    const main = tarball("rustify-unit-modes-1.0.0.tgz");
+    assert.equal(main["package/vendor/tool.js"]?.toString(8), "755");
+    assert.equal(main["package/rustify/toy"]?.toString(8), "755");
+    assert.equal(main["package/notes.txt"]?.toString(8), "644");
+    assert.equal(main["package/package.json"]?.toString(8), "644");
+    const platform = tarball(`rustify-unit-modes-1.0.0-${key}.tgz`);
+    assert.equal(platform["package/bin/toy"]?.toString(8), "755");
+    assert.match(log, /made 3 files executable again, as packed/);
+  } finally {
+    registry?.kill();
+    fs.rmSync(work, { recursive: true, force: true });
+  }
 });
