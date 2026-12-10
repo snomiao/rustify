@@ -1,0 +1,29 @@
+reconciled = "8bff8ef"
+
+[[feature]]
+name = "Run an HTTP search and report HTTP status errors"
+status = "partial"
+ts = "cli.ts"
+rs = "rs/src/main.rs"
+proof = "tests/parity.mjs"
+note = "The ordinary HTTP search with full JSON output runs in Rust. Other output modes and additional invocation forms use the existing JavaScript."
+
+[[feature]]
+name = "Render the full JSON search response"
+status = "partial"
+ts = "cli.ts"
+rs = "rs/src/main.rs"
+proof = "tests/parity.mjs"
+note = "Checked against a local service. Cases needing JavaScript number or property-order behavior use JavaScript formatting."
+
+[[feature]]
+name = "Prune records and render text or YAML"
+status = "missing"
+ts = "cli.ts"
+
+[[feature]]
+name = "Accept implicit search, additional yargs options and help"
+status = "partial"
+ts = "cli.ts"
+rs = "rs/src/main.rs"
+note = "Supported full-JSON syntax is recognized by the Rust entry. Other grammar uses yargs."

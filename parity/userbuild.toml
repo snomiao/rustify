@@ -1,0 +1,27 @@
+reconciled = "b4c41b4"
+
+[[feature]]
+name = "Write the update stub for a single userscript with --meta-only"
+status = "verified"
+ts = "meta.mjs"
+rs = "rs/src/main.rs"
+proof = "tests/native/parity.mjs"
+note = "The byte comparison covers LF and CRLF source, a missing header, and invocation of the native executable with an empty PATH."
+
+[[feature]]
+name = "Build a userscript and write its metadata with --meta"
+status = "partial"
+ts = "index.ts"
+rs = "rs/src/main.rs"
+proof = "tests/native/parity.mjs"
+note = "For a single supported input, Rust extracts the banner and writes the stub. Bun compiles the script. Other inputs use the JavaScript entry."
+
+[[feature]]
+name = "Compile and bundle userscripts with Bun.build"
+status = "missing"
+ts = "index.ts"
+
+[[feature]]
+name = "Resolve globs and build multiple files"
+status = "missing"
+ts = "index.ts"

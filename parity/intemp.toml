@@ -1,0 +1,32 @@
+reconciled = "e6c308e"
+
+[[feature]]
+name = "Discover template files and list the output paths"
+status = "partial"
+ts = "index.ts"
+rs = "rs/src/main.rs"
+proof = "rs/parity.json"
+note = "Rust recognizes an empty directory or a single eligible flat template. Other discovery cases use JavaScript."
+
+[[feature]]
+name = "Render literal content and inline environment slots"
+status = "partial"
+ts = "index.ts"
+rs = "rs/src/main.rs"
+proof = "rs/parity.json"
+note = "Simple templates run in Rust. Additional runtime configuration, unsupported syntax and error formatting retain the JavaScript behavior."
+
+[[feature]]
+name = "Resolve file includes and HTTP URL slots"
+status = "missing"
+ts = "index.ts"
+
+[[feature]]
+name = "Coordinate multiple templates and output dependencies"
+status = "missing"
+ts = "index.ts"
+
+[[feature]]
+name = "Call the JavaScript API with custom glob, pattern or fetch"
+status = "missing"
+ts = "index.ts"

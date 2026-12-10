@@ -1,0 +1,27 @@
+reconciled = "5d58421"
+
+[[feature]]
+name = "Stream raw stdin to HTTP readers and set the event-stream content type"
+status = "verified"
+ts = "index.ts"
+rs = "rs/src/main.rs"
+proof = "tests/parity.mjs"
+
+[[feature]]
+name = "Replay the existing prefix and deliver new bytes to concurrent readers"
+status = "verified"
+ts = "index.ts"
+rs = "rs/src/main.rs"
+proof = "tests/stream.mjs"
+
+[[feature]]
+name = "Choose the listener address and print the startup URL"
+status = "partial"
+ts = "index.ts"
+rs = "rs/src/main.rs"
+note = "Socket tests use disposable ports. Full parity with Bun's environment, project configuration, bind errors and diagnostics remains open."
+
+[[feature]]
+name = "Use the JavaScript module's default export"
+status = "missing"
+ts = "index.ts"
