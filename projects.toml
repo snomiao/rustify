@@ -230,3 +230,23 @@ crate = "stdout2webstream"
 manifest = "rs/Cargo.toml"
 ts = ["index.ts", "cli.mjs"]
 rust = ["rs/src"]
+
+[[project]]
+name = "intemp"
+branch = "feat/native-single-template"
+repo = "snomiao/intemp"
+npm = "intemp"
+crate = "intemp"
+manifest = "rs/Cargo.toml"
+ts = ["index.ts"]
+rust = ["rs/src"]
+
+[[project]]
+name = "comfy-codesearch-cli"
+branch = "feat/native-search-release"
+repo = "snomiao/comfy-codesearch-cli"
+npm = "comfy-codesearch"
+crate = "comfy-codesearch"
+manifest = "rs/Cargo.toml"
+ts = ["cli.ts"]
+rust = ["rs/src"]
