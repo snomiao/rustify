@@ -21,7 +21,7 @@ the pipeline) to 1.58.1.
   artifact and runs only the commands, which start through `bin`.
 - **What else lost the bit.** Compared with each package's last release
   before the pipeline:
-  - rechrome 1.58.1: 15 files. Besides `playwright-cli.js` they include
+  - rechrome 1.58.1: 14 files. Besides `playwright-cli.js` they include
     playwright-core's `cli.js`, `lib/xdg-open` and its `reinstall_*.sh`
     scripts, and `rechrome.ts`.
   - slack-hub 2.1.3: `dist/cli.js` and `ts/cli.ts`.
@@ -41,6 +41,9 @@ the pipeline) to 1.58.1.
   it fails with 644 where 755 is expected.
 - **What a project does.** Nothing but release again: each package is fixed
   in its first release built on `releases/v1` at or after `507571f` (2026-12-10 01:55 UTC).
+- **Checked on a release.** rechrome 1.58.2 was built on `507571f`. Its
+  npm tarball has all 14 files as 0755 again, as in 1.55.3, including
+  `vendor/playwright-cli/playwright-cli.js`.
 
 ## 2026-12-08: rechrome 1.57.0
 
