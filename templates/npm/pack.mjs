@@ -44,6 +44,11 @@
 // the 15 minutes projects give their publish job), 0 for not at all. When the time is up the package users install is not published and
 // the exit code is 1: run publish again, what is published is skipped.
 //
+// pack writes down in publish.json which files of each package are
+// executable, and publish makes them executable again before npm packs them.
+// The packed directory usually travels as a CI artifact between the two, and
+// artifacts do not keep file modes.
+//
 // <artifacts> holds one directory per platform key (linux-x64, darwin-arm64,
 // win32-x64, ...) containing the built binaries.
 //
@@ -112,6 +117,43 @@ function copyIfExists(from, to) {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.copyFileSync(from, to);
   }
+}
+
+// The files in `dir` that are executable, relative and with forward slashes.
+// A CI artifact (actions/upload-artifact) drops file modes on the way from
+// pack to publish. npm and bun make the files `bin` names executable on
+// install, but nothing does that for the others. A file that a package runs
+// by its path, such as a vendored CLI with a `#!` line, would then ship as
+// 0644 and fail with EACCES. Windows keeps no such bit, so there the list is
+// empty.
+function executablesIn(dir) {
+  return fs
+    .readdirSync(dir, { recursive: true })
+    .map((file) => String(file))
+    .filter((file) => {
+      const stat = fs.lstatSync(path.join(dir, file));
+      return stat.isFile() && (stat.mode & 0o111) !== 0;
+    })
+    .map((file) => file.split(path.sep).join("/"))
+    .sort();
+}
+
+// Makes executable again every file that publish.json says was executable
+// when it was packed. Returns how many files had lost the bit.
+function restoreExecutables(out, plan) {
+  if (process.platform === "win32") return 0;
+  let restored = 0;
+  for (const [dir, files] of Object.entries(plan.executables || {})) {
+    for (const file of files) {
+      const target = path.join(out, dir, file);
+      if (!fs.existsSync(target)) fail(`${dir}/${file} was packed but is not in ${out}`);
+      const mode = fs.statSync(target).mode & 0o7777;
+      if ((mode & 0o111) === 0o111) continue;
+      fs.chmodSync(target, mode | 0o111);
+      restored++;
+    }
+  }
+  return restored;
 }
 
 // Where the main package keeps its launchers. Its own directory, so that it
@@ -432,6 +474,10 @@ function pack(opts) {
     commands: Object.keys(cfg.bins),
     extra: Object.fromEntries(publish.filter((p) => p.dir !== "main").map((p) => [p.dir, extrasFor(cfg, p.dir)])),
     launcherDir: LAUNCHER_DIR,
+    // Per package, its executable files. publish restores them (see executablesIn).
+    executables: Object.fromEntries(
+      publish.map((p) => [p.dir, executablesIn(path.join(out, p.dir))]).filter(([, files]) => files.length),
+    ),
   });
   console.log(`packed ${project.name}@${version} (${mode}) → ${out}`);
   for (const p of publish) console.log(`  ${p.dir.padEnd(13)} dist-tag ${p.tag}`);
@@ -547,6 +593,8 @@ async function publish(opts) {
   const tool = has("npm") ? "npm" : has("bun") ? "bun" : null;
   if (!tool) fail("neither npm nor bun is installed");
   if (tool === "bun" && opts.provenance) fail("--provenance needs npm");
+  const restored = restoreExecutables(out, plan);
+  if (restored) console.log(`made ${restored} file${restored === 1 ? "" : "s"} executable again, as packed (the artifact had dropped the bit)`);
   let failed = false;
   // Platform builds go first and the main package last, and the main package
   // waits until the registry serves the builds, so the version users install

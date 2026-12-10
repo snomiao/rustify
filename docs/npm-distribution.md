@@ -1115,7 +1115,17 @@ jobs:
    hand-back `helper` its builds carry, and per command the JavaScript it was
    (`js`); see [The commands directory](#the-commands-directory) and
    [While a project still has TypeScript](#while-a-project-still-has-typescript).
-   The pack log names each of them.
+   The pack log names each of them. The packer also records which files of
+   each package are executable (`executables` in `npm-dist/publish.json`),
+   and `pack.mjs publish` makes them executable again before npm packs them.
+   This matters because `npm-dist` goes from job to job as a GitHub artifact,
+   and artifacts keep no file modes. npm and bun make the files `bin` names
+   executable on install, and nothing else. Before 2026-12-10 only the platform
+   builds' `bin/` got the bit back. So rechrome 1.56.0 to 1.58.1 shipped
+   `vendor/playwright-cli/playwright-cli.js` as 0644, where 1.55.0 had 0755.
+   `rech` runs that file by its path, so it failed with EACCES on Linux and
+   macOS. `tests/unit/pack.test.mjs` strips the modes the way an artifact
+   does, publishes to a local registry, and reads the modes in the tarballs.
 3. **smoke** — on real Linux, macOS and Windows runners, x64 and arm64: install
    the packed release from a throwaway local registry with bun, npm and pnpm
    (the latest of each), run it, check that the command became native by the
