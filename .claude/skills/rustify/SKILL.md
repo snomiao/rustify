@@ -175,7 +175,9 @@ Each project also picks an update level and a peer level from
 the project has to change and on what an old version puts at risk. Any
 update check goes in the native binary, or the binary hands back to the
 JavaScript when a check is due: after the first run, the command is the
-native binary.
+native binary. For U1 to U4, copy `templates/updates/` (`updates.mjs` into the
+package, `update_check.rs` into the crate) as docs/updates.md, "Reference
+implementation", describes.
 
 ## Step 4 — port commands
 

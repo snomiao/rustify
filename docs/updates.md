@@ -295,21 +295,103 @@ For cluster tools the response to a vulnerability has three steps:
 
 U4 then brings most members across without anyone acting.
 
-## Where the projects stand (2026-12-11)
+## Reference implementation
 
-| Project | What it exposes | Update level now | Peer level now | Should be |
-|---|---|---|---|---|
-| agent-yes | Cluster: drives agents on other machines over WebRTC | U4 (1-hour check; `AGENT_YES_NO_UPDATE`) | P1 (`hello` with `v: 2`; an old host gets "ask it to upgrade") | U4, P3 enforced by its signalling server; versions in the host roster (P2) |
-| codehost | Cluster: VS Code, so a shell, over WebRTC | U4 at daemon launch only (`CODEHOST_NO_SELF_UPDATE`) | P0 (peer metadata carries no version) | U4 + U2 for running daemons; P1 to P3, minimum enforced by the room worker |
-| rechrome | Cluster: drives the owner's signed-in Chrome over WebRTC | U0 | P1 between CLI and extension (`protocolVersion` up to 2, otherwise the extension shows a version mismatch) | U4; P3 |
-| gh-live | Operates GitHub; a hub holding the webhook secret; events reach agents | U0 | P0: the hub reports its version at `/`, but the CLI does not compare it | U4 (at least U1 + U3); P1, upgrading the hub first |
-| slack-hub | Operates Slack; a relay the user deploys, and its clients (9 releases between December 1 and 11, 2026) | U0 | not assessed | U4 (at least U1 + U3); P1 between relay and client |
-| comfy-codesearch | Client of cs.comfy.org | U0 | n/a | U1 |
-| stdout2webstream | Serves its stdin over HTTP to whoever connects | U0 | n/a (plain HTTP readers) | U1, on stderr only |
-| cpu-wait, userbuild, intemp, globflow, my-version | Local only; used in scripts, CI and as libraries | U0 | n/a | U0, pinned by the projects that use them |
+[`templates/updates/`](../templates/updates/) holds one implementation of U1,
+U2, U3 and U4 that a project copies (template v1). Like every template here,
+the copy is the project's own: nothing refers back to rustify.
 
-The other projects in [projects.toml](../projects.toml) have not been
-assessed yet.
+| File | Copy to | What it does |
+|---|---|---|
+| `updates.mjs` | the package, next to `package.json`, and listed in its `files` | The registry check, the notice, `upgrade` and the background install. Plain JavaScript with no dependencies: node 18+ and bun run it. |
+| `updates.d.mts` | beside it, when TypeScript imports it | Its types. |
+| `update_check.rs` | the crate, as `src/update_check.rs` | Reads what the check found, prints the notice, and starts the check in the background when one is due. It never talks to the network itself. |
+
+**Wiring it in:**
+- **JavaScript entry:** call `onStart({ pkg, tool, from: import.meta.url, level: "notify" })`
+  first. The `upgrade` command calls `upgrade({ pkg, tool, current, root, args })`.
+- **Rust `main`:** call `let updates = update_check::start(&config)` first.
+  `upgrade` goes to `update_check::upgrade(&config, args)`. Call
+  `updates.finish()` once the command's output is done.
+  - A command handed back to the JavaScript never reaches `finish`; its
+    `onStart` prints the notice instead.
+- **Long-running processes (U2):** call `watch(...)` in JavaScript or `poll(...)`
+  in Rust, and log each new notice.
+
+**How it behaves:**
+- **Checks:**
+  - At most one check per interval, a day by default. A failed check waits
+    for the next interval too.
+  - The check asks the registry `npm_config_registry` names for `latest`, and
+    whether this version is deprecated.
+  - The native binary starts it with node, else bun, from `PATH`. With
+    neither on `PATH` there is no check.
+- **Notices:**
+  - At most once per check, on stderr, only when stderr is a terminal, after
+    the command's output.
+  - Nothing for a copy that is not a global install: a project's
+    dependency, npx, bunx or a checkout.
+  - The notice names the exact command for the bun, npm or pnpm install it
+    is. This uses agent-yes's tested rules for finding the installer, with
+    scoped packages added.
+- **`upgrade`:**
+  - It leaves a copy that is not a global install alone, and says how to
+    update it instead.
+  - `--check` only reports; `--to` takes a version or a dist-tag and nothing
+    else.
+- **Level `auto`:**
+  - The background check also installs the update, with the manager that
+    installed this copy.
+  - Only into a global install the user can write to, and under a lock. The
+    new version runs from the next start.
+- **Off switches:** `<TOOL>_UPDATES=off|notify|auto` picks the level. Updates
+  are off when `<TOOL>_NO_UPDATE_NOTIFIER` or `NO_UPDATE_NOTIFIER` is set, in
+  CI, and when `NODE_ENV=test`.
+
+**State** lives in `<cache>/<tool>/update-check.txt` (`%LOCALAPPDATA%` on
+Windows, else `$XDG_CACHE_HOME` or `~/.cache`). It is `key=value` lines, so the
+Rust half needs no JSON parser:
+
+| Key | What it records |
+|---|---|
+| `attempted`, `checked` | When a check last started, and when one last succeeded (ms) |
+| `latest` | The registry's `latest` |
+| `deprecated`, `deprecatedVersion` | The deprecation message, and the version it is for |
+| `command` | How this copy is updated; empty when it is not a global install |
+| `installed`, `failed` | What the last background install did |
+| `notified` | The `checked` whose notice was shown |
+
+The template's own tests are `tests/unit/updates.test.mjs` for the JavaScript,
+and the tests inside `update_check.rs`, which `tests/e2e/toy` compiles. Both
+halves are held to the same versions, levels and notice texts.
+
+## Where the projects stand, and the levels chosen (2026-12-11)
+
+| Project | What it exposes, how fast it changes | Now | Chosen |
+|---|---|---|---|
+| agent-yes | Cluster: drives agents on other machines over WebRTC | U4 (1-hour check; `AGENT_YES_NO_UPDATE`).<br>P1: `hello` with `v: 2`; an old host gets "ask it to upgrade".<br>P3 for the protocol: a room refuses a member on another protocol version than the one that opened it ("protocol mismatch"). | Keep U4.<br>P2: versions in the host roster.<br>P3 by version: a minimum the signalling worker enforces, off until raised. |
+| codehost | Cluster: VS Code, so a shell, over WebRTC | U4, but only when the daemon launches (`CODEHOST_NO_SELF_UPDATE`). P0: peer metadata carries no version. | U4, plus U2 for running daemons.<br>P1: versions in the peer metadata.<br>P2: shown in the web UI.<br>P3: a minimum the room worker enforces, off until raised. |
+| rechrome | Cluster: drives the owner's signed-in Chrome over WebRTC; 48 releases in 60 days | U0. P1 between CLI and extension (`protocolVersion` up to 2, otherwise the extension shows a version mismatch). | U4, plus U2 for the daemon.<br>P2: versions in the machines list.<br>P3 next. |
+| slack-hub | Operates Slack; a relay the user deploys, and its clients (9 releases between December 1 and 11, 2026) | U0 | U4 for global installs, with U3.<br>P1 between relay and client. |
+| gh-live | Operates GitHub; a hub holding the webhook secret; events reach agents | U0. P0: the hub reports its version at `/`, but the CLI does not compare it. | U1 + U3, from its first npm release under the new name.<br>P1: the CLI compares the hub's version; upgrade the hub first. |
+| winrpc | A Windows RPC server that runs AHK and PowerShell for other machines | U0 | U2 + U3.<br>P1: the server reports its version and the client compares it. |
+| fbi-proxy | An HTTPS gateway in front of local services | U0 | U2 + U3: a notice in its log while it runs.<br>No automatic install, because it fronts other services. |
+| Comfy-AI | A WebSocket PTY bridge between agents and the in-browser panel | U0 | U1 + U3.<br>P1 between server and extension. |
+| onenote-cli | Operates OneNote | U0 | U1 + U3 |
+| qqdocs | Operates Tencent Docs; also a library | U0 | U1 + U3; silent for a project's copy |
+| dotenvdotenc | Keeps `.env` files and their encrypted twins in sync | U0 | U1 + U3 |
+| comfy-codesearch | Client of cs.comfy.org | U0 | U1 + U3, once its Rust release (snomiao/comfy-codesearch-cli#2) is merged |
+| stdout2webstream | Serves its stdin over HTTP to whoever connects | U0 | U1 on stderr, once snomiao/stdout2webstream#1 is merged |
+| otoji | A library and a web app whose peers are the same web page | U0. P1: its signalling blobs carry `v: 1`. | U0; P1 as it is |
+| wtx | A PTY WebSocket server used as a library | U0 | U0 |
+| cpu-wait, userbuild, intemp, globflow, my-version | Local only; used in scripts, CI and as libraries | U0 | U0, pinned by the projects that use them |
+
+These have no level because they have no npm package of their own, or no
+more work goes into them:
+- rustdesk.skill: no npm package of its own.
+- bunto, snocommit: archived.
+- genvx: deprecated.
+- gchat-cli, chatwork-cli: set aside.
 
 ## Sources
 

@@ -68,6 +68,7 @@ How it works: [docs/npm-distribution.md](docs/npm-distribution.md).
 | `templates/github/` | The small workflow a project adds to use all of the above |
 | `templates/rust/` | Starting point for a project's crate: an entry that hands commands back to JavaScript until they are ported |
 | `templates/parity/` | Runner that compares the TypeScript and the Rust implementation case by case |
+| `templates/updates/` | Update checks, notices, `upgrade` and background installs ([docs/updates.md](docs/updates.md)), for a project to copy |
 | `tests/e2e/run.sh`, `tests/unit/` | Local rehearsal of the npm delivery; unit tests of the launcher |
 | `.claude/skills/rustify/` | The `/rustify` skill |
 | `docs/` | Purpose, design, standards (arguments, [updates](docs/updates.md)), per-project surveys, latest status |
