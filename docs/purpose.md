@@ -20,10 +20,15 @@ lists is public, and says only the line when one is not.
 - **Rust code stays in each project's own repo**, in an `rs/` directory beside
   `ts/`. rustify holds only the plans, parity tracking and shared tooling for
   the migration — not the ported code.
-- **rustify is a helper, not a release channel.** Each project's binaries are
-  built and published by that project's own workflow, in its own repository.
-  Those workflows call the pipeline defined here; rustify's own CI never
-  builds or publishes a project's binaries.
+- **rustify is a standard and a helper, never a dependency.**
+  - Each project's binaries are built and published by that project's own
+    workflow, in its own repository. rustify's own CI never builds or
+    publishes a project's binaries.
+  - Every project must keep building, releasing and working even if this
+    repository is deleted (owner, 2026-12-11).
+  - Today the projects' workflows still call the pipeline defined here:
+    `rust-npm-build.yml`, `rust-npm-verify.yml` and `actions/publish`, all at
+    `releases/v1`. Moving each project to its own copy is still open.
 - **Exact feature parity.** A project's TypeScript is removed only once every
   feature has a Rust equivalent that is proven to behave the same.
 - **npm installs must get the Rust benefits.** Each project is published both
@@ -58,6 +63,7 @@ and their ledgers stay as a record (2026-11-27):
 - [Porting a project, command by command](porting.md) — the procedure
 - [Delivering Rust through npm](npm-distribution.md) — design and what is verified
 - [Argument parsing](cli-arguments.md) — the standard for both sides (adopted 2026-12-09)
+- [Updates](updates.md) — how hard each project keeps its users current, and how it treats its peers' versions
 - [全平台原生速度方案](native-speed.zh.md) — Windows plan and the public-repo layout (Chinese)
 - Parity ledgers: [`parity/`](../parity/README.md)
 - Per project: [agent-yes](agent-yes.md), [slack-hub](slack-hub.md), [rechrome](rechrome.md), [otoji](otoji.md), [fbi-proxy](fbi-proxy.md), [qqdocs](qqdocs.md), [onenote-cli](onenote-cli.md), [codehost](codehost.md), [dotenvdotenc](dotenvdotenc.md), [snocommit](snocommit.md), [bunto](bunto.md), [Comfy-AI](comfy-ai.md), [winrpc](winrpc.md), [rustdesk.skill](rustdesk-skill.md), [wtx](wtx.md), [genvx](genvx.md), [gchat-cli](gchat-cli.md)

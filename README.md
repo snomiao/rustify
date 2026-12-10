@@ -70,4 +70,4 @@ How it works: [docs/npm-distribution.md](docs/npm-distribution.md).
 | `templates/parity/` | Runner that compares the TypeScript and the Rust implementation case by case |
 | `tests/e2e/run.sh`, `tests/unit/` | Local rehearsal of the npm delivery; unit tests of the launcher |
 | `.claude/skills/rustify/` | The `/rustify` skill |
-| `docs/` | Purpose, design, per-project surveys, latest status |
+| `docs/` | Purpose, design, standards (arguments, [updates](docs/updates.md)), per-project surveys, latest status |
