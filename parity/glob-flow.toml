@@ -1,4 +1,4 @@
-reconciled = "dc9d037"
+reconciled = "dffcf56"
 
 [[feature]]
 name = "Print the CLI version"
@@ -13,7 +13,7 @@ status = "partial"
 ts = "cli.ts"
 rs = "rs/src/main.rs"
 proof = "tests/scan.test.ts"
-note = "Flat literal and wildcard patterns have a Rust implementation. Recursive patterns, multiple globs, and additional ignore semantics use Bun."
+note = "Flat literal and wildcard matches use the platform separator for relative paths. Recursive patterns, multiple globs, and additional ignore semantics use Bun."
 
 [[feature]]
 name = "Apply repository ignore rules"

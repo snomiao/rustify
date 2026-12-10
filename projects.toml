@@ -250,3 +250,13 @@ crate = "comfy-codesearch"
 manifest = "rs/Cargo.toml"
 ts = ["cli.ts"]
 rust = ["rs/src"]
+
+[[project]]
+name = "userbuild"
+branch = "feat/rust-userscript-metadata"
+repo = "snomiao/userbuild"
+npm = "userbuild"
+crate = "userbuild"
+manifest = "rs/Cargo.toml"
+ts = ["cli.ts", "index.ts", "meta.mjs", "compile.mjs"]
+rust = ["rs/src"]
