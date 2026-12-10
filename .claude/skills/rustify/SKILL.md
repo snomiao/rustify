@@ -163,9 +163,19 @@ from a job in the project's own workflow. Projects never list platforms.
 6. Tell the user the one manual step: on npmjs.com, add the repository and the
    workflow a release starts from as the package's Trusted Publisher.
    Publishing itself is the user's call: the `publish` input, off by default.
+   - The package must already exist on npm.
+   - A new trusted publisher expires if no publish uses it within 2 days. So
+     add it when the release is ready, not earlier.
 
 After a release, run the audit again: "`bun i -g` gives" should read
 "native binary, all platforms".
+
+Each project also picks an update level and a peer level from
+[docs/updates.md](../../../docs/updates.md). The choice depends on how fast
+the project has to change and on what an old version puts at risk. Any
+update check goes in the native binary, or the binary hands back to the
+JavaScript when a check is due: after the first run, the command is the
+native binary.
 
 ## Step 4 — port commands
 

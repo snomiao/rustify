@@ -1,0 +1,327 @@
+# Updates: how hard a package keeps its users current
+
+Each project chooses an **update level** for its program, the way it chooses
+a license. A program that talks to other copies of itself, or to a server or
+extension it ships, also chooses a **peer level**. The choice follows from
+what the program is used for and from what a user on an old version puts at
+risk. This page defines the levels, how to choose, and where the projects
+stand.
+
+This is a standard. Each project writes its own implementation, or copies one
+from another project. Nothing on this page is needed when a project builds,
+releases or runs. Levels are cumulative: a level does everything the levels
+below it do, unless it says otherwise.
+
+## Update levels
+
+| Level | What the program does | Contacts the registry | Installs | Off switch |
+|---|---|---|---|---|
+| U0 | Nothing: the package manager decides | never | never | n/a |
+| U1 | Checks when it runs, tells the user | at most once a day, never blocking | no | yes |
+| U2 | A long-running process checks while it runs, tells the user | on start and periodically | no | yes |
+| U3 | Has an `upgrade` command | when the user runs it | when the user runs it | n/a |
+| U4 | Updates itself, can be turned off | on start and periodically | yes, in the background | yes |
+| U5 | Updates itself, cannot be turned off | as the project decides | yes | no |
+
+U1 to U4 may let the user pick a lower level than the project's default.
+Offer one setting with the values `off`, `notify` and `auto`, as the
+environment variable `<TOOL>_UPDATES` or a key in the tool's config. Also
+honour the conventional off switches listed under U1.
+
+### U0: leave it to the package manager
+
+- The program never asks a registry for versions.
+- Users upgrade with their package manager: `bun add -g <pkg>@latest`,
+  `npm install -g <pkg>@latest` or `pnpm add -g <pkg>@latest`.
+  - Avoid `npm update -g`: it keeps the version range of the first install,
+    so it may not reach the newest release (Claude Code's install docs say
+    the same).
+- Projects that depend on the package pin it with their lockfile, and an
+  update bot such as Renovate or Dependabot moves the pin.
+  - Renovate's guidance: apps pin every dependency; libraries keep ranges for
+    runtime dependencies and pin `devDependencies`.
+  - `npx <pkg>` with no version runs the project's own copy. Only a package
+    missing from the project goes into npm's cache.
+- A bad release can still be flagged without touching the program.
+  `npm deprecate <pkg>@"<range>" "<why, and what to install instead>"` makes
+  package managers print the message on install. A U1 or higher check can also
+  read the installed version's `deprecated` field from the registry and repeat
+  it.
+
+### U1: check when it runs, tell the user
+
+Prior art:
+- update-notifier, for npm packages;
+- `gh`, which checks once every 24 hours and prints the notice on stderr;
+- Deno, whose check `DENO_NO_UPDATE_CHECK` turns off;
+- update-informer, for Rust: it can query crates.io, GitHub, npm and PyPI,
+  with a 24-hour interval and a 5-second timeout.
+
+A U1 check must:
+
+- **Check at most once per interval**, 24 hours by default. Cache
+  `{ "checkedAt": <ms>, "latestVersion": "<v>" }` in the platform's cache
+  directory, e.g. `~/.cache/<tool>/update-check.json`.
+- **Never slow down or break the command.** Run the request in the background
+  or with a timeout of a few seconds, and ignore every error.
+- **Speak only on stderr, only when stderr is a terminal, and after the
+  command's own output.**
+  - update-notifier waits until the process exits.
+  - Never use stdout: tools whose stdout is data (`globflow`,
+    `stdout2webstream`, `my-version`) would corrupt their pipes.
+- **Stay silent:**
+  - in CI (`CI` is set);
+  - in tests (`NODE_ENV=test`, as update-notifier does);
+  - when `NO_UPDATE_NOTIFIER` or `<TOOL>_NO_UPDATE_NOTIFIER` is set.
+    update-notifier uses the first name; `gh` spells it
+    `GH_NO_UPDATE_NOTIFIER`.
+- **Stay silent for a copy that is not a global install**, such as a project
+  dependency or an npx or bunx cache. There the project's lockfile and its
+  update bot decide.
+- **Name the exact command** for the package manager that installed this
+  copy. [Finding the installer](#finding-the-installer) explains how to tell.
+- **Do the check in the native binary.** In a hybrid package the command is
+  the native binary after its first run, so a JavaScript-only check would
+  almost never run. Either:
+  - the Rust side checks (update-informer can query npm), or
+  - the Rust side hands back to the JavaScript when a check is due. agent-yes
+    does this with its hand-back reasons `update-check-due` and
+    `update-install-due`.
+
+### U2: a long-running process checks while it runs
+
+This level is for daemons, servers, watchers and terminal UIs that stay up
+for hours or days. U1 alone only fires at start, so a week-old daemon would
+never hear of a release.
+
+- Check at start, then once per interval while running, using the same cache
+  as U1.
+- Tell the user where they already look: the log, the status line, the page
+  the server serves, a tray icon. Give the exact upgrade command.
+- Once the user has upgraded on disk, notice that the installed version now
+  differs from the running one. Say that a restart applies it.
+  - Restart on your own only when no work or session is lost.
+- Never install anything.
+
+### U3: an `upgrade` command
+
+Prior art: `deno upgrade`, `bun upgrade`, `claude update`.
+
+- **Find the package manager by where this copy is installed**, not by what
+  runs it. A launcher started by bun may well belong to an npm install.
+  - agent-yes once asked the runtime instead, and sent npm users' updates to
+    `bun add -g`. That left a second copy under `~/.bun`, while the npm copy
+    first on PATH stayed old.
+- **Run `<manager>`'s global install of `<pkg>@<version>`**: `npm install -g`,
+  `bun add -g`, `pnpm add -g`.
+  - Print the command before running it.
+  - Support `--check` (only report) and `--to <version or channel>`.
+- **Refuse, and print the command instead,** for a copy it cannot update:
+  - an npx, bunx or `pnpm dlx` cache;
+  - a project dependency (point at the project's `package.json`);
+  - yarn, or any layout not listed below;
+  - an install the user cannot write to, such as a root-owned npm prefix.
+  Updating any of these with a global install only adds a second copy beside
+  the one that runs.
+- **Upgrading while the program runs must be safe.** For rustify packages,
+  [npm-distribution.md](npm-distribution.md) covers what the launcher and the
+  first-run link do then.
+
+#### Finding the installer
+
+| Manager | Where the package is | Where its commands are |
+|---|---|---|
+| bun | `<BUN_INSTALL>/install/global/node_modules/<pkg>` (or `<BUN_INSTALL_GLOBAL_DIR>/node_modules/<pkg>`) | bun's bin directory |
+| npm | `<prefix>/lib/node_modules/<pkg>`; on Windows `<prefix>\node_modules\<pkg>` | `<prefix>/bin`; on Windows `<prefix>`, with a `.cmd` per command |
+| pnpm 10 | `<PNPM_HOME>/global/5/.pnpm/<pkg>@<version>…/node_modules/<pkg>` | a shim in `<PNPM_HOME>` |
+| pnpm 11 | `<PNPM_HOME>/store/v11/links/…/node_modules/<pkg>` | a shim in `<PNPM_HOME>/bin` |
+
+- pnpm 11's `dlx` uses the same store, but with no shim. So for pnpm, require
+  a shim that leads to this copy.
+- These layouts were measured with bun 1.4, npm 9 and pnpm 10.34 and 11.7 on
+  Linux. The reference implementation is agent-yes `ts/globalInstaller.ts`.
+
+### U4: updates itself, can be turned off
+
+Prior art:
+- Claude Code's native installs check on start and periodically, install in
+  the background, and take effect on the next start.
+- agent-yes checks with a 1-hour cache, installs with the package manager that
+  installed it, then starts again.
+- codehost updates its global install just before it starts its daemon.
+
+- **Do U3's install yourself** when the check finds a newer version.
+  - The new version runs from the next start.
+  - Restart at once only when the new files are already in place and no work
+    is lost. npm and bun replace a package in place; pnpm puts the new version
+    beside the old one, so the old one keeps running until the next start.
+- **Only for a global install the user can write to.** Anywhere else, behave
+  like U1 and give the command once per check.
+- **Guard against loops.**
+  - Pass an environment variable across the restart, as agent-yes does with
+    `AGENT_YES_UPDATED=<version>`.
+  - Never update a development checkout.
+- **Offer the user these choices:**
+  - turn it off: `<TOOL>_UPDATES=off`, or the tool's own switch (agent-yes
+    `AGENT_YES_NO_UPDATE`, codehost `CODEHOST_NO_SELF_UPDATE`, Claude Code
+    `DISABLE_AUTOUPDATER`);
+  - only notify;
+  - a channel: Claude Code offers `latest`, and `stable`, which is about a
+    week old and skips releases with major regressions;
+  - a minimum version that updates never go below.
+- **Tell "stop background updates" from "block every update".** Claude Code
+  has `DISABLE_AUTOUPDATER` for the first and `DISABLE_UPDATES` for the
+  second. The second is for people who ship the tool through their own
+  channel.
+- **A daemon also needs U2.** An update made only at launch leaves a running
+  daemon on its old version until something launches it again. That is
+  codehost today.
+
+### U5: updates itself, cannot be turned off
+
+The user cannot opt out. Two things set how strong it is:
+
+- **How often:**
+  - at every start, blocking until the update is done;
+  - on an interval;
+  - continuously while running;
+  - when a server tells it to.
+- **Through which channel:**
+  - The package manager that installed it, from the registry. The package
+    manager's record stays true.
+  - The project's own channel: its own domain and installer, e.g. a versions
+    directory the program switches between, as Claude Code's native installer
+    keeps one at `~/.local/share/claude/versions/`. This works for any install
+    method, but bypasses the package manager, whose record then goes stale. So
+    a copy installed by a package manager must not move itself to its own
+    channel on its own initiative.
+
+Before choosing U5, a project needs all of these:
+- artifacts that can be verified. Claude Code, for example, signs a manifest
+  of SHA-256 checksums.
+- a way to roll back.
+- a reason an old version must not run at all: a security hole, or a server
+  that can no longer serve it.
+
+Prefer U4 with peer level P3 where it gives the same protection. Refusing
+unsafe peers protects the network without taking the machine away from its
+owner. Even Claude Code, which updates by default, gives administrators
+`DISABLE_UPDATES`.
+
+## Peer levels
+
+Machines update at different times. A program that talks to other copies of
+itself, or to a hub, relay or extension it ships, must know the other side's
+version, whatever its update level.
+
+| Level | What the program does |
+|---|---|
+| P0 | Has no peers, or ignores their versions |
+| P1 | Exchanges versions when it connects |
+| P2 | Shows each peer's version wherever peers are listed, and alerts on risky ones |
+| P3 | Refuses or drops peers outside the supported range or on an unsafe version |
+
+**P1:**
+- The first message carries a **protocol version** and the **program
+  version**, the latter for display.
+  - The protocol version is a single integer, raised whenever behaviour on
+    the wire changes.
+  - Tailscale's capability version works this way: one increasing number,
+    raised whenever the client gains a capability or changes semantics with
+    the control server, its peers or its frontend.
+- WebRTC does not do this for you. A data channel's `protocol` is a string
+  the app defines; the browser doesn't negotiate versions. So put the versions
+  in the signalling hello.
+- When the other side is too old or too new, say which side to upgrade, e.g.
+  "host is running an old agent-yes — ask it to upgrade".
+
+**P2:**
+- Wherever peers are listed (an `ls`, a roster, a share page), show each
+  peer's version.
+- Mark a peer that is any of these:
+  - older than this program;
+  - deprecated on npm;
+  - below the minimum version the hub announces.
+- Alert actively when such a peer joins: on stderr, in the UI or with a
+  webhook.
+
+**P3:**
+- **State the supported range, and the upgrade order.**
+  - Kubernetes, for example: kubelet must not be newer than the API server
+    and may be up to three minor versions older; kubectl may differ by one
+    minor version either way; the API server is upgraded first.
+  - For a hub or relay: upgrade the hub first, and serve clients up to N
+    protocol versions older.
+- **Refuse the handshake, or drop the connection,** of a peer outside the
+  range or on a version marked unsafe. The message names the version and the
+  command to upgrade.
+- **Let the hub or signalling server enforce a minimum version.** It sees
+  every hello, it is the one piece the project deploys itself, and raising its
+  minimum takes effect within minutes. Waiting until every client has
+  installed a release can take weeks.
+- **Each peer should still check the other** in its own authenticated
+  channel, since a direct connection can skip the server.
+- **A version check guards against honest peers that are out of date, not
+  against attackers.** A peer can lie about its version, so the check never
+  replaces authentication.
+
+## Choosing levels
+
+Answer two questions, and take the higher level either answer gives.
+
+1. **Change:** how fast does the program have to change to keep working?
+   - A program that operates an external service, such as Slack or GitHub,
+     follows that service. Its features and fixes come often, and an old
+     version can stop working when the service changes.
+   - A local tool can stay on one version for years.
+2. **Risk:** what does a user on an old version with a known hole put at
+   risk, and for whom?
+
+| Kind of program | Change / who is at risk | Update level | Peer level |
+|---|---|---|---|
+| Libraries; build, template and CI tools; anything whose output is data | Rare / the project, through its own lockfile | U0 | P0 |
+| Command-line tools people run by hand | Occasional / the user, mildly | U1 | P0 |
+| Clients of a service the project does not run | Occasional / the user; the service may stop accepting old clients | U1 | P1 if the service allows it |
+| Tools that operate a fast-changing external service (Slack, GitHub), often with a hub of their own | Frequent: new features and fixes follow the service / the user | U4, or at least U1 + U3 | P1 between hub and client; upgrade the hub first |
+| Daemons and servers, or anything listening on the network | The machine, and whoever connects to it | U2 + U4 | P1 |
+| **Cluster tools**: programs that let machines drive each other (agents, editors, browsers) over a hub or peer-to-peer | **Every member.** One member on a vulnerable version can be the way into the others | U4 | P3, with the minimum enforced by the hub |
+| Any of the above with an emergency | Same | U5, only with the U5 conditions above | P3 |
+
+For cluster tools the response to a vulnerability has three steps:
+1. Publish the fix.
+2. `npm deprecate` the affected range.
+3. Raise the hub's minimum version, so members on that range are refused
+   until they update.
+
+U4 then brings most members across without anyone acting.
+
+## Where the projects stand (2026-12-11)
+
+| Project | What it exposes | Update level now | Peer level now | Should be |
+|---|---|---|---|---|
+| agent-yes | Cluster: drives agents on other machines over WebRTC | U4 (1-hour check; `AGENT_YES_NO_UPDATE`) | P1 (`hello` with `v: 2`; an old host gets "ask it to upgrade") | U4, P3 enforced by its signalling server; versions in the host roster (P2) |
+| codehost | Cluster: VS Code, so a shell, over WebRTC | U4 at daemon launch only (`CODEHOST_NO_SELF_UPDATE`) | P0 (peer metadata carries no version) | U4 + U2 for running daemons; P1 to P3, minimum enforced by the room worker |
+| rechrome | Cluster: drives the owner's signed-in Chrome over WebRTC | U0 | P1 between CLI and extension (`protocolVersion` up to 2, otherwise the extension shows a version mismatch) | U4; P3 |
+| gh-live | Operates GitHub; a hub holding the webhook secret; events reach agents | U0 | P0: the hub reports its version at `/`, but the CLI does not compare it | U4 (at least U1 + U3); P1, upgrading the hub first |
+| slack-hub | Operates Slack; a relay the user deploys, and its clients (9 releases between December 1 and 11, 2026) | U0 | not assessed | U4 (at least U1 + U3); P1 between relay and client |
+| comfy-codesearch | Client of cs.comfy.org | U0 | n/a | U1 |
+| stdout2webstream | Serves its stdin over HTTP to whoever connects | U0 | n/a (plain HTTP readers) | U1, on stderr only |
+| cpu-wait, userbuild, intemp, globflow, my-version | Local only; used in scripts, CI and as libraries | U0 | n/a | U0, pinned by the projects that use them |
+
+The other projects in [projects.toml](../projects.toml) have not been
+assessed yet.
+
+## Sources
+
+- update-notifier readme: https://github.com/sindresorhus/update-notifier
+- update-informer readme: https://github.com/mgrachev/update-informer
+- GitHub CLI environment variables: https://cli.github.com/manual/gh_help_environment
+- Deno environment variables: https://docs.deno.com/runtime/reference/env_variables/
+- Claude Code setup and updates: https://code.claude.com/docs/en/setup
+- axoupdater, cargo-dist's updater (only for installs made by its own
+  installers, which keep an install receipt): https://github.com/axodotdev/axoupdater
+- npx: https://docs.npmjs.com/cli/v11/commands/npx
+- Renovate, dependency pinning: https://docs.renovatebot.com/dependency-pinning/
+- Kubernetes version skew policy: https://kubernetes.io/releases/version-skew-policy/
+- Tailscale `tailcfg.CapabilityVersion`: https://github.com/tailscale/tailscale/blob/main/tailcfg/tailcfg.go
+- `RTCDataChannel.protocol`: https://developer.mozilla.org/en-US/docs/Web/API/RTCDataChannel/protocol
