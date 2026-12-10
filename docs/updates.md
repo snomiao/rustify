@@ -298,7 +298,7 @@ U4 then brings most members across without anyone acting.
 ## Reference implementation
 
 [`templates/updates/`](../templates/updates/) holds one implementation of U1,
-U2, U3 and U4 that a project copies (template v1). Like every template here,
+U2, U3 and U4 that a project copies (template v2). Like every template here,
 the copy is the project's own: nothing refers back to rustify.
 
 | File | Copy to | What it does |
@@ -315,8 +315,13 @@ the copy is the project's own: nothing refers back to rustify.
   `updates.finish()` once the command's output is done.
   - A command handed back to the JavaScript never reaches `finish`; its
     `onStart` prints the notice instead.
-- **Long-running processes (U2):** call `watch(...)` in JavaScript or `poll(...)`
-  in Rust, and log each new notice.
+- **Long-running processes (U2):** call `watch({ …, onNotice })` in JavaScript,
+  or `poll(&config)` in Rust about once an hour, and log each new notice.
+  - Both follow the same schedule as every other run of the tool, and start
+    the check detached: the process never waits on the network or an install,
+    even at level `auto`.
+  - Both speak for the version the process runs, so once the package on disk
+    is newer they say it runs from the next start.
 
 **How it behaves:**
 - **Checks:**
@@ -329,6 +334,9 @@ the copy is the project's own: nothing refers back to rustify.
 - **Notices:**
   - At most once per check, on stderr, only when stderr is a terminal, after
     the command's output.
+  - Worked out when it is printed, from the state at that moment, so a notice
+    the run itself made stale (an `upgrade`, a finished background install)
+    is not shown.
   - Nothing for a copy that is not a global install: a project's
     dependency, npx, bunx or a checkout.
   - The notice names the exact command for the bun, npm or pnpm install it
@@ -337,6 +345,7 @@ the copy is the project's own: nothing refers back to rustify.
 - **`upgrade`:**
   - It leaves a copy that is not a global install alone, and says how to
     update it instead.
+  - `--help` prints its usage, and an option it does not know is refused (exit 2).
   - `--check` only reports; `--to` takes a version or a dist-tag and nothing
     else.
 - **Level `auto`:**
