@@ -1,4 +1,4 @@
-// rustify updates template v4: types for updates.mjs. Copy beside it as
+// rustify updates template v5: types for updates.mjs. Copy beside it as
 // `updates.d.mts` when the package's TypeScript imports updates.mjs.
 
 export type Level = "off" | "notify" | "auto";
@@ -62,7 +62,11 @@ export function spawnCheck(options: {
   env?: Env;
 }): void;
 
-/** Call once at start: starts a background check when one is due, prints the notice at exit. */
+/**
+ * Call once at start: starts a background check when one is due, prints the notice at exit.
+ * A process that may never exit normally (a server ended by a signal) calls `finish()` right
+ * after its startup output instead: the notice is shown then, once, and not again at exit.
+ */
 export function onStart(options: {
   pkg: string;
   tool: string;
@@ -70,7 +74,7 @@ export function onStart(options: {
   level?: Level;
   interval?: number;
   env?: Env;
-}): void;
+}): { finish(): void };
 
 /**
  * For long-running processes: every `every` ms (an hour) starts the check detached when one is

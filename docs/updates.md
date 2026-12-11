@@ -298,7 +298,7 @@ U4 then brings most members across without anyone acting.
 ## Reference implementation
 
 [`templates/updates/`](../templates/updates/) holds one implementation of U1,
-U2, U3 and U4 that a project copies (template v4). Like every template here,
+U2, U3 and U4 that a project copies (template v5). Like every template here,
 the copy is the project's own: nothing refers back to rustify.
 
 | File | Copy to | What it does |
@@ -319,6 +319,11 @@ the copy is the project's own: nothing refers back to rustify.
   `updates.finish()` once the command's output is done.
   - A command handed back to the JavaScript never reaches `finish`; its
     `onStart` prints the notice instead.
+- **A server that ends by a signal** (which skips exit hooks, so a notice left
+  for the end never shows): call `finish()` right after its startup line. In
+  Rust that is `updates.finish()`; in JavaScript, the `finish` that `onStart`
+  returns (template v5). The notice is shown then, once, and not again at
+  exit.
 - **Long-running processes (U2):** call `watch({ …, onNotice })` in JavaScript,
   or `poll(&config)` in Rust about once an hour, and log each new notice.
   - Both follow the same schedule as every other run of the tool, and start
@@ -395,7 +400,8 @@ halves are held to the same versions, levels and notice texts.
 ## Where the projects stand (2026-12-11)
 
 The levels chosen above are in place in these projects, each carrying the
-updates template v4 (`templates/updates/`) and its own peer-version code.
+updates template v4 or v5 (`templates/updates/`; v5 only adds the `finish`
+that `onStart` returns) and its own peer-version code.
 
 | Project | What it exposes, how fast it changes | Update level | Peer level | PRs |
 |---|---|---|---|---|
