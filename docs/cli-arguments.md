@@ -390,8 +390,10 @@ Adopted by the owner on 2026-12-09:
 
 Still open, for the owner:
 
-5. Unknown flags (section 3): approved per project. dotenvdotenc would be
-   the first.
+5. Unknown flags (section 3): approved per project. Approved so far:
+   dotenvdotenc (2026-12-10). Its move to `cli.json` with `args.ts` and
+   `args.rs` makes unknown flags usage errors (text from `cli.json`,
+   exit 4).
 6. The yargs projects: no change now. When one of them goes native (its
    JavaScript deleted), its help and errors must be answered natively. That
    means either recording yargs's text for every language and terminal
