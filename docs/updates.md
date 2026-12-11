@@ -298,7 +298,7 @@ U4 then brings most members across without anyone acting.
 ## Reference implementation
 
 [`templates/updates/`](../templates/updates/) holds one implementation of U1,
-U2, U3 and U4 that a project copies (template v2). Like every template here,
+U2, U3 and U4 that a project copies (template v3). Like every template here,
 the copy is the project's own: nothing refers back to rustify.
 
 | File | Copy to | What it does |
@@ -310,6 +310,10 @@ the copy is the project's own: nothing refers back to rustify.
 **Wiring it in:**
 - **JavaScript entry:** call `onStart({ pkg, tool, from: import.meta.url, level: "notify" })`
   first. The `upgrade` command calls `upgrade({ pkg, tool, current, root, args })`.
+- **Both sides:** skip the automatic check for the `upgrade` command itself
+  (`isUpgrade(args)` / `update_check::is_upgrade(&args)`, which read a leading
+  `--` as bun does). `upgrade` checks on its own, and its install must not
+  run beside one a background check would start.
 - **Rust `main`:** call `let updates = update_check::start(&config)` first.
   `upgrade` goes to `update_check::upgrade(&config, args)`. Call
   `updates.finish()` once the command's output is done.
@@ -331,6 +335,14 @@ the copy is the project's own: nothing refers back to rustify.
     whether this version is deprecated.
   - The native binary starts it with node, else bun, from `PATH`. With
     neither on `PATH` there is no check.
+  - The check and every install start in the state directory, with only the
+    variables they need (`childEnv`): the switches, where the cache and the
+    installs are, npm/bun/pnpm settings, proxies, and what a runtime needs to
+    start. A project's `.env`, which bun loads from the working directory, and
+    keys or tokens never reach them. A setting the shell itself exports, such
+    as `npm_config_registry`, still does.
+  - The native side reaps the background check, so a long-running process
+    keeps no zombie of it.
 - **Notices:**
   - At most once per check, on stderr, only when stderr is a terminal, after
     the command's output.
@@ -345,6 +357,9 @@ the copy is the project's own: nothing refers back to rustify.
 - **`upgrade`:**
   - It leaves a copy that is not a global install alone, and says how to
     update it instead.
+  - It waits for a background install of the same copy (the install lock)
+    rather than installing beside it, and says so when that install already
+    did the work.
   - `--help` prints its usage, and an option it does not know is refused (exit 2).
   - `--check` only reports; `--to` takes a version or a dist-tag and nothing
     else.
@@ -355,11 +370,14 @@ the copy is the project's own: nothing refers back to rustify.
     new version runs from the next start.
 - **Off switches:** `<TOOL>_UPDATES=off|notify|auto` picks the level. Updates
   are off when `<TOOL>_NO_UPDATE_NOTIFIER` or `NO_UPDATE_NOTIFIER` is set, in
-  CI, and when `NODE_ENV=test`.
+  CI, when `NODE_ENV=test`, and under sudo (`SUDO_USER` set), where root would
+  write into the user's cache.
 
-**State** lives in `<cache>/<tool>/update-check.txt` (`%LOCALAPPDATA%` on
-Windows, else `$XDG_CACHE_HOME` or `~/.cache`). It is `key=value` lines, so the
-Rust half needs no JSON parser:
+**State** lives in `<cache>/<tool>/update-check-<copyId>.txt` (`%LOCALAPPDATA%`
+on Windows, else `$XDG_CACHE_HOME` or `~/.cache`), one file per copy, so a
+project's copy never silences the global copy or shows it the wrong command.
+`copyId` is FNV-1a (32 bits, hex) of the copy's real path, the same in both
+halves. It is `key=value` lines, so the Rust half needs no JSON parser:
 
 | Key | What it records |
 |---|---|

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -66,6 +66,12 @@ test("the state file follows the platform", () => {
   assert.equal(u.stateFile("t", { HOME: "/home/u" }, "linux"), path.join("/home/u", ".cache", "t", "update-check.txt"));
   assert.equal(u.stateFile("t", { HOME: "/home/u", XDG_CACHE_HOME: "/c" }, "darwin"), path.join("/c", "t", "update-check.txt"));
   assert.equal(u.stateFile("t", { LOCALAPPDATA: "L" }, "win32"), path.join("L", "t", "update-check.txt"));
+  // v3: one state per copy, named by an id update_check.rs computes the same way.
+  assert.equal(u.copyId("/nonexistent-root/a/node_modules/t", "linux"), "99527abc");
+  assert.equal(
+    u.stateFile("t", { HOME: "/home/u" }, "linux", "/nonexistent-root/a/node_modules/t"),
+    path.join("/home/u", ".cache", "t", "update-check-99527abc.txt"),
+  );
 });
 
 test("state round-trips, and a check is due by the interval", () => {
@@ -172,7 +178,7 @@ test("check records latest, deprecation and the command for this copy", async ()
   assert.equal(state.deprecated, "please update");
   assert.equal(state.deprecatedVersion, "1.0.0");
   assert.equal(state.command, "bun add -g t@latest");
-  assert.deepEqual(u.readState(u.stateFile("t", envWith(cache))), state);
+  assert.deepEqual(u.readState(u.stateFile("t", envWith(cache), process.platform, bun)), state);
 
   const project = pkgAt(path.join(base, "proj", "node_modules", "t"));
   const other = await u.check({ pkg: "t", tool: "t2", current: "1.0.0", root: project, env: envWith(cache), now: 6000, fetchImpl });
@@ -253,7 +259,7 @@ test("`node updates.mjs check …` asks the registry named by npm_config_registr
     server.close();
   }
   assert.deepEqual(seen, ["/@s%2ft/latest", "/@s%2ft/1.0.0"]);
-  const state = u.readState(u.stateFile("t", envWith(cache)));
+  const state = u.readState(u.stateFile("t", envWith(cache), process.platform, bun));
   assert.equal(state.latest, "1.1.0");
   assert.equal(state.command, "bun add -g @s/t@latest");
 });
@@ -276,7 +282,7 @@ test("level auto installs a newer version with the manager that installed this c
     u.noticeFor({ tool: "t", current: "1.0.0", state }),
     "t 2.0.0 is installed; it runs from the next start (this is 1.0.0).\n(T_UPDATES=off turns these notices off.)",
   );
-  assert.equal(existsSync(`${u.stateFile("t", env)}.install-lock`), false, "the lock is released");
+  assert.equal(existsSync(`${u.stateFile("t", env, process.platform, bun)}.install-lock`), false, "the lock is released");
 
   // Not for a project's copy, and not without `auto`.
   const project = pkgAt(path.join(base, "proj", "node_modules", "t"));
@@ -329,7 +335,7 @@ test("v2: watch follows the shared schedule and speaks for the version the proce
   const cache = path.join(base, "cache");
   const env = envWith(cache);
   const bun = pkgAt(path.join(base, ".bun", "install", "global", "node_modules", "t"), "t", "1.0.0");
-  const file = u.stateFile("t", env);
+  const file = u.stateFile("t", env, process.platform, bun);
   const now = String(Date.now());
   u.writeState(file, { attempted: now, checked: now, latest: "2.0.0", command: "bun add -g t@latest" });
   const seen = [];
@@ -346,4 +352,94 @@ test("v2: watch follows the shared schedule and speaks for the version the proce
     stop();
   }
   assert.deepEqual(u.watch({ pkg: "t", tool: "t", from: bun, onNotice: () => assert.fail(), env: { ...env, CI: "true" } })(), undefined);
+});
+
+test("v3: levels off under sudo; isUpgrade reads `upgrade` as the JavaScript does", () => {
+  assert.equal(u.level("t", "auto", { SUDO_USER: "someone" }), "off");
+  assert.equal(u.isUpgrade(["upgrade"]), true);
+  assert.equal(u.isUpgrade(["UPGRADE", "--check"]), true);
+  assert.equal(u.isUpgrade(["--", "upgrade"]), true);
+  assert.equal(u.isUpgrade(["--", "--", "upgrade"]), false);
+  assert.equal(u.isUpgrade(["status", "upgrade"]), false);
+  assert.equal(u.isUpgrade([]), false);
+});
+
+test("v3: only the listed variables reach the check and the package manager", () => {
+  for (const name of ["PATH", "path", "HOME", "npm_config_registry", "NPM_CONFIG_USERCONFIG", "HTTPS_PROXY", "XDG_CACHE_HOME", "SLACK_HUB_UPDATES", "T_NO_UPDATE_NOTIFIER", "BUN_INSTALL", "PNPM_HOME", "CI"]) {
+    assert.equal(u.passes(name), true, name);
+  }
+  for (const name of ["DOTENV_PRIVATE_KEY", "SLACK_TOKEN", "GITHUB_TOKEN", "AWS_SECRET_ACCESS_KEY", "DATABASE_URL", "NODE_OPTIONS", "BUN_OPTIONS"]) {
+    assert.equal(u.passes(name), false, name);
+  }
+  assert.deepEqual(u.childEnv({ PATH: "/bin", SECRET: "x", npm_config_registry: "r", gone: undefined }), { PATH: "/bin", npm_config_registry: "r" });
+});
+
+test("v3: the background check starts in the state directory with only the listed variables", async () => {
+  const base = tmp();
+  const cache = path.join(base, "cache");
+  const bun = pkgAt(path.join(base, ".bun", "install", "global", "node_modules", "t"));
+  const out = path.join(base, "seen.json");
+  // Stands in for updates.mjs: records where it started and what it got.
+  const probe = path.join(base, "probe.mjs");
+  writeFileSync(probe, `import { writeFileSync } from "node:fs";\nwriteFileSync(${JSON.stringify(out)}, JSON.stringify({ cwd: process.cwd(), keys: Object.keys(process.env) }));\n`);
+  const env = { ...envWith(cache), PATH: process.env.PATH ?? "", SECRET_TOKEN: "do-not-pass", T_UPDATES: "notify" };
+  u.spawnCheck({ runtime: process.execPath, script: probe, pkg: "t", tool: "t", current: "1.0.0", root: bun, env });
+  for (let i = 0; i < 100 && !existsSync(out); i++) await new Promise((r) => setTimeout(r, 50));
+  const seen = JSON.parse(readFileSync(out, "utf8"));
+  assert.equal(realpathSync(seen.cwd), realpathSync(path.dirname(u.stateFile("t", env, process.platform, bun))));
+  assert.equal(seen.keys.includes("SECRET_TOKEN"), false);
+  assert.equal(seen.keys.includes("T_UPDATES"), true);
+  // A runtime that does not exist ends nothing: the spawn error is caught.
+  u.spawnCheck({ runtime: path.join(base, "no-such-runtime"), script: probe, pkg: "t", tool: "t", current: "1.0.0", root: bun, env });
+  await new Promise((r) => setTimeout(r, 100));
+});
+
+test("v3: each copy keeps its own state", async () => {
+  const base = tmp();
+  const cache = path.join(base, "cache");
+  const env = envWith(cache);
+  const bun = pkgAt(path.join(base, ".bun", "install", "global", "node_modules", "t"));
+  const project = pkgAt(path.join(base, "proj", "node_modules", "t"));
+  const fetchImpl = fakeFetch({ "/t/latest": { version: "2.0.0" }, "/t/1.0.0": { version: "1.0.0" } });
+  await u.check({ pkg: "t", tool: "t", current: "1.0.0", root: bun, env, now: 1000, fetchImpl });
+  await u.check({ pkg: "t", tool: "t", current: "1.0.0", root: project, env, now: 2000, fetchImpl });
+  assert.equal(u.readState(u.stateFile("t", env, process.platform, bun)).command, "bun add -g t@latest", "the project's check does not silence the global copy");
+  assert.equal(u.readState(u.stateFile("t", env, process.platform, project)).command, "");
+});
+
+test("v3: upgrade waits for a background install that holds the lock", { skip: win && "a fake bun.cmd is not worth it" }, async () => {
+  const base = tmp();
+  const cache = path.join(base, "cache");
+  const bin = path.join(base, "bin");
+  mkdirSync(bin);
+  const log = path.join(base, "bun-args");
+  writeFileSync(path.join(bin, "bun"), `#!/bin/sh\necho "$@" >> "${log}"\n`);
+  chmodSync(path.join(bin, "bun"), 0o755);
+  const bun = pkgAt(path.join(base, ".bun", "install", "global", "node_modules", "t"));
+  const env = envWith(cache, { PATH: bin });
+  const fetchImpl = fakeFetch({ "/t/latest": { version: "2.0.0" }, "/t/1.0.0": { version: "1.0.0" } });
+  const file = u.stateFile("t", env, process.platform, bun);
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(`${file}.install-lock`, "");
+  const sink = () => ({ lines: [], write(s) { this.lines.push(s); } });
+  // The "background install" finishes after 200 ms, having installed 2.0.0.
+  setTimeout(() => {
+    writeFileSync(path.join(bun, "package.json"), JSON.stringify({ name: "t", version: "2.0.0", bin: { t: "rustify/t" } }));
+    unlinkSync(`${file}.install-lock`);
+  }, 200);
+  const out = sink();
+  const err = sink();
+  const code = await u.upgrade({ pkg: "t", tool: "t", current: "1.0.0", root: bun, args: [], env, out, err, fetchImpl, lockWait: 5000 });
+  assert.equal(code, 0);
+  assert.match(err.lines.join(""), /waiting for it/);
+  assert.equal(out.lines.join(""), "t 2.0.0 is installed; it runs from the next start.\n");
+  assert.equal(existsSync(log), false, "no second install");
+
+  // Still held after the wait: no install beside it.
+  writeFileSync(`${file}.install-lock`, "");
+  const err2 = sink();
+  const code2 = await u.upgrade({ pkg: "t", tool: "t", current: "2.0.0", root: bun, args: ["--to", "3.0.0"], env, out: sink(), err: err2, fetchImpl, lockWait: 100 });
+  assert.equal(code2, 1);
+  assert.match(err2.lines.join(""), /still running/);
+  assert.equal(existsSync(log), false);
 });
