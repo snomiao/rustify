@@ -285,3 +285,65 @@ test("level auto installs a newer version with the manager that installed this c
   await u.check({ pkg: "t", tool: "t4", current: "1.0.0", root: bun, auto: false, env, now: 9600, fetchImpl });
   assert.equal(readFileSync(log, "utf8"), "", "nothing installed");
 });
+
+test("v2: `upgrade --help` prints usage and upgrades nothing; unknown options are refused", async () => {
+  const base = tmp();
+  const bun = pkgAt(path.join(base, ".bun", "install", "global", "node_modules", "t"));
+  const never = async () => {
+    throw new Error("the registry must not be asked");
+  };
+  const sink = () => {
+    const lines = [];
+    return { lines, write: (s) => lines.push(s) };
+  };
+  for (const flag of ["--help", "-h"]) {
+    const out = sink();
+    const code = await u.upgrade({ pkg: "t", tool: "t", current: "1.0.0", root: bun, args: [flag], env: envWith(path.join(base, "c")), out, err: sink(), fetchImpl: never });
+    assert.equal(code, 0);
+    assert.match(out.lines.join(""), /^usage: t upgrade \[--check\] \[--to <version or dist-tag>\]/);
+  }
+  const err = sink();
+  const code = await u.upgrade({ pkg: "t", tool: "t", current: "1.0.0", root: bun, args: ["--bogus"], env: envWith(path.join(base, "c")), out: sink(), err, fetchImpl: never });
+  assert.equal(code, 2);
+  assert.match(err.lines.join(""), /unknown option --bogus/);
+});
+
+test("v2: level auto does not reinstall a version that is already on disk", { skip: win && "a fake bun.cmd is not worth it" }, async () => {
+  const base = tmp();
+  const bin = path.join(base, "bin");
+  mkdirSync(bin);
+  const log = path.join(base, "bun-args");
+  writeFileSync(log, "");
+  writeFileSync(path.join(bin, "bun"), `#!/bin/sh\necho "$@" > "${log}"\n`);
+  chmodSync(path.join(bin, "bun"), 0o755);
+  // The package on disk is 2.0.0 already (installed by hand); the process still runs 1.0.0.
+  const bun = pkgAt(path.join(base, ".bun", "install", "global", "node_modules", "t"), "t", "2.0.0");
+  const fetchImpl = fakeFetch({ "/t/latest": { version: "2.0.0" }, "/t/1.0.0": { version: "1.0.0" } });
+  const env = envWith(path.join(base, "cache"), { PATH: bin });
+  await u.check({ pkg: "t", tool: "t", current: "1.0.0", root: bun, auto: true, env, now: 1000, fetchImpl });
+  assert.equal(readFileSync(log, "utf8"), "", "nothing installed");
+});
+
+test("v2: watch follows the shared schedule and speaks for the version the process runs", async () => {
+  const base = tmp();
+  const cache = path.join(base, "cache");
+  const env = envWith(cache);
+  const bun = pkgAt(path.join(base, ".bun", "install", "global", "node_modules", "t"), "t", "1.0.0");
+  const file = u.stateFile("t", env);
+  const now = String(Date.now());
+  u.writeState(file, { attempted: now, checked: now, latest: "2.0.0", command: "bun add -g t@latest" });
+  const seen = [];
+  const stop = u.watch({ pkg: "t", tool: "t", from: bun, level: "auto", every: 20, onNotice: (t) => seen.push(t), env });
+  try {
+    assert.equal(seen[0], "t 2.0.0 is available (this is 1.0.0). Update: bun add -g t@latest\n(T_UPDATES=off turns these notices off.)");
+    // The package is replaced in place; the process keeps running 1.0.0.
+    writeFileSync(path.join(bun, "package.json"), JSON.stringify({ name: "t", version: "2.0.0", bin: { t: "rustify/t" } }));
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(seen.length, 2, "each new notice once");
+    assert.equal(seen[1], "t 2.0.0 is installed; it runs from the next start (this is 1.0.0).\n(T_UPDATES=off turns these notices off.)");
+    assert.equal(u.readState(file).attempted, now, "not due, so no check was started");
+  } finally {
+    stop();
+  }
+  assert.deepEqual(u.watch({ pkg: "t", tool: "t", from: bun, onNotice: () => assert.fail(), env: { ...env, CI: "true" } })(), undefined);
+});
