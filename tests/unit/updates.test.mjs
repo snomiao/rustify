@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -451,4 +451,47 @@ test("v4: on Windows a short (8.3) name and its long form are one copy", { skip:
   const short = execFileSync("cmd", ["/c", `for %I in ("${dir}") do @echo %~sI`], { encoding: "utf8", windowsVerbatimArguments: true }).trim();
   if (!short || short.toLowerCase() === dir.toLowerCase()) return; // 8.3 names are off on this volume
   assert.equal(u.copyId(short, "win32"), u.copyId(dir, "win32"), `${short} vs ${dir}`);
+});
+
+test("v5: onStart returns finish, which shows the notice then, once, and not again at exit", () => {
+  const base = tmp();
+  const env = envWith(path.join(base, "cache"));
+  const bun = pkgAt(path.join(base, ".bun", "install", "global", "node_modules", "t"), "t", "1.0.0");
+  const file = u.stateFile("t", env, process.platform, bun);
+  let checked = Date.now();
+  // A check that just found 2.0.0, so none is due and the notice is.
+  const found = () => {
+    checked += 1000;
+    u.writeState(file, { attempted: String(checked), checked: String(checked), latest: "2.0.0", command: "bun add -g t@latest" });
+  };
+  const notice = "t 2.0.0 is available (this is 1.0.0). Update: bun add -g t@latest\n(T_UPDATES=off turns these notices off.)\n";
+  // A child stands in for the server: stderr counts as a terminal, and goes
+  // to a file, which takes even what is written at exit.
+  const run = (finish) => {
+    const child = path.join(base, `child-${finish}.mjs`);
+    writeFileSync(child, [
+      `import { onStart } from ${JSON.stringify(pathToFileURL(script).href)};`,
+      `Object.defineProperty(process.stderr, "isTTY", { value: true });`,
+      `const hooks = process.listenerCount("exit");`,
+      `const updates = onStart({ pkg: "t", tool: "t", from: ${JSON.stringify(bun)}, env: ${JSON.stringify(env)} });`,
+      `process.stdout.write("serving\\n");`,
+      finish ? `updates.finish(); updates.finish(); process.stdout.write("exit hooks added: " + (process.listenerCount("exit") - hooks) + "\\n");` : "",
+    ].join("\n"));
+    const errFile = path.join(base, `err-${finish}-${checked}.txt`);
+    const fd = openSync(errFile, "w");
+    try {
+      const out = execFileSync(process.execPath, [child], { stdio: ["ignore", "pipe", fd], encoding: "utf8" });
+      return { out, err: readFileSync(errFile, "utf8") };
+    } finally {
+      closeSync(fd);
+    }
+  };
+  found();
+  assert.deepEqual(run(true), { out: "serving\nexit hooks added: 0\n", err: notice }, "shown by finish, and its exit hook removed");
+  assert.deepEqual(run(true), { out: "serving\nexit hooks added: 0\n", err: "" }, "once per check");
+  found();
+  assert.deepEqual(run(false), { out: "serving\n", err: notice }, "without finish, at exit as in v4");
+  // Updates off, or not a global install: finish is there and does nothing.
+  assert.doesNotThrow(() => u.onStart({ pkg: "t", tool: "t", from: bun, env: { ...env, CI: "true" } }).finish());
+  assert.doesNotThrow(() => u.onStart({ pkg: "t", tool: "t", from: pkgAt(path.join(base, "repo")), env }).finish());
 });
