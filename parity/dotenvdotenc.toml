@@ -323,6 +323,13 @@ ts = "dede.ts:536 confirm"
 note = "With a terminal on standard input and without -y, `enc` goes back to the JavaScript before it starts, so the plain interactive `dede enc` is not faster yet. rs/tty-compat.py holds that line: five scenes type an answer at the prompt and compare output and commits. Reading the answer is one read of up to 64 bytes from the terminal; it was left out because a wrong byte here commits."
 
 [[feature]]
+name = "prune [--dry-run] [file|glob…]"
+status = "missing"
+ts = "dede.ts prune"
+rs = "rs/src/cli.rs"
+note = "Added by snomiao/dotenvdotenc#13. The binary hands `prune` back to dede.ts on purpose (rs/src/cli.rs: `Some(\"prune\") => return Err(Stop::HandBack)`), so that only one implementation decides what is safe to delete. Its 43 parity cases are marked `back:`. Stays `missing` until the owner wants it native."
+
+[[feature]]
 name = "guard [--all]"
 status = "verified"
 ts = "dede.ts:706 guard; dede.ts:653 guardList; dede.ts:682 unencryptedEdits"
