@@ -298,7 +298,7 @@ U4 then brings most members across without anyone acting.
 ## Reference implementation
 
 [`templates/updates/`](../templates/updates/) holds one implementation of U1,
-U2, U3 and U4 that a project copies (template v3). Like every template here,
+U2, U3 and U4 that a project copies (template v4). Like every template here,
 the copy is the project's own: nothing refers back to rustify.
 
 | File | Copy to | What it does |
@@ -377,7 +377,7 @@ the copy is the project's own: nothing refers back to rustify.
 on Windows, else `$XDG_CACHE_HOME` or `~/.cache`), one file per copy, so a
 project's copy never silences the global copy or shows it the wrong command.
 `copyId` is FNV-1a (32 bits, hex) of the copy's real path, the same in both
-halves. It is `key=value` lines, so the Rust half needs no JSON parser:
+halves (on Windows the long path, with 8.3 short names expanded). It is `key=value` lines, so the Rust half needs no JSON parser:
 
 | Key | What it records |
 |---|---|

@@ -3,7 +3,7 @@
 // own tests, run through tests/e2e/toy.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createServer } from "node:http";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -442,4 +442,13 @@ test("v3: upgrade waits for a background install that holds the lock", { skip: w
   assert.equal(code2, 1);
   assert.match(err2.lines.join(""), /still running/);
   assert.equal(existsSync(log), false);
+});
+
+test("v4: on Windows a short (8.3) name and its long form are one copy", { skip: !win && "Windows only" }, () => {
+  const dir = path.join(tmp(), "a-long-directory-name-for-the-short-form");
+  mkdirSync(dir);
+  // Verbatim: cmd reads its line itself, not by the quoting rules Node follows.
+  const short = execFileSync("cmd", ["/c", `for %I in ("${dir}") do @echo %~sI`], { encoding: "utf8", windowsVerbatimArguments: true }).trim();
+  if (!short || short.toLowerCase() === dir.toLowerCase()) return; // 8.3 names are off on this volume
+  assert.equal(u.copyId(short, "win32"), u.copyId(dir, "win32"), `${short} vs ${dir}`);
 });
