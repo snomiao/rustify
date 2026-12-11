@@ -392,26 +392,33 @@ The template's own tests are `tests/unit/updates.test.mjs` for the JavaScript,
 and the tests inside `update_check.rs`, which `tests/e2e/toy` compiles. Both
 halves are held to the same versions, levels and notice texts.
 
-## Where the projects stand, and the levels chosen (2026-12-11)
+## Where the projects stand (2026-12-11)
 
-| Project | What it exposes, how fast it changes | Now | Chosen |
-|---|---|---|---|
-| agent-yes | Cluster: drives agents on other machines over WebRTC | U4 (1-hour check; `AGENT_YES_NO_UPDATE`).<br>P1: `hello` with `v: 2`; an old host gets "ask it to upgrade".<br>P3 for the protocol: a room refuses a member on another protocol version than the one that opened it ("protocol mismatch"). | Keep U4.<br>P2: versions in the host roster.<br>P3 by version: a minimum the signalling worker enforces, off until raised. |
-| codehost | Cluster: VS Code, so a shell, over WebRTC | U4, but only when the daemon launches (`CODEHOST_NO_SELF_UPDATE`). P0: peer metadata carries no version. | U4, plus U2 for running daemons.<br>P1: versions in the peer metadata.<br>P2: shown in the web UI.<br>P3: a minimum the room worker enforces, off until raised. |
-| rechrome | Cluster: drives the owner's signed-in Chrome over WebRTC; 48 releases in 60 days | U0. P1 between CLI and extension (`protocolVersion` up to 2, otherwise the extension shows a version mismatch). | U4, plus U2 for the daemon.<br>P2: versions in the machines list.<br>P3 next. |
-| slack-hub | Operates Slack; a relay the user deploys, and its clients (9 releases between December 1 and 11, 2026) | U0 | U4 for global installs, with U3.<br>P1 between relay and client. |
-| gh-live | Operates GitHub; a hub holding the webhook secret; events reach agents | U0. P0: the hub reports its version at `/`, but the CLI does not compare it. | U1 + U3, from its first npm release under the new name.<br>P1: the CLI compares the hub's version; upgrade the hub first. |
-| winrpc | A Windows RPC server that runs AHK and PowerShell for other machines | U0 | U2 + U3.<br>P1: the server reports its version and the client compares it. |
-| fbi-proxy | An HTTPS gateway in front of local services | U0 | U2 + U3: a notice in its log while it runs.<br>No automatic install, because it fronts other services. |
-| Comfy-AI | A WebSocket PTY bridge between agents and the in-browser panel | U0 | U1 + U3.<br>P1 between server and extension. |
-| onenote-cli | Operates OneNote | U0 | U1 + U3 |
-| qqdocs | Operates Tencent Docs; also a library | U0 | U1 + U3; silent for a project's copy |
-| dotenvdotenc | Keeps `.env` files and their encrypted twins in sync | U0 | U1 + U3 |
-| comfy-codesearch | Client of cs.comfy.org | U0 | U1 + U3, once its Rust release (snomiao/comfy-codesearch-cli#2) is merged |
-| stdout2webstream | Serves its stdin over HTTP to whoever connects | U0 | U1 on stderr, once snomiao/stdout2webstream#1 is merged |
-| otoji | A library and a web app whose peers are the same web page | U0. P1: its signalling blobs carry `v: 1`. | U0; P1 as it is |
-| wtx | A PTY WebSocket server used as a library | U0 | U0 |
-| cpu-wait, userbuild, intemp, globflow, my-version | Local only; used in scripts, CI and as libraries | U0 | U0, pinned by the projects that use them |
+The levels chosen above are in place in these projects, each carrying the
+updates template v4 (`templates/updates/`) and its own peer-version code.
+
+| Project | What it exposes, how fast it changes | Update level | Peer level | PRs |
+|---|---|---|---|---|
+| agent-yes | Cluster: drives agents on other machines over WebRTC | U4, its own (1-hour check; `AGENT_YES_NO_UPDATE`) | P1: `ver` in every hello.<br>P2: versions in the host roster, the console and `ay ls --hosts`.<br>P3: the protocol is pinned per room; `MIN_AY_VERSION` on the signalling Worker refuses older members, off until set. | snomiao/agent-yes#687 |
+| codehost | Cluster: VS Code, so a shell, over WebRTC | U4 + U2: the daemon checks hourly and installs detached, and never restarts itself while serving | P1: `version` and `protocol` in the peer metadata.<br>P2: codehost.dev shows them.<br>P3: `MIN_DAEMON_VERSION` on the room worker, off until set. | snomiao/codehost#14, #15, #16, #17 |
+| rechrome | Cluster: drives the owner's signed-in Chrome over WebRTC | U4 + U2: the daemon's `watch` | P1 on every connection: CLI and daemon, client daemon, bridge, and the WebRTC hello and confirm frame.<br>P2: `rech status`, `rech session ls`, `rech share devices`, the settings UI, the invite page.<br>P3: `rech signal serve --min-version` and the Worker's `MIN_VERSION`, off until set. | snomiao/rechrome#170, #174, #175, #176 |
+| slack-hub | Operates Slack; a relay the user deploys, and its clients | U4, with U3 | P1: the relay's `/health` and first stream message carry its version and protocol; clients send theirs.<br>P2: `slack relay health`. | snomiao/slack-hub#146, #147, #148, #149 |
+| winrpc | A Windows RPC server that runs AHK and PowerShell for other machines | U2 + U3: notices in the server log and the tray tooltip | P1: version headers, to authenticated callers only.<br>P2: the tray. | snomiao/winrpc#8, #9, #10 (merged; its release is dispatched by hand) |
+| fbi-proxy | An HTTPS gateway in front of local services | U2 + U3: `[update]` lines in the proxy's log; no automatic install; off under sudo | — | snomiao/fbi-proxy#15, #16 |
+| Comfy-AI | A WebSocket bridge between agents and the in-browser panel | U1 + U3 | P1: the daemon answers a tab hello that names its version.<br>P2: `comfy-ai list`.<br>ComfyUI's own panel, in another repo, still has to send its version. | snomiao/Comfy-AI#5, #6, #7 |
+| onenote-cli | Operates OneNote | U1 + U3 | — | snomiao/onenote-cli#9, #10 |
+| qqdocs | Operates Tencent Docs; also a library | U1 + U3; silent for a project's copy | — | snomiao/qqdocs#7, #8 |
+| dotenvdotenc | Keeps `.env` files and their encrypted twins in sync | U1 + U3 | — | snomiao/dotenvdotenc#11, #12 |
+| gh-live | Operates GitHub; a hub holding the webhook secret | U0 for now; U1 + U3 chosen | P0 for now; P1 chosen (the CLI compares the hub's version; upgrade the hub first) | after its first npm release, snomiao/gh-live#2 |
+| comfy-codesearch | Client of cs.comfy.org | U0 for now; U1 + U3 chosen | — | after snomiao/comfy-codesearch-cli#2 |
+| stdout2webstream | Serves its stdin over HTTP to whoever connects | U0 for now; U1 on stderr chosen | — | after snomiao/stdout2webstream#1 |
+| otoji | A library and a web app whose peers are the same web page | U0 | P1: its signalling blobs carry `v: 1` | as chosen |
+| wtx | A PTY WebSocket server used as a library | U0 | — | as chosen |
+| cpu-wait, userbuild, intemp, globflow, my-version | Local only; used in scripts, CI and as libraries | U0, pinned by the projects that use them | — | as chosen |
+
+Every minimum-version gate above is off until it is set. After a security
+fix, raise it as "Choosing levels" describes: publish the fix, `npm
+deprecate` the affected range, then set the minimum on the hub.
 
 These have no level because they have no npm package of their own, or no
 more work goes into them:
