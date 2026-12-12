@@ -4,6 +4,40 @@ What each native release through the pipeline showed about the pipeline
 itself. A project's own state is on its page; this is for whoever changes
 `templates/`, the workflows, or releases the next project.
 
+## 2026-12-11 to 12: rechrome 1.61.0, otoji 0.2.1, wtx 0.4.0, agent-yes 1.327.1
+
+- **npm's signing service failed mid-publish.** rechrome 1.61.0 and otoji
+  0.2.1 each stopped with `TLOG_CREATE_ENTRY_ERROR (500) unexpected result
+  from transparency log` after some platform packages were out and before
+  the main package. `latest` stayed on the old version, so users saw
+  nothing. "Re-run failed jobs" finished both: the publish step skips
+  versions already on the registry, and verify ran afterwards. Nothing in
+  the pipeline needed to change.
+- **Provenance named the wrong commit in agent-yes.** Its own release.yml
+  built and packed the tag but published from the push run on main, whose
+  commit is the one before semantic-release's release commit. Fixed in
+  snomiao/agent-yes#700: publishing runs from a dispatch on the tag and
+  refuses when `GITHUB_SHA` is not the packed commit. 1.327.1 and 1.328.0
+  attest their tags' commits. rustify's own workflow already checks out one
+  `github.sha` for build and pack.
+- **A project's verify keeps its own copy of the smoke lines.** wtx 0.3.5
+  published correctly but failed verify, because `release.yml` still held
+  `wtx --version` to the old failure after `rust-npm-release.yml` was
+  updated (fixed in snomiao/wtx#11). Keep the two copies in one change.
+- **A parity driver that counts silence on a timer misses answers on a busy
+  runner.** wtx 0.4.0's first release failed one case on darwin-x64: node
+  ran its expired 500 ms timer before reading the 431 already in its
+  socket. Fixed in the driver (snomiao/wtx#12): it reads pending input
+  before it counts silence, and waits up to 5 s for a first byte.
+- **Windows arm64 builds natively on `windows-11-arm`.** agent-yes 1.325.0
+  and otoji 0.2.1 build there rather than cross-compiling, so the build's
+  Windows tests run on the platform; otoji's check also confirms each
+  binary's machine type. otoji's restored rust-cache had kept an empty
+  `target/sherpa-onnx-prebuilt`, which broke every cached build until the
+  workflow removed it after the restore.
+- **winrpc** now has an MIT LICENSE (snomiao/winrpc#11), so the warning
+  above goes once it releases again.
+
 ## 2026-12-12: platform packages carried no license notices (fixed in #104)
 
 A review on 2026-12-11 found that the platform packages carried no notices of
