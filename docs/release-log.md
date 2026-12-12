@@ -4,6 +4,17 @@ What each native release through the pipeline showed about the pipeline
 itself. A project's own state is on its page; this is for whoever changes
 `templates/`, the workflows, or releases the next project.
 
+## 2026-12-12: platform packages carried no license notices (fixed in #104)
+
+A review on 2026-12-11 found that the platform packages carried no notices of
+the crates compiled into their binaries. Some had no LICENSE of the project
+either: otoji 0.2.0 keeps `cli/package.json` and its LICENSE at the root, and
+winrpc has no license file. Every platform package now gets the project's
+LICENSE and a THIRD-PARTY-NOTICES file, and the main package gets the LICENSE
+where npm shipped none (see "Licenses and notices" in
+[npm-distribution.md](npm-distribution.md)). A project only needs to release
+again. winrpc should add a LICENSE first; until it does, its pack job warns.
+
 ## 2026-12-10: published packages had lost the executable bit (fixed in #91)
 
 `rech open` on macOS failed with `EACCES: permission denied, posix_spawn
