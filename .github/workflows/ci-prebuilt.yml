@@ -47,3 +47,24 @@ jobs:
       package: tests/e2e/toy-subset/package.json
       parity: |
         "$RUSTIFY_BIN_DIR/toy" --version | grep -q "version=0.0.0"
+
+  # The project's own build brought no THIRD-PARTY-NOTICES: the pack job
+  # wrote it from the crate, for the one platform the project ships.
+  notices:
+    name: the pack job writes the notices of prebuilt binaries
+    needs: pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist
+      - name: LICENSE and THIRD-PARTY-NOTICES in the linux-x64 package
+        run: |
+          test "$(node -p 'JSON.stringify(require("./npm-dist/linux-x64/package.json").files)')" = '["bin","LICENSE","THIRD-PARTY-NOTICES"]'
+          cmp LICENSE npm-dist/linux-x64/LICENSE
+          tr '\n' ' ' < npm-dist/linux-x64/THIRD-PARTY-NOTICES | grep -q "Third-party software in toy, built for x86_64-unknown-linux-musl\."
+          grep -q "^cfg-if 1\." npm-dist/linux-x64/THIRD-PARTY-NOTICES
+          ! grep -q "scopeguard" npm-dist/linux-x64/THIRD-PARTY-NOTICES

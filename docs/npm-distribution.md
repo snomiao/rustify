@@ -1235,6 +1235,58 @@ them. The smoke test skips a platform the project does not ship.
 whose CI was green. The workflows check out the packer and the smoke test at
 the very commit they were loaded from, so a project never mixes versions.
 
+### Licenses and notices
+
+Most crates a binary is built from are under MIT, Apache-2.0, BSD or a
+similar license, and these ask that their notices go with the binary. Until
+2026-12-12 the platform packages carried none of them, and some carried no
+LICENSE of the project either (otoji 0.2.0, winrpc).
+
+- **The project's LICENSE** goes into every platform package. It also goes
+  into the main package, unless npm ships one there already. The packer
+  takes the license files (LICENSE, LICENSE-MIT and LICENSE-APACHE, COPYING,
+  a LICENSES/ directory, and a NOTICE beside them) from the first place that
+  has a license:
+  1. the package's directory;
+  2. the crate's directory, or the file its `license-file` names;
+  3. each directory above the package's, up to the repository's root.
+
+  otoji keeps `cli/package.json` and its LICENSE at the root, which is why
+  0.2.0 shipped none. A project with no license file at all (winrpc) gets a
+  warning in the pack job, and its packages go out without one. The packer
+  does not make a license up.
+- **THIRD-PARTY-NOTICES** goes into every platform package. The build job
+  writes it for each target after the build, with
+  `templates/npm/notices.mjs`.
+  - **The crates.** `cargo metadata --filter-platform <triple>` is run on the
+    checkout and Cargo.lock the build used, with the default features. The
+    list is every crate the binaries depend on for that target. Build-time
+    crates (build scripts, procedural macros) are in it. Dev-dependencies and
+    the workspace's own crates are not.
+  - **For each crate:** the license its Cargo.toml declares, and the license
+    texts found in its source. Those are LICENSE\*, COPYING\*, NOTICE\*, a
+    LICENSES/ directory and the file `license-file` names. A text that
+    several crates share is printed once. A crate with no text in its source
+    is named as such, with its declared license.
+  - **Downloads.** Linux and macOS are built in a container, so cargo on the
+    runner downloads the crates' sources once more. It uses the toolchain
+    `stable`, not one the project pins. Windows has the sources from its
+    build.
+- **prebuilt:** a THIRD-PARTY-NOTICES file beside the binaries in a
+  `native-<key>` artifact is used as it is. Without one, the pack job writes
+  it on Linux from the manifest's crate, with the default features. A build
+  with other features, or with binaries from other crates, should bring its
+  own.
+- **Nothing here fails a build.** Where the file cannot be written, the pack
+  job warns, and the package goes out without it.
+- **Not covered.** The Rust standard library is not listed; the file says
+  so. Nor are C libraries linked from outside the crates: musl in the Linux
+  builds, or a library a build script downloads.
+
+Measured on agent-yes's crate on 2026-12-12: 389 crates for linux-x64, 740 KB
+of notices (66 KB gzipped). 7 of the crates have no license text in their
+published source.
+
 ## What is and is not verified
 
 Verified by this repo's CI, on GitHub-hosted runners for all six platforms,
@@ -1302,6 +1354,11 @@ macOS arm64 and Windows x64, in the `pnpm-versions` job):
 - a ported command that panics before printing, also in a worker thread, is
   handed back without a word
 - a package without a `files` list ships without its crate (ci-extras)
+- every platform package carries the project's LICENSE and the
+  THIRD-PARTY-NOTICES its build job wrote for its target, and npm puts both
+  into the tarball (ci's `licenses` job; on Windows the crates' sources come
+  from the build, elsewhere cargo fetches them again). For prebuilt binaries
+  the pack job writes the file (ci-prebuilt)
 
 The hand-back helper's own unit tests (`attempt` and the panic hook) also run
 on macOS and Windows, in ci.yml's `unit` job. The parity job runs on all six

@@ -25,8 +25,11 @@ const exe = process.platform === "win32" ? ".exe" : "";
 
 // A project with its JavaScript in src/ and a crate in rs/, packed with the
 // given package.json fields and arguments. Returns the files of the main
-// package, relative and with forward slashes, and what the packer printed.
-function packed({ fields = {}, args = [], extraFiles = {} } = {}) {
+// package, relative and with forward slashes, and what the packer printed;
+// and of the platform package for this machine, its package.json, its files,
+// and with `tarball`, what npm puts into its tarball. A file named "../x"
+// lies beside the project (where "../.git/HEAD" makes a repository's root).
+function packed({ fields = {}, args = [], extraFiles = {}, env = {}, tarball = false } = {}) {
   const work = fs.mkdtempSync(path.join(os.tmpdir(), "rustify-unit-pack-"));
   try {
     const project = path.join(work, "project");
@@ -58,18 +61,41 @@ function packed({ fields = {}, args = [], extraFiles = {} } = {}) {
     const log = execFileSync(
       process.execPath,
       [PACK, "pack", "--artifacts", path.join(work, "artifacts"), "--out", out, "--allow-missing", ...args],
-      { cwd: project, encoding: "utf8" },
+      // Warnings are annotations under GitHub Actions; a test says which it wants.
+      { cwd: project, encoding: "utf8", env: { ...process.env, GITHUB_ACTIONS: "", ...env } },
     );
+    const filesOf = (dir) =>
+      fs
+        .readdirSync(dir, { recursive: true })
+        .map((file) => String(file).split(path.sep).join("/"))
+        .filter((file) => fs.statSync(path.join(dir, file)).isFile())
+        .sort();
+    // What a test reads of a package, read now: the directory goes below.
+    const reader = (dir) => {
+      const texts = Object.fromEntries(filesOf(dir).filter((file) => !file.startsWith("bin/")).map((file) => [file, fs.readFileSync(path.join(dir, file), "utf8")]));
+      return (file) => texts[file];
+    };
     const main = path.join(out, "main");
-    const list = fs
-      .readdirSync(main, { recursive: true })
-      .map((file) => String(file).split(path.sep).join("/"))
-      .filter((file) => fs.statSync(path.join(main, file)).isFile())
-      .sort();
-    return { list, log, manifest: JSON.parse(fs.readFileSync(path.join(main, "package.json"), "utf8")) };
+    const list = filesOf(main);
+    const here = path.join(out, key);
+    const platform = fs.existsSync(here)
+      ? {
+          list: filesOf(here),
+          manifest: JSON.parse(fs.readFileSync(path.join(here, "package.json"), "utf8")),
+          read: reader(here),
+          tarball: tarball ? npmPacks(here) : undefined,
+        }
+      : undefined;
+    return { list, log, platform, manifest: JSON.parse(fs.readFileSync(path.join(main, "package.json"), "utf8")), read: reader(main) };
   } finally {
     fs.rmSync(work, { recursive: true, force: true });
   }
+}
+
+// The files npm puts into the tarball of the package in `dir`.
+function npmPacks(dir) {
+  const text = execFileSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: dir, encoding: "utf8", shell: process.platform === "win32" });
+  return JSON.parse(text)[0].files.map((file) => file.path).sort();
 }
 
 const CRATE = ["rs/Cargo.toml", "rs/parity.json", "rs/src/main.rs"];
@@ -390,4 +416,97 @@ test("a file that was executable when packed is executable in the published tarb
     registry?.kill();
     fs.rmSync(work, { recursive: true, force: true });
   }
+});
+
+// ──────────────── the project's license and the crates' notices ──────────────
+
+// Each platform package carries the project's LICENSE and the
+// THIRD-PARTY-NOTICES its build left beside the binaries
+// (templates/npm/notices.mjs); the main package gets the LICENSE where npm
+// would not ship one.
+const PLATFORM_KEYS = Object.keys(JSON.parse(fs.readFileSync(new URL("../../templates/npm/platforms.json", import.meta.url), "utf8")));
+const notices = (platform) => ({ [`artifacts/${platform}/THIRD-PARTY-NOTICES`]: `notices of the crates in ${platform}'s binaries\n` });
+
+test("every platform package carries the project's LICENSE and the notices its build left beside the binaries, and npm puts both into its tarball", () => {
+  const { platform, list, manifest, log } = packed({
+    extraFiles: { LICENSE: "MIT License\n\nCopyright (c) the project\n", ...notices(key) },
+    tarball: true,
+  });
+  assert.deepEqual(platform.manifest.files, ["bin", "LICENSE", "THIRD-PARTY-NOTICES"]);
+  assert.deepEqual(platform.list, ["LICENSE", "THIRD-PARTY-NOTICES", `bin/toy${exe}`, "package.json"].sort());
+  assert.equal(platform.read("LICENSE"), "MIT License\n\nCopyright (c) the project\n");
+  assert.equal(platform.read("THIRD-PARTY-NOTICES"), `notices of the crates in ${key}'s binaries\n`);
+  assert.deepEqual(platform.tarball, ["LICENSE", "THIRD-PARTY-NOTICES", `bin/toy${exe}`, "package.json"].sort());
+  // The main package has the LICENSE npm ships of the project's directory, once.
+  assert.equal(list.filter((file) => /licen[cs]e/i.test(file)).join(), "LICENSE");
+  assert.equal(manifest.files, undefined);
+  assert.match(log, /\n {2}license: LICENSE from \.\/, in every platform build; the main package has its own\n/);
+  assert.match(log, new RegExp(`\\n {2}THIRD-PARTY-NOTICES: ${key}\\n`));
+  assert.doesNotMatch(log, /warning/);
+});
+
+test("a license at the repository's root above the package goes into every package; npm's own rule ships a LICENSE, and a `files` list names the rest", () => {
+  // As otoji keeps cli/package.json, and its LICENSE at the root.
+  const dual = packed({
+    fields: { files: ["src"] },
+    extraFiles: { "../.git/HEAD": "ref", "../LICENSE-MIT": "MIT text\n", "../LICENSE-APACHE": "Apache text\n", "../NOTICE": "Apache NOTICE\n", ...notices(key) },
+  });
+  assert.deepEqual(dual.platform.manifest.files, ["bin", "LICENSE-APACHE", "LICENSE-MIT", "NOTICE", "THIRD-PARTY-NOTICES"]);
+  assert.equal(dual.platform.read("NOTICE"), "Apache NOTICE\n");
+  assert.ok(["LICENSE-APACHE", "LICENSE-MIT", "NOTICE"].every((file) => dual.list.includes(file)));
+  assert.deepEqual(dual.manifest.files, ["src", "rustify", "LICENSE-APACHE", "LICENSE-MIT", "NOTICE"]);
+  assert.match(dual.log, /license: LICENSE-APACHE, LICENSE-MIT, NOTICE from \.\.\/, in every platform build; the main package has added: LICENSE-APACHE, LICENSE-MIT, NOTICE\n/);
+
+  const single = packed({ fields: { files: ["src"] }, extraFiles: { "../.git/HEAD": "ref", "../LICENSE": "MIT text\n" } });
+  assert.ok(single.list.includes("LICENSE"));
+  assert.deepEqual(single.manifest.files, ["src", "rustify"], "npm ships a LICENSE whatever `files` says");
+  assert.deepEqual(single.platform.manifest.files, ["bin", "LICENSE"]);
+
+  // A LICENSE at the top wins over a licenses/ directory the package ships.
+  const both = packed({ extraFiles: { LICENSE: "the project's\n", "licenses/vendored.txt": "a vendored library's\n" } });
+  assert.deepEqual(both.platform.manifest.files, ["bin", "LICENSE"]);
+
+  // Above a directory that is no repository's root nothing is looked at.
+  const loose = packed({ extraFiles: { "../LICENSE": "not the project's\n" } });
+  assert.deepEqual(loose.platform.manifest.files, ["bin"]);
+  assert.ok(!loose.list.includes("LICENSE"));
+});
+
+test("a native package's main package gets the license too, and its `files` list names what npm would not ship by itself", () => {
+  const { manifest, list, platform } = packed({
+    fields: { bin: undefined, rustify: { bins: { toy: "toy" } } },
+    extraFiles: { "LICENSE-MIT": "MIT text\n", "LICENSE-APACHE": "Apache text\n" },
+  });
+  assert.deepEqual(manifest.files, ["rustify", "LICENSE-APACHE", "LICENSE-MIT"]);
+  assert.ok(list.includes("LICENSE-MIT") && list.includes("LICENSE-APACHE"));
+  assert.deepEqual(platform.manifest.files, ["bin", "LICENSE-APACHE", "LICENSE-MIT"]);
+});
+
+test("the crate's license counts where the package's directory has none, and so does the file its license-file names", () => {
+  const inCrate = packed({ args: ["--manifest", "rs/Cargo.toml"], extraFiles: { "rs/LICENSE": "the crate's license\n" } });
+  assert.equal(inCrate.platform.read("LICENSE"), "the crate's license\n");
+  assert.equal(inCrate.read("LICENSE"), "the crate's license\n", "the crate's directory is left out of the main package, its license is not");
+  assert.ok(!inCrate.list.includes("rs/LICENSE"));
+
+  const named = packed({
+    args: ["--manifest", "rs/Cargo.toml"],
+    extraFiles: { "rs/Cargo.toml": '[package]\nname = "toy"\nversion = "1.0.0"\nlicense-file = "../legal/TERMS.txt"\n', "legal/TERMS.txt": "the terms\n" },
+  });
+  assert.deepEqual(named.platform.manifest.files, ["bin", "TERMS.txt"]);
+  assert.equal(named.platform.read("TERMS.txt"), "the terms\n");
+});
+
+test("without a license or the notices the pack goes on, and says so: under GitHub Actions as warnings", () => {
+  // A NOTICE file alone is no license.
+  const { platform, log } = packed({ extraFiles: { NOTICE: "notice\n", [artifact(otherKey)]: "binary" }, env: { GITHUB_ACTIONS: "true" } });
+  assert.deepEqual(platform.manifest.files, ["bin"]);
+  assert.match(
+    log,
+    /^::warning title=LICENSE::no license file found for rustify-unit-pack \(looked in \.\): its packages ship without the project's license, though package.json says "MIT"\. Add the license the project is under to its repository \(LICENSE\); the packer does not make one up\.$/m,
+  );
+  assert.match(log, new RegExp(`^::warning title=THIRD-PARTY-NOTICES::no THIRD-PARTY-NOTICES beside the binaries for ${PLATFORM_KEYS.filter((k) => k === key || k === otherKey).join(", ")}: those builds ship without`, "m"));
+  // Elsewhere, lines of the log.
+  const local = packed();
+  assert.match(local.log, /\n {2}warning \(LICENSE\): no license file found for rustify-unit-pack/);
+  assert.match(local.log, new RegExp(`\\n {2}warning \\(THIRD-PARTY-NOTICES\\): no THIRD-PARTY-NOTICES beside the binaries for ${key}: that build ships`));
 });

@@ -168,6 +168,55 @@ jobs:
         "$RUSTIFY_BIN_DIR/toy" --version | grep -q "version=0.0.0-ci."
         node "$RUSTIFY_PARITY" --cases tests/e2e/toy/parity.json --ts "$RUSTIFY_BIN_DIR/toy" --rs "$RUSTIFY_BIN_DIR/toy"
 
+  # Each platform package carries the project's LICENSE (here rustify's own,
+  # at the repository's root above the toy's package.json) and the
+  # THIRD-PARTY-NOTICES its build job wrote beside the binaries: the toy's
+  # crates for that target, cfg-if everywhere and scopeguard on Windows only,
+  # with their license texts. The main package gets the LICENSE as well.
+  licenses:
+    name: every package carries its licenses
+    needs: pipeline
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: npm-dist
+          path: npm-dist
+      # The build jobs' own artifacts: the notices were written there, not by
+      # the pack job's fallback.
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          path: native
+      - name: LICENSE and THIRD-PARTY-NOTICES in each platform package
+        run: |
+          for key in $(node -p 'Object.keys(require("./templates/npm/platforms.json")).join(" ")'); do
+            dir="npm-dist/$key"
+            triple="$(node -p 'require("./templates/npm/platforms.json")[process.argv[1]].triple' "$key")"
+            test "$(node -p 'JSON.stringify(require(process.argv[1]).files)' "./$dir/package.json")" = '["bin","LICENSE","THIRD-PARTY-NOTICES"]'
+            cmp LICENSE "$dir/LICENSE"
+            cmp "native/native-$key/THIRD-PARTY-NOTICES" "$dir/THIRD-PARTY-NOTICES"
+            tr '\n' ' ' < "$dir/THIRD-PARTY-NOTICES" | grep -q "Third-party software in toy and toy-v6, built for $triple\."
+            grep -q "^cfg-if 1\." "$dir/THIRD-PARTY-NOTICES"
+            grep -q "^Permission is hereby granted" "$dir/THIRD-PARTY-NOTICES"
+            grep -q "Apache License" "$dir/THIRD-PARTY-NOTICES"
+            case "$key" in
+              win32-*) grep -q "^scopeguard 1\." "$dir/THIRD-PARTY-NOTICES" ;;
+              *) ! grep -q "scopeguard" "$dir/THIRD-PARTY-NOTICES" ;;
+            esac
+            # And npm puts both into the tarball.
+            (cd "$dir" && npm pack --dry-run --json --ignore-scripts) \
+              | node -e 'const files = JSON.parse(require("fs").readFileSync(0, "utf8"))[0].files.map((f) => f.path); for (const f of ["LICENSE", "THIRD-PARTY-NOTICES"]) if (!files.includes(f)) { console.error(`${f} is not in the tarball: ${files}`); process.exit(1); }'
+            echo "ok  $key: LICENSE, and THIRD-PARTY-NOTICES for $triple from its build"
+          done
+          cmp LICENSE npm-dist/main/LICENSE
+          echo "ok  main: LICENSE"
+
   # The parity job of rust-npm-build.yml hands the bun a project pins to
   # setup-bun. This repository pins none, so the pipelines take the unpinned
   # way; here the parity job's own steps run with a pin, to a bun older than
