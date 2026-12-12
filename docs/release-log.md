@@ -4,7 +4,7 @@ What each native release through the pipeline showed about the pipeline
 itself. A project's own state is on its page; this is for whoever changes
 `templates/`, the workflows, or releases the next project.
 
-## 2026-12-12: platform packages carried no license notices
+## 2026-12-12: platform packages carried no license notices (fixed in #104)
 
 A review on 2026-12-11 found that the platform packages carried no notices of
 the crates compiled into their binaries. Some had no LICENSE of the project

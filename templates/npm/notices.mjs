@@ -363,9 +363,11 @@ export function render({ target, bins = [], roots, own, crates, texts = textsOf,
   return { text: out.join("\n").replace(/\n+$/, "\n"), missing };
 }
 
-// What `cargo metadata` says about the crate at `manifest`, for `target`. A
-// Cargo.lock that cargo writes on the way, where the project has none, is
-// taken away again: the checkout stays as it was.
+// What `cargo metadata` says about the crate at `manifest`, for `target`.
+// The checkout stays as it was: a Cargo.lock that cargo writes on the way is
+// taken away again where the project has none, and put back as it was where
+// cargo brought a stale one up to date. (The pack job runs this on a checkout
+// it then packs.)
 export function cargoMetadata(manifest, target) {
   const run = (args) =>
     execFileSync("cargo", args, { encoding: "utf8", maxBuffer: 1024 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
@@ -374,7 +376,11 @@ export function cargoMetadata(manifest, target) {
     const workspace = run(["locate-project", "--workspace", "--message-format", "plain", "--manifest-path", manifest]).trim();
     lock = path.join(path.dirname(workspace), "Cargo.lock");
   } catch {}
-  const lockAbsent = Boolean(lock) && !fs.existsSync(lock);
+  let before;
+  try {
+    if (lock) before = fs.readFileSync(lock);
+  } catch {}
+  const lockAbsent = Boolean(lock) && before === undefined;
   try {
     const metadata = JSON.parse(run(["metadata", "--format-version", "1", "--filter-platform", target, "--manifest-path", manifest]));
     return { metadata, lockAbsent };
@@ -382,7 +388,10 @@ export function cargoMetadata(manifest, target) {
     const said = String(err.stderr || err.message || err).trim().split("\n").filter(Boolean).slice(-3).join(" / ");
     throw new Error(`cargo metadata failed for ${target}: ${said}`);
   } finally {
-    if (lockAbsent && fs.existsSync(lock)) fs.rmSync(lock, { force: true });
+    try {
+      if (lockAbsent) fs.rmSync(lock, { force: true });
+      else if (before !== undefined && !before.equals(fs.readFileSync(lock))) fs.writeFileSync(lock, before);
+    } catch {}
   }
 }
 

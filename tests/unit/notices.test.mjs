@@ -291,9 +291,17 @@ test("with cargo: each target gets the crates its build depends on, and the chec
 
     // With a lock file, it stays, and the notices do not mention it.
     execFileSync("cargo", ["generate-lockfile", "--manifest-path", manifest], { env, stdio: "ignore" });
+    const lockFile = path.join(dir, "app", "Cargo.lock");
+    const fresh = fs.readFileSync(lockFile, "utf8");
     const locked = write("x86_64-unknown-linux-musl");
-    assert.ok(fs.existsSync(path.join(dir, "app", "Cargo.lock")));
+    assert.equal(fs.readFileSync(lockFile, "utf8"), fresh);
     assert.doesNotMatch(locked.text, /no Cargo\.lock/);
+    // A stale one, which cargo brings up to date on the way, is put back as it was.
+    const stale = fresh.replace(/\n\[\[package\]\]\nname = "testonly"\n[^[]*/, "\n");
+    assert.notEqual(stale, fresh);
+    fs.writeFileSync(lockFile, stale);
+    write("x86_64-unknown-linux-musl");
+    assert.equal(fs.readFileSync(lockFile, "utf8"), stale);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
