@@ -1,20 +1,20 @@
-reconciled = "e6c308e"
+reconciled = "d5d6183"
 
 [[feature]]
 name = "Discover template files and list the output paths"
 status = "partial"
-ts = "index.ts"
+ts = "index.ts; bin/intemp.mjs"
 rs = "rs/src/main.rs"
 proof = "rs/parity.json"
-note = "Rust recognizes an empty directory or a single eligible flat template. Other discovery cases use JavaScript."
+note = "Rust recognizes an empty directory or a single eligible flat template. Other discovery cases hand back to bin/intemp.mjs."
 
 [[feature]]
 name = "Render literal content and inline environment slots"
 status = "partial"
-ts = "index.ts"
+ts = "index.ts; bin/intemp.mjs"
 rs = "rs/src/main.rs"
 proof = "rs/parity.json"
-note = "Simple templates run in Rust. Additional runtime configuration, unsupported syntax and error formatting retain the JavaScript behavior."
+note = "Simple templates run in Rust. Additional runtime configuration (.env*, bunfig.toml, TTY/FORCE_COLOR), unsupported syntax and error formatting retain the JavaScript behavior."
 
 [[feature]]
 name = "Resolve file includes and HTTP URL slots"

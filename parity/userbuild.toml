@@ -1,9 +1,9 @@
-reconciled = "b4c41b4"
+reconciled = "056123f"
 
 [[feature]]
 name = "Write the update stub for a single userscript with --meta-only"
 status = "verified"
-ts = "meta.mjs"
+ts = "meta.mjs; command.ts"
 rs = "rs/src/main.rs"
 proof = "tests/native/parity.mjs"
 note = "The byte comparison covers LF and CRLF source, a missing header, and invocation of the native executable with an empty PATH."
@@ -11,10 +11,10 @@ note = "The byte comparison covers LF and CRLF source, a missing header, and inv
 [[feature]]
 name = "Build a userscript and write its metadata with --meta"
 status = "partial"
-ts = "index.ts"
+ts = "index.ts; command.ts; compile.mjs"
 rs = "rs/src/main.rs"
 proof = "tests/native/parity.mjs"
-note = "For a single supported input, Rust extracts the banner and writes the stub. Bun compiles the script. Other inputs use the JavaScript entry."
+note = "For a single supported input, Rust extracts the banner, calls Bun via compile.mjs (searching PATHEXT on Windows), and writes the stub; missing files/headers and compiler diagnostics match the JavaScript CLI. Other inputs fall back to dist/cli.mjs."
 
 [[feature]]
 name = "Compile and bundle userscripts with Bun.build"
@@ -24,4 +24,10 @@ ts = "index.ts"
 [[feature]]
 name = "Resolve globs and build multiple files"
 status = "missing"
-ts = "index.ts"
+ts = "index.ts; meta.mjs"
+
+[[feature]]
+name = "Print --version, --help, and handle remaining CLI options"
+status = "missing"
+ts = "command.ts; cli.ts"
+note = "Handed back to dist/cli.mjs (yargs). tests/native/parity.mjs checks that dist/cli.mjs --version resolves userbuild's own package.json rather than a consumer's."

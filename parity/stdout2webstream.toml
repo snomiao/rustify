@@ -1,25 +1,42 @@
-reconciled = "5d58421"
+reconciled = "3bedff1"
 
 [[feature]]
 name = "Stream raw stdin to HTTP readers and set the event-stream content type"
 status = "verified"
-ts = "index.ts"
+ts = "index.ts; cli.mjs"
 rs = "rs/src/main.rs"
-proof = "tests/parity.mjs"
+proof = "tests/parity.mjs; tests/stream.mjs"
 
 [[feature]]
 name = "Replay the existing prefix and deliver new bytes to concurrent readers"
 status = "verified"
-ts = "index.ts"
+ts = "index.ts; cli.mjs"
 rs = "rs/src/main.rs"
 proof = "tests/stream.mjs"
+note = "Covers binary bytes, concurrent GET/POST/HEAD readers, late replay, 12 s idle stream survival, and EOF across Bun, Node, and Rust."
 
 [[feature]]
 name = "Choose the listener address and print the startup URL"
 status = "partial"
-ts = "index.ts"
+ts = "index.ts; cli.mjs"
 rs = "rs/src/main.rs"
-note = "Socket tests use disposable ports. Full parity with Bun's environment, project configuration, bind errors and diagnostics remains open."
+proof = "tests/stream.mjs; tests/runtime-options.mjs"
+note = "Socket tests use disposable ports (BUN_PORT=0), tests/runtime-options.mjs checks native occupied-port errors and BUN_OPTIONS hand-back, and Rust hands back on .env, .env.local, .env.<mode>, bunfig.toml, and ~/.bunfig.toml. Full parity with Bun's host, diagnostics, and remaining runtime config remains open."
+
+[[feature]]
+name = "Print the package version (--version)"
+status = "ported"
+ts = "cli.mjs"
+rs = "rs/src/main.rs"
+note = "Checked by the release workflow smoke checks with and without the binary, not compared in tests/parity.mjs."
+
+[[feature]]
+name = "Daily update check and notice on stderr (U1)"
+status = "verified"
+ts = "cli.mjs; updates.mjs"
+rs = "rs/src/main.rs; rs/src/update_check.rs"
+proof = "tests/updates.test.mjs"
+note = "Uses the rustify updates template v5: checks the npm registry in the background at most once a day with stdin, stdout, and stderr on the null device, and prints the notice on stderr right after the startup line via finish() (not repeated on exit or SIGINT). tests/updates.test.mjs compares Rust, handed-back binary, cli.mjs under Bun, and cli.mjs under Node; terminal checks skip on Windows, and --version with a pending notice is not covered there."
 
 [[feature]]
 name = "Use the JavaScript module's default export"

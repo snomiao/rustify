@@ -1,4 +1,4 @@
-reconciled = "8bff8ef"
+reconciled = "1615db4"
 
 [[feature]]
 name = "Run an HTTP search and report HTTP status errors"
@@ -6,15 +6,15 @@ status = "partial"
 ts = "cli.ts"
 rs = "rs/src/main.rs"
 proof = "tests/parity.mjs"
-note = "The ordinary HTTP search with full JSON output runs in Rust. Other output modes and additional invocation forms use the existing JavaScript."
+note = "Ordinary HTTP search with full JSON output runs in Rust. Proxy, TLS, and runtime configuration (needs_runtime_configuration), other output modes, and additional invocation forms hand back to JavaScript."
 
 [[feature]]
 name = "Render the full JSON search response"
 status = "partial"
 ts = "cli.ts"
-rs = "rs/src/main.rs"
+rs = "rs/src/main.rs; full-json.mjs"
 proof = "tests/parity.mjs"
-note = "Checked against a local service. Cases needing JavaScript number or property-order behavior use JavaScript formatting."
+note = "Checked against a local service. Cases needing JavaScript number or property-order behavior delegate the fetched response to full-json.mjs via Bun or Node."
 
 [[feature]]
 name = "Prune records and render text or YAML"
@@ -26,4 +26,21 @@ name = "Accept implicit search, additional yargs options and help"
 status = "partial"
 ts = "cli.ts"
 rs = "rs/src/main.rs"
-note = "Supported full-JSON syntax is recognized by the Rust entry. Other grammar uses yargs."
+proof = "tests/parity.mjs"
+note = "Supported full-JSON syntax (including searches starting with upgrade, such as upgrade --full --format json) is recognized by the Rust entry. Other grammar uses yargs."
+
+[[feature]]
+name = "Daily update check and notice on stderr (U1)"
+status = "verified"
+ts = "cli.ts; updates.mjs"
+rs = "rs/src/main.rs; rs/src/update_check.rs"
+proof = "tests/updates.test.mjs"
+note = "Uses the rustify updates template v4: checks the npm registry in the background at most once a day and prints the notice on stderr after output when stderr is a terminal. tests/updates.test.mjs covers native search, handed-back search, and dist/cli.mjs; terminal checks skip on Windows."
+
+[[feature]]
+name = "Self-update command (upgrade [--check] [--to <version>])"
+status = "verified"
+ts = "cli.ts; updates.mjs"
+rs = "rs/src/main.rs; rs/src/update_check.rs"
+proof = "tests/parity.mjs; tests/updates.test.mjs"
+note = "Both halves match upgrade only when followed solely by its own options (--check, --to, --help, -h); other lines starting with upgrade and search upgrade remain searches. updates.mjs runs via node or bun on PATH, tests/parity.mjs normalizes Cargo.toml vs package.json versions on an unreleased checkout, and mock-npm install tests skip on Windows."

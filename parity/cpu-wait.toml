@@ -1,4 +1,4 @@
-reconciled = "e55e851"
+reconciled = "74ad36c"
 
 [[feature]]
 name = "Print the package version (-V, --version)"
@@ -21,7 +21,7 @@ status = "partial"
 ts = "index.ts"
 rs = "rs/src/linux.rs"
 proof = "rs/tests/parity.mjs"
-note = "Native on Linux for quiet waits without a child command. The CLI and programmatic API use the original implementation for other forms."
+note = "Native on Linux for quiet waits without a child command (verified in CI on Linux; non-Linux hands back). The CLI and programmatic API use the original implementation for other forms."
 
 [[feature]]
 name = "Print help, settings and verbose progress"

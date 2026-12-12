@@ -203,7 +203,6 @@ rust = ["rs/src"]
 
 [[project]]
 name = "cpu-wait"
-branch = "feat/native-cpu-wait"
 repo = "snomiao/cpu-wait"
 npm = "cpu-wait"
 crate = "cpu-wait"
@@ -218,12 +217,11 @@ repo = "snomiao/glob-flow"
 npm = "globflow"
 crate = "globflow"
 manifest = "rs/Cargo.toml"
-ts = ["cli.ts", "index.ts"]
+ts = ["cli.ts", "index.ts", "read-text.ts"]
 rust = ["rs/src"]
 
 [[project]]
 name = "stdout2webstream"
-branch = "feat/rust-npm-stdin-stream"
 repo = "snomiao/stdout2webstream"
 npm = "stdout2webstream"
 crate = "stdout2webstream"
@@ -233,17 +231,15 @@ rust = ["rs/src"]
 
 [[project]]
 name = "intemp"
-branch = "feat/native-single-template"
 repo = "snomiao/intemp"
 npm = "intemp"
 crate = "intemp"
 manifest = "rs/Cargo.toml"
-ts = ["index.ts"]
+ts = ["index.ts", "bin/intemp.mjs"]
 rust = ["rs/src"]
 
 [[project]]
 name = "comfy-codesearch-cli"
-branch = "feat/native-search-release"
 repo = "snomiao/comfy-codesearch-cli"
 npm = "comfy-codesearch"
 crate = "comfy-codesearch"
@@ -253,10 +249,9 @@ rust = ["rs/src"]
 
 [[project]]
 name = "userbuild"
-branch = "feat/rust-userscript-metadata"
 repo = "snomiao/userbuild"
 npm = "userbuild"
 crate = "userbuild"
 manifest = "rs/Cargo.toml"
-ts = ["cli.ts", "index.ts", "meta.mjs", "compile.mjs"]
+ts = ["cli.ts", "command.ts", "index.ts", "meta.mjs", "compile.mjs"]
 rust = ["rs/src"]
