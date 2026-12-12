@@ -1,0 +1,35 @@
+{
+  "$comment": "The example of templates/cli: every kind of thing cli.json can say. tests/e2e/cli/run.sh runs its parity cases against both halves.",
+  "program": "hello",
+  "usageExit": 4,
+  "help": "hello — the example command line of rustify's templates/cli\n\n  hello greet [-v] [-q] [-n NAME] [file…]   greet, then list the files\n  hello get KEY [file…]                     print one value\n  hello link <path>                         link one file\n  hello init                                start here\n  hello version                             the version (also --version, -V)\n\n  -c, --config <path>   read this file first (also -cf)",
+  "options": [{ "long": "config", "short": "c", "value": "path" }],
+  "legacy": { "-cf": "--config" },
+  "aliases": { "--version": "version", "-V": "version" },
+  "commands": {
+    "greet": {
+      "options": [
+        { "long": "verbose", "short": "v" },
+        { "long": "quiet", "short": "q" },
+        { "long": "name", "short": "n", "value": "NAME" }
+      ],
+      "args": "[file...]"
+    },
+    "get": {
+      "help": "hello get KEY [file…]   print the value of KEY\n\n  --raw   as it is, unexpanded",
+      "options": [{ "long": "raw" }],
+      "args": "<KEY> [file...]"
+    },
+    "link": { "args": "<path>" },
+    "init": {},
+    "version": {}
+  },
+  "messages": {
+    "unknownCommand": "{help}",
+    "unknownOption": "{program}: unknown option {arg} (see {program} --help)",
+    "missingValue": "{program}: {arg} needs a value",
+    "flagValue": "{program}: {arg} takes no value",
+    "missingArgument": "usage: {program} {command} needs {arg}",
+    "extraArgument": "{program} {command}: what is {arg}?"
+  }
+}

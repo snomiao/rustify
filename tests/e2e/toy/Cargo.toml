@@ -25,4 +25,14 @@ path = "src/helper.rs"
 name = "toy-argv"
 path = "src/argv.rs"
 
+# Stand for a real project's third-party crates. Nothing uses them. The
+# pipeline lists them, with their license texts, in each platform package's
+# THIRD-PARTY-NOTICES (templates/npm/notices.mjs): cfg-if everywhere,
+# scopeguard on Windows only.
+[dependencies]
+cfg-if = "1"
+
+[target.'cfg(windows)'.dependencies]
+scopeguard = { version = "1", default-features = false }
+
 [workspace]

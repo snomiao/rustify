@@ -9,7 +9,9 @@
 #         smoke: mycli --version
 #
 # It builds the listed cargo bins for every supported platform, packs them as
-# npm packages (artifact `npm-dist`), then installs that release from a
+# npm packages (artifact `npm-dist`), each platform package with the
+# project's LICENSE and the THIRD-PARTY-NOTICES of the crates in its
+# binaries, then installs that release from a
 # throwaway local registry on real Linux, macOS and Windows machines, x64 and
 # arm64, with bun, npm and pnpm, and runs it; then once more as a machine
 # with node and no bun has it, and as one with bun and no node. It never
@@ -73,7 +75,7 @@ on:
         default: ""
         type: string
       prebuilt:
-        description: "Skip the build here. An earlier job of your workflow has built the binaries itself and uploaded one artifact per platform, named native-<platform key> (linux-x64, darwin-arm64, win32-x64, …), with the binaries at its top level. For projects whose build needs its own runners or steps. Stamping the version into those binaries is then your build's job; this workflow only stamps package.json."
+        description: "Skip the build here. An earlier job of your workflow has built the binaries itself and uploaded one artifact per platform, named native-<platform key> (linux-x64, darwin-arm64, win32-x64, …), with the binaries at its top level. For projects whose build needs its own runners or steps. Stamping the version into those binaries is then your build's job; this workflow only stamps package.json. A THIRD-PARTY-NOTICES file beside the binaries goes into the platform package as it is; without one, the pack job writes it from the manifest's crate with its default features."
         required: false
         default: false
         type: boolean
@@ -214,6 +216,35 @@ jobs:
             file "$f" | grep -Eq "$want" || { echo "::error::$f is not a ${{ matrix.key }} binary"; exit 1; }
           done
 
+      # The licenses of the crates compiled into these binaries ask that their
+      # notices go with them. templates/npm/notices.mjs lists the crates this
+      # target's build depends on, from this checkout and its Cargo.lock,
+      # with the license texts in their sources, and the file travels in the
+      # artifact beside the binaries into the platform package. Nothing here
+      # fails a build: where it cannot be written, the pack job tries again,
+      # and warns when that fails too.
+      - uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ inputs.scripts-ref || job.workflow_sha }}
+          path: .rustify
+          sparse-checkout: templates/npm
+      - name: Third-party notices
+        shell: bash
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          ZIG: ${{ matrix.zig }}
+        run: |
+          script=.rustify/templates/npm/notices.mjs
+          if [ ! -f "$script" ]; then echo "the scripts of this ref write no notices"; exit 0; fi
+          # The container built these; cargo here only reads the lock file,
+          # and needs no toolchain the project pins.
+          if [ "$ZIG" = true ]; then export RUSTUP_TOOLCHAIN=stable; fi
+          node "$script" --manifest "$MANIFEST" --bins "$BINS" --target "${{ matrix.target }}" \
+            --out "native/${{ matrix.key }}/THIRD-PARTY-NOTICES" || echo "not written; the pack job tries again"
+
       - uses: actions/upload-artifact@v4
         with:
           name: native-${{ matrix.key }}
@@ -322,6 +353,22 @@ jobs:
           mkdir -p .rustify-native
           for d in .rustify-downloaded/native-*; do mv "$d" ".rustify-native/${d#.rustify-downloaded/native-}"; done
           ls -R .rustify-native
+      # Each platform package carries THIRD-PARTY-NOTICES. Binaries that were
+      # built elsewhere (`prebuilt`) and did not bring the file, or whose
+      # build job could not write it, get it here: the crate's dependencies
+      # for that platform's target, with its default features. The pack step
+      # warns about a platform that is still without one.
+      - name: Third-party notices
+        continue-on-error: true
+        timeout-minutes: 10
+        env:
+          MANIFEST: ${{ inputs.manifest }}
+          BINS: ${{ inputs.bins }}
+        run: |
+          script=.rustify/templates/npm/notices.mjs
+          if [ ! -f "$script" ]; then echo "the scripts of this ref write no notices"; exit 0; fi
+          export RUSTUP_TOOLCHAIN=stable
+          node "$script" --manifest "$MANIFEST" --bins "$BINS" --artifacts .rustify-native || true
       - name: Resolve version
         id: version
         env:

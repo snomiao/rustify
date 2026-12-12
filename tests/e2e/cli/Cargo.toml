@@ -1,0 +1,23 @@
+[package]
+name = "rustify-e2e-cli"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# The Rust half of the example: templates/cli/args.rs reading the tables
+# cli-spec.mjs wrote from cli.json (src/cli_spec.rs).
+[[bin]]
+name = "hello"
+path = "src/main.rs"
+
+[dependencies]
+# What templates/cli/args.rs asks for: no help, usage, colour or suggestions
+# of clap's own.
+clap = { version = "4", default-features = false, features = ["std", "error-context"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+
+[workspace]

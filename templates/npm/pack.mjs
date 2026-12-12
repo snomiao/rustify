@@ -44,6 +44,11 @@
 // the 15 minutes projects give their publish job), 0 for not at all. When the time is up the package users install is not published and
 // the exit code is 1: run publish again, what is published is skipped.
 //
+// pack writes down in publish.json which files of each package are
+// executable, and publish makes them executable again before npm packs them.
+// The packed directory usually travels as a CI artifact between the two, and
+// artifacts do not keep file modes.
+//
 // <artifacts> holds one directory per platform key (linux-x64, darwin-arm64,
 // win32-x64, ...) containing the built binaries.
 //
@@ -54,6 +59,13 @@
 // a `files` list, since the project chose what it ships, or when the crate's
 // directory is the package's own. Without the option the crate is shipped, as
 // it was before the option existed.
+//
+// Every platform package gets the project's license files (LICENSE,
+// LICENSE-MIT, …: from the package's directory, else the crate's, else the
+// directories above it up to the repository's root) and the
+// THIRD-PARTY-NOTICES its build left in <artifacts>/<key>/ (notices.mjs
+// writes it). The main package gets the license where npm would ship none.
+// Where either is missing, the pack warns and goes on.
 //
 // Configuration lives in the project's package.json:
 //   "rustify": {
@@ -78,6 +90,7 @@ import { fileURLToPath } from "node:url";
 
 import { DEFAULT_REGISTRY, awaitRegistry, describe, packedVersions } from "./await-registry.mjs";
 import { helperIn, helperName, leastHelper } from "./helper.mjs";
+import { NOTICES_FILE, isLicense, licenseFilesIn, npmShips, upToRepositoryRoot } from "./notices.mjs";
 import { RUSTIFY_POSTINSTALL } from "./smoke-command.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -112,6 +125,108 @@ function copyIfExists(from, to) {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.copyFileSync(from, to);
   }
+}
+
+// A warning: an annotation under GitHub Actions, a line of the log elsewhere.
+// It never stops the pack.
+function warn(title, message) {
+  if (process.env.GITHUB_ACTIONS === "true") console.log(`::warning title=${title}::${message.replace(/%/g, "%25").replace(/\r?\n/g, "%0A")}`);
+  else console.log(`  warning (${title}): ${message}`);
+}
+
+// The project's own license: the files of it (LICENSE, LICENSE-MIT and
+// LICENSE-APACHE, COPYING, NOTICE, a LICENSES/ directory, …) in the first
+// place that has a license among them: the package's directory, the crate's
+// directory or the file its Cargo.toml names in license-file, and then each
+// directory above the package's up to the repository's root (the one with
+// .git; above a directory with no such root, nothing). A NOTICE or COPYRIGHT
+// file goes along with the license beside it, and alone counts for nothing.
+// `files` are relative to `from`. (Directory names are as resolved: the
+// caller gives absolute ones.)
+function projectLicense(projectDir, manifest) {
+  const looked = [];
+  const look = (dir) => {
+    looked.push(dir);
+    const files = licenseFilesIn(dir);
+    // A LICENSE at the top wins over a licenses/ directory, which a package
+    // may ship for other reasons.
+    const top = files.filter((file) => path.dirname(file) === dir);
+    if (top.some(isLicense)) return top;
+    return files.some(isLicense) ? files : [];
+  };
+  const found = (dir, files) => ({ from: dir, files: files.map((file) => path.relative(dir, file)), looked });
+  let files = look(projectDir);
+  if (files.length) return found(projectDir, files);
+  if (manifest) {
+    const crateDir = path.dirname(path.resolve(manifest));
+    if (crateDir !== projectDir) {
+      files = look(crateDir);
+      if (files.length) return found(crateDir, files);
+    }
+    let named = "";
+    try {
+      named = fs.readFileSync(manifest, "utf8").match(/^\s*license-file\s*=\s*["']([^"']+)["']/m)?.[1] || "";
+    } catch {}
+    const file = named && path.resolve(crateDir, named);
+    if (file && fs.existsSync(file) && fs.statSync(file).isFile()) return found(path.dirname(file), [file]);
+  }
+  for (const dir of upToRepositoryRoot(projectDir).slice(1)) {
+    files = look(dir);
+    if (files.length) return found(dir, files);
+  }
+  return { from: "", files: [], looked };
+}
+
+// Copies the license files into the package directory `dir`, as files of
+// their own name (LICENSES/… keeps its directory), readable and not
+// executable whatever they were. Returns the entries for a `files` list.
+function copyLicense(license, dir) {
+  const entries = new Set();
+  for (const file of license.files) {
+    const to = path.join(dir, file);
+    fs.mkdirSync(path.dirname(to), { recursive: true });
+    fs.copyFileSync(path.join(license.from, file), to);
+    fs.chmodSync(to, 0o644);
+    entries.add(file.split(path.sep)[0]);
+  }
+  return [...entries];
+}
+
+// The files in `dir` that are executable, relative and with forward slashes.
+// A CI artifact (actions/upload-artifact) drops file modes on the way from
+// pack to publish. npm and bun make the files `bin` names executable on
+// install, but nothing does that for the others. A file that a package runs
+// by its path, such as a vendored CLI with a `#!` line, would then ship as
+// 0644 and fail with EACCES. Windows keeps no such bit, so there the list is
+// empty.
+function executablesIn(dir) {
+  return fs
+    .readdirSync(dir, { recursive: true })
+    .map((file) => String(file))
+    .filter((file) => {
+      const stat = fs.lstatSync(path.join(dir, file));
+      return stat.isFile() && (stat.mode & 0o111) !== 0;
+    })
+    .map((file) => file.split(path.sep).join("/"))
+    .sort();
+}
+
+// Makes executable again every file that publish.json says was executable
+// when it was packed. Returns how many files had lost the bit.
+function restoreExecutables(out, plan) {
+  if (process.platform === "win32") return 0;
+  let restored = 0;
+  for (const [dir, files] of Object.entries(plan.executables || {})) {
+    for (const file of files) {
+      const target = path.join(out, dir, file);
+      if (!fs.existsSync(target)) fail(`${dir}/${file} was packed but is not in ${out}`);
+      const mode = fs.statSync(target).mode & 0o7777;
+      if ((mode & 0o111) === 0o111) continue;
+      fs.chmodSync(target, mode | 0o111);
+      restored++;
+    }
+  }
+  return restored;
 }
 
 // Where the main package keeps its launchers. Its own directory, so that it
@@ -247,6 +362,13 @@ function pack(opts) {
   const publish = [];
   const optionalDependencies = {};
   const missing = [];
+  // The project's own license goes into every package (the platform builds
+  // and, where npm would not ship one, the main package), and each platform
+  // build gets the notices of the crates in its binaries, which its build
+  // left beside them (templates/npm/notices.mjs).
+  const license = projectLicense(projectDir, opts.manifest ? path.resolve(opts.manifest) : "");
+  const withNotices = [];
+  const withoutNotices = [];
 
   // The hand-back helper found in each build of the binaries behind commands.
   const commandBins = [...new Set(Object.values(cfg.bins))];
@@ -281,9 +403,16 @@ function pack(opts) {
     manifest.description = `${project.name} native binaries for ${key}`;
     manifest.os = platform.os;
     manifest.cpu = platform.cpu;
-    manifest.files = ["bin"];
+    manifest.files = ["bin", ...copyLicense(license, dir)];
+    if (fs.existsSync(path.join(src, NOTICES_FILE))) {
+      fs.copyFileSync(path.join(src, NOTICES_FILE), path.join(dir, NOTICES_FILE));
+      fs.chmodSync(path.join(dir, NOTICES_FILE), 0o644);
+      manifest.files.push(NOTICES_FILE);
+      withNotices.push(key);
+    } else {
+      withoutNotices.push(key);
+    }
     writeJson(path.join(dir, "package.json"), manifest);
-    copyIfExists(path.join(projectDir, "LICENSE"), path.join(dir, "LICENSE"));
     optionalDependencies[`${project.name}-${key}`] = `npm:${project.name}@${version}-${key}`;
     publish.push({ dir: key, tag: tag === "latest" ? key : `${tag}-${key}` });
   }
@@ -378,11 +507,24 @@ function pack(opts) {
     manifest.bin = {};
     manifest.files = [LAUNCHER_DIR];
     manifest.optionalDependencies = optionalDependencies;
-    for (const f of ["README.md", "LICENSE"]) copyIfExists(path.join(projectDir, f), path.join(main, f));
+    copyIfExists(path.join(projectDir, "README.md"), path.join(main, "README.md"));
   } else {
     fail(`unknown rustify.mode "${mode}" (use "native" or "hybrid")`);
   }
   manifest.version = version;
+  // The main package ships the project's license where it has none yet: a
+  // hybrid package has what npm ships of the project's directory, which is
+  // its LICENSE when it keeps one there. npm ships a LICENSE or COPYING file
+  // whatever `files` says; another name (LICENSE-MIT) has to be listed.
+  let mainLicense = "";
+  if (licenseFilesIn(main).some(isLicense)) mainLicense = "its own";
+  else if (license.files.length) {
+    const entries = copyLicense(license, main);
+    if (Array.isArray(manifest.files)) {
+      manifest.files = [...manifest.files, ...entries.filter((entry) => !npmShips(entry) && !listed(manifest.files, entry))];
+    }
+    mainLicense = `added: ${entries.join(", ")}`;
+  }
   // `helper`: per binary behind a command, the hand-back helper its builds
   // carry (see helper.mjs: 7 reads the record of a commands directory, 0 is
   // none). `mode`: a "native" package holds no JavaScript to hand back to.
@@ -432,6 +574,10 @@ function pack(opts) {
     commands: Object.keys(cfg.bins),
     extra: Object.fromEntries(publish.filter((p) => p.dir !== "main").map((p) => [p.dir, extrasFor(cfg, p.dir)])),
     launcherDir: LAUNCHER_DIR,
+    // Per package, its executable files. publish restores them (see executablesIn).
+    executables: Object.fromEntries(
+      publish.map((p) => [p.dir, executablesIn(path.join(out, p.dir))]).filter(([, files]) => files.length),
+    ),
   });
   console.log(`packed ${project.name}@${version} (${mode}) → ${out}`);
   for (const p of publish) console.log(`  ${p.dir.padEnd(13)} dist-tag ${p.tag}`);
@@ -486,6 +632,25 @@ function pack(opts) {
     );
   }
   if (crate) console.log(`  left out: ${crate}/ (the crate, ${crateFiles} file${crateFiles === 1 ? "" : "s"})`);
+  const shown = (dir) => path.relative(process.cwd(), dir).split(path.sep).join("/") || ".";
+  if (license.files.length) {
+    console.log(`  license: ${license.files.map((file) => file.split(path.sep).join("/")).join(", ")} from ${shown(license.from)}/, in every platform build; the main package has ${mainLicense}`);
+  } else {
+    warn(
+      "LICENSE",
+      `no license file found for ${project.name} (looked in ${license.looked.map(shown).join(", ")}): its packages ship without the project's license` +
+        `${typeof project.license === "string" ? `, though package.json says "${project.license}"` : ""}. ` +
+        "Add the license the project is under to its repository (LICENSE); the packer does not make one up.",
+    );
+  }
+  if (withNotices.length) console.log(`  ${NOTICES_FILE}: ${withNotices.join(", ")}`);
+  if (withoutNotices.length) {
+    warn(
+      NOTICES_FILE,
+      `no ${NOTICES_FILE} beside the binaries for ${withoutNotices.join(", ")}: ${withoutNotices.length === 1 ? "that build ships" : "those builds ship"} without the notices of the crates in ${withoutNotices.length === 1 ? "its" : "their"} binaries. ` +
+        "rust-npm-build.yml writes them (templates/npm/notices.mjs); a project that builds its own binaries can put the file into its native-<platform> artifact.",
+    );
+  }
 }
 
 // Whether the registry serves every platform build of the packed release in
@@ -547,6 +712,8 @@ async function publish(opts) {
   const tool = has("npm") ? "npm" : has("bun") ? "bun" : null;
   if (!tool) fail("neither npm nor bun is installed");
   if (tool === "bun" && opts.provenance) fail("--provenance needs npm");
+  const restored = restoreExecutables(out, plan);
+  if (restored) console.log(`made ${restored} file${restored === 1 ? "" : "s"} executable again, as packed (the artifact had dropped the bit)`);
   let failed = false;
   // Platform builds go first and the main package last, and the main package
   // waits until the registry serves the builds, so the version users install

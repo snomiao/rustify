@@ -57,6 +57,7 @@ case "$KEY" in
   *) FOREIGN=linux-x64 ;;
 esac
 EXT=""; case "$KEY" in win32-*) EXT=".exe" ;; esac
+TRIPLE="$(node -p 'require(process.argv[1])[process.argv[2]].triple' "$REPO/templates/npm/platforms.json" "$KEY")"
 
 echo "== build (host platform: $KEY, launcher runtime: $RUNTIME)"
 build() { # $1 = version
@@ -67,6 +68,10 @@ build() { # $1 = version
   cp "$WORK/target/release/toy-helper$EXT" "$WORK/artifacts-$1/$KEY/toy-helper$EXT"
   # And the toy with the hand-back helper as ported projects carry it today (v6).
   cp "$WORK/target/release/toy-v6$EXT" "$WORK/artifacts-$1/$KEY/toy-v6$EXT"
+  # The notices of the crates in them, as the build job writes them
+  # (rust-npm-build.yml). The stand-in for $FOREIGN has none.
+  node "$REPO/templates/npm/notices.mjs" --manifest "$HERE/toy/Cargo.toml" --bins "toy toy-helper toy-v6" \
+    --target "$TRIPLE" --out "$WORK/artifacts-$1/$KEY/THIRD-PARTY-NOTICES" >/dev/null
   # A build for some other platform, to prove it is NOT installed here.
   FEXT=""; case "$FOREIGN" in win32-*) FEXT=".exe" ;; esac
   echo "not for this machine" > "$WORK/artifacts-$1/$FOREIGN/toy$FEXT"
@@ -85,6 +90,7 @@ cat > "$WORK/project/package.json" <<EOF
   }
 }
 EOF
+printf 'MIT License\n\nCopyright (c) rustify end-to-end fixture\n' > "$WORK/project/LICENSE"
 
 echo "== local registry"
 # With no upstream: what was not published here is not looked for on the
@@ -115,6 +121,20 @@ pass "packed and published $NAME@1.2.3 (+ $KEY and $FOREIGN builds)"
   || die "the packed rustify block is $(node -p 'JSON.stringify(require(process.argv[1]).rustify)' "$WORK/npm-dist-1.2.3/main/package.json")"
 node "$PACK" publish --out "$WORK/npm-dist-1.2.3" --registry "$REGISTRY" | grep -q "already published" \
   && pass "publishing the same release again is a no-op" || die "re-publish was not tolerated"
+# The platform package carries the project's LICENSE and the notices of the
+# crates in its binaries: cfg-if everywhere, scopeguard on Windows only.
+PLATFORM_DIST="$WORK/npm-dist-1.2.3/$KEY"
+[ "$(node -p 'JSON.stringify(require(process.argv[1]).files)' "$PLATFORM_DIST/package.json")" = '["bin","LICENSE","THIRD-PARTY-NOTICES"]' ] \
+  && cmp -s "$WORK/project/LICENSE" "$PLATFORM_DIST/LICENSE" && cmp -s "$WORK/project/LICENSE" "$WORK/npm-dist-1.2.3/main/LICENSE" \
+  && pass "the $KEY package names LICENSE and THIRD-PARTY-NOTICES in its files, and both packages carry the project's LICENSE" \
+  || die "the $KEY package: $(cat "$PLATFORM_DIST/package.json"; ls "$PLATFORM_DIST" "$WORK/npm-dist-1.2.3/main")"
+NOTICES="$(cat "$PLATFORM_DIST/THIRD-PARTY-NOTICES")"
+case "$KEY" in win32-*) want_scopeguard=yes ;; *) want_scopeguard=no ;; esac
+has_scopeguard=no; [[ "$NOTICES" == *$'\nscopeguard 1.'* ]] && has_scopeguard=yes
+[[ "$(tr '\n' ' ' <<< "$NOTICES")" == *" built for $TRIPLE. "* && "$NOTICES" == *$'\ncfg-if 1.'*$'\n  License: MIT OR Apache-2.0\n'* \
+  && "$NOTICES" == *"Apache License"* && "$NOTICES" == *"Permission is hereby granted"* && "$has_scopeguard" = "$want_scopeguard" ]] \
+  && pass "its THIRD-PARTY-NOTICES lists cfg-if with its license texts$( [ "$want_scopeguard" = yes ] && echo ", and scopeguard" || echo ", and not the Windows-only scopeguard")" \
+  || die "THIRD-PARTY-NOTICES for $KEY: $NOTICES"
 
 check_install() { # $1 = label, $2 = bin dir, $3 = node_modules dir
   local label="$1" bin="$2/toy" mods="$3" out
@@ -139,6 +159,9 @@ check_install() { # $1 = label, $2 = bin dir, $3 = node_modules dir
     || die "$label: alias printed: $out"
   set +e; "$bin" exit 7 >/dev/null; local code=$?; set -e
   [ "$code" = 7 ] && pass "$label: exit code is passed through" || die "$label: exit code was $code"
+  cmp -s "$mods/$NAME-$KEY/LICENSE" "$WORK/project/LICENSE" && cmp -s "$mods/$NAME-$KEY/THIRD-PARTY-NOTICES" "$PLATFORM_DIST/THIRD-PARTY-NOTICES" \
+    && pass "$label: the installed $KEY package has the LICENSE and THIRD-PARTY-NOTICES" \
+    || die "$label: the installed $KEY package holds: $(ls -A "$mods/$NAME-$KEY" 2>&1)"
 }
 
 echo "== bun i -g"
