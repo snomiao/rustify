@@ -7,7 +7,34 @@ with `Bun.serve` on 127.0.0.1:3004 by default, a small HTTP API and
 WebSockets, one PTY (bun-pty) per session, and a 1 MB buffer of each
 session's output.
 
-## State
+## State (wtx 0.4.0, 2026-12-12)
+
+`bun i -g @snomiao/wtx` gives the Rust server on Linux and macOS, x64 and
+arm64 (snomiao/wtx#10, released as 0.4.0). Windows still hands every
+invocation back to `wtx.mjs` (ConPTY is not ported). On the four native
+platforms the binary also hands back, before it prints or listens, every
+start-up it does not reproduce exactly: `--help`, `--version`, bun's own
+variables, `.env` files, `bunfig.toml`, colour variables, hosts other than a
+plain IPv4 address, and similar. `rs/parity.gen.mjs` gives each reason.
+
+- **Parity:** 234 cases, all the same on linux-x64, linux-arm64,
+  darwin-arm64 and darwin-x64 (144 answered by the binary, 90 handed back);
+  162 on win32-x64, all handed back. `rs/parity/limits.mjs` adds 10
+  resource checks (sessions freed, clients that stop reading, idle
+  connections, the 128 MiB body cap, large JSON, running out of
+  descriptors) on the four native platforms.
+- **Review:** three independent reviews before the merge. The first found
+  resource regressions the parity cases could not see (unbounded output
+  buffers, sessions never freed, no cap on chunked bodies, quadratic JSON
+  parsing); all were fixed and are now in `limits.mjs`.
+- **Differences from bun, on purpose:** out of descriptors, the binary
+  waits 20 ms between accepts where bun spins; `Number()` of arrays nested
+  about 4,250 deep follows two measured limits, since bun's depends on the
+  stack in use.
+- **0.3.5** (snomiao/wtx#8) fixed the TypeScript faults listed under "For
+  the owner" below, before the port copied them.
+
+## History before 0.4.0
 
 - **Native:** nothing yet. Every invocation goes back to `wtx.mjs` before
   anything is printed or changed, on every system. A server can't hand a
@@ -67,7 +94,7 @@ run after an npm install" of [the ledger](../parity/wtx.toml), and in
 
 ## For the owner
 
-Found in the TypeScript; the binary hands all of it back:
+Found in the TypeScript; all fixed in 0.3.5 (snomiao/wtx#8):
 
 - **Security:** the allow-list that keeps secrets out of sessions has no
   effect on the server's own environment. bun-pty 0.4.8 starts each program
