@@ -397,7 +397,7 @@ The template's own tests are `tests/unit/updates.test.mjs` for the JavaScript,
 and the tests inside `update_check.rs`, which `tests/e2e/toy` compiles. Both
 halves are held to the same versions, levels and notice texts.
 
-## Where the projects stand (2026-12-11)
+## Where the projects stand (2026-12-13)
 
 The levels chosen above are in place in these projects, each carrying the
 updates template v4 or v5 (`templates/updates/`; v5 only adds the `finish`
@@ -415,9 +415,9 @@ that `onStart` returns) and its own peer-version code.
 | onenote-cli | Operates OneNote | U1 + U3 | — | snomiao/onenote-cli#9, #10 |
 | qqdocs | Operates Tencent Docs; also a library | U1 + U3; silent for a project's copy | — | snomiao/qqdocs#7, #8 |
 | dotenvdotenc | Keeps `.env` files and their encrypted twins in sync | U1 + U3 | — | snomiao/dotenvdotenc#11, #12 |
-| gh-live | Operates GitHub; a hub holding the webhook secret | U0 for now; U1 + U3 chosen | P0 for now; P1 chosen (the CLI compares the hub's version; upgrade the hub first) | after its first npm release, snomiao/gh-live#2 |
-| comfy-codesearch | Client of cs.comfy.org | U0 for now; U1 + U3 chosen | — | after snomiao/comfy-codesearch-cli#2 |
-| stdout2webstream | Serves its stdin over HTTP to whoever connects | U0 for now; U1 on stderr chosen | — | after snomiao/stdout2webstream#1 |
+| gh-live | Operates GitHub; a hub holding the webhook secret | U1 + U3 | P1: the hub's 101 response, `hello` and `/` carry its version and protocol; the CLI sends `User-Agent: gh-live/<version>` and says which side to update (upgrade the hub first) | snomiao/gh-live#4 |
+| comfy-codesearch | Client of cs.comfy.org | U1 + U3 | — | snomiao/comfy-codesearch-cli#3 |
+| stdout2webstream | Serves its stdin over HTTP to whoever connects | U1 on stderr: the server shows its notice right after startup via `finish()` (template v5) | — | snomiao/stdout2webstream#2 (merged; awaiting release) |
 | otoji | A library and a web app whose peers are the same web page | U0 | P1: its signalling blobs carry `v: 1` | as chosen |
 | wtx | A PTY WebSocket server used as a library | U0 | — | as chosen |
 | cpu-wait, userbuild, intemp, globflow, my-version | Local only; used in scripts, CI and as libraries | U0, pinned by the projects that use them | — | as chosen |
