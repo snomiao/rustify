@@ -1,0 +1,39 @@
+reconciled = "80948d9"
+
+[[feature]]
+name = "Print the CLI version"
+status = "verified"
+ts = "cli.ts"
+rs = "rs/src/main.rs"
+proof = "tests/scan.test.ts"
+
+[[feature]]
+name = "Scan matching paths in the current directory"
+status = "partial"
+ts = "cli.ts; index.ts"
+rs = "rs/src/main.rs"
+proof = "tests/scan.test.ts"
+note = "Flat literal and wildcard matches use the platform separator for relative paths. Recursive patterns, multiple globs, and additional ignore semantics hand back to the bundled JavaScript scanner (Bun or Node)."
+
+[[feature]]
+name = "Apply repository ignore rules"
+status = "partial"
+ts = "index.ts; read-text.ts"
+rs = "rs/src/main.rs"
+proof = "tests/scan.test.ts"
+note = "Only supported root-level ignore rules (including .. prefix bypass) run in Rust; missing .gitignore or complex rules hand back."
+
+[[feature]]
+name = "Format results as Markdown with an optional message"
+status = "missing"
+ts = "cli.ts; read-text.ts"
+
+[[feature]]
+name = "Command help and other yargs parsing"
+status = "missing"
+ts = "cli.ts"
+
+[[feature]]
+name = "JavaScript globFlow streaming API"
+status = "missing"
+ts = "index.ts; read-text.ts"
