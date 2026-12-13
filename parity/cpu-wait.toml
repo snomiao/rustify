@@ -6,6 +6,7 @@ status = "verified"
 ts = "cpu-wait.js"
 rs = "rs/src/main.rs"
 proof = "rs/tests/parity.mjs"
+note = "Verified for standalone -V and --version on parity-platforms (linux-x64, linux-arm64, darwin-arm64, win32-x64). Also answers natively on darwin-x64 and win32-arm64 (smoke-checked at release without parity runs); multi-argument forms with -V/--version hand back to Commander."
 
 [[feature]]
 name = "Validate CPU threshold, interval and duration"
@@ -13,20 +14,26 @@ status = "partial"
 ts = "cpu-wait.js"
 rs = "rs/src/main.rs"
 proof = "rs/tests/parity.mjs"
-note = "Paired numeric options are handled in Rust. Commander handles combined, attached and noncanonical inputs."
+note = "Paired numeric range errors (-t/--threshold, -d/--duration, -i/--interval, finite f64, no extra arguments) run natively on all 6 platforms; rs/tests/parity.mjs compares --threshold 101, -d -1, and --interval 0 on parity-platforms (darwin-x64 and win32-arm64 are untested by parity). Valid paired options without --quiet (or on non-Linux), -t < 0, -i < 0, and combined, attached, non-finite, or noncanonical inputs hand back to Commander."
 
 [[feature]]
-name = "Wait for low CPU across a continuous interval"
+name = "Wait for low CPU across a continuous interval (quiet CLI on Linux)"
 status = "partial"
-ts = "index.ts"
-rs = "rs/src/linux.rs"
+ts = "cpu-wait.js; index.ts"
+rs = "rs/src/main.rs; rs/src/linux.rs"
 proof = "rs/tests/parity.mjs"
-note = "Native on Linux for quiet waits without a child command (verified in CI on Linux; non-Linux hands back). The CLI and programmatic API use the original implementation for other forms."
+note = "Native on linux-x64 and linux-arm64 for --quiet/-q waits without a child command when interval * 1000 <= i32::MAX. rs/tests/parity.mjs only compares [status, stdout, stderr] and non-handback on --quiet -t 99.99 -d 0.5 -i 0.05 and --quiet -t 100 -d 0 -i 0.01; it does not verify duration > 1s, threshold resets, elapsed wait time, -q, or long flags. Non-quiet waits, child commands, larger intervals, and /proc/stat parse failures hand back to JavaScript."
+
+[[feature]]
+name = "Wait for low CPU on macOS and Windows"
+status = "missing"
+ts = "cpu-wait.js; index.ts"
+note = "linux::wait is compiled only under #[cfg(target_os = \"linux\")]; all waits on macOS (darwin-arm64, darwin-x64) and Windows (win32-x64, win32-arm64) hand back to cpu-wait.js (rs/tests/parity.mjs verifies the handback marker on darwin-arm64 and win32-x64)."
 
 [[feature]]
 name = "Print help, settings and verbose progress"
 status = "missing"
-ts = "cpu-wait.js"
+ts = "cpu-wait.js; index.ts"
 
 [[feature]]
 name = "Run a child command and propagate its status"
@@ -38,9 +45,9 @@ name = "Handle interrupt signals during a wait"
 status = "partial"
 ts = "cpu-wait.js"
 rs = "rs/src/linux.rs"
-note = "The Linux quiet path has a native SIGINT handler. Cross-platform interrupt parity has not been demonstrated."
+note = "Only the Linux quiet wait path without a child command has a native SIGINT handler; non-quiet waits, child-command waits, and non-Linux waits hand back to cpu-wait.js. No signal parity test exists in rs/tests/parity.mjs."
 
 [[feature]]
-name = "Call cpuWait with an onProgress callback from JavaScript"
+name = "Programmatic JavaScript API (cpuWait, with or without onProgress)"
 status = "missing"
 ts = "index.ts"

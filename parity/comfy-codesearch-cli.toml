@@ -6,15 +6,15 @@ status = "partial"
 ts = "cli.ts"
 rs = "rs/src/main.rs"
 proof = "tests/parity.mjs"
-note = "Ordinary HTTP search with full JSON output runs in Rust. Proxy, TLS, and runtime configuration (needs_runtime_configuration), other output modes, and additional invocation forms hand back to JavaScript."
+note = "Ordinary HTTP search with full JSON output runs in Rust (tested on parity-platforms linux-x64, darwin-arm64, win32-x64; linux-arm64, darwin-x64, win32-arm64 also run natively without parity runs). Proxy, TLS, and runtime configuration (needs_runtime_configuration), other output modes, and additional invocation forms hand back to JavaScript."
 
 [[feature]]
 name = "Render the full JSON search response"
 status = "partial"
 ts = "cli.ts"
-rs = "rs/src/main.rs; full-json.mjs"
+rs = "rs/src/main.rs"
 proof = "tests/parity.mjs"
-note = "Checked against a local service. Cases needing JavaScript number or property-order behavior delegate the fetched response to full-json.mjs via Bun or Node."
+note = "Checked against a local service on linux-x64, darwin-arm64, and win32-x64. Cases needing JavaScript number or property-order behavior delegate the fetched response to full-json.mjs via Bun or Node."
 
 [[feature]]
 name = "Prune records and render text or YAML"
@@ -31,16 +31,14 @@ note = "Supported full-JSON syntax (including searches starting with upgrade, su
 
 [[feature]]
 name = "Daily update check and notice on stderr (U1)"
-status = "verified"
+status = "partial"
 ts = "cli.ts; updates.mjs"
 rs = "rs/src/main.rs; rs/src/update_check.rs"
 proof = "tests/updates.test.mjs"
-note = "Uses the rustify updates template v4: checks the npm registry in the background at most once a day and prints the notice on stderr after output when stderr is a terminal. tests/updates.test.mjs covers native search, handed-back search, and dist/cli.mjs; terminal checks skip on Windows."
+note = "Uses the rustify updates template v4: level/off-switch gating, per-copy state scheduling, and stderr notice printing at exit run in Rust, while the background npm registry check and global installer detection spawn updates.mjs check via node or bun on PATH. tests/updates.test.mjs compares native search, handed-back search, and dist/cli.mjs for a Bun global install (CI toggle and PTY notice on Linux/macOS); terminal notice checks skip on Windows (win32-x64 is in parity-platforms)."
 
 [[feature]]
 name = "Self-update command (upgrade [--check] [--to <version>])"
-status = "verified"
+status = "missing"
 ts = "cli.ts; updates.mjs"
-rs = "rs/src/main.rs; rs/src/update_check.rs"
-proof = "tests/parity.mjs; tests/updates.test.mjs"
-note = "Both halves match upgrade only when followed solely by its own options (--check, --to, --help, -h); other lines starting with upgrade and search upgrade remain searches. updates.mjs runs via node or bun on PATH, tests/parity.mjs normalizes Cargo.toml vs package.json versions on an unreleased checkout, and mock-npm install tests skip on Windows."
+note = "Rust (rs/src/main.rs upgrade_args) matches upgrade only when followed solely by --check, --to, --help, or -h (other lines starting with upgrade and search upgrade stay searches), then rs/src/update_check.rs spawns updates.mjs upgrade via node or bun on PATH. tests/parity.mjs (normalizing version strings on a checkout) and tests/updates.test.mjs (mock-npm install skipped on Windows) check the wrapper against cli.ts."
