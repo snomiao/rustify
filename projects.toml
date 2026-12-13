@@ -235,7 +235,7 @@ repo = "snomiao/intemp"
 npm = "intemp"
 crate = "intemp"
 manifest = "rs/Cargo.toml"
-ts = ["index.ts", "bin/intemp.mjs"]
+ts = ["index.ts", "bin/intemp.mjs", "index.spec.ts"]
 rust = ["rs/src"]
 
 [[project]]
@@ -253,5 +253,5 @@ repo = "snomiao/userbuild"
 npm = "userbuild"
 crate = "userbuild"
 manifest = "rs/Cargo.toml"
-ts = ["cli.ts", "command.ts", "index.ts", "meta.mjs", "compile.mjs"]
+ts = ["cli.ts", "command.ts", "index.ts", "index.spec.ts", "meta.mjs"]
 rust = ["rs/src"]

@@ -6,6 +6,7 @@ status = "verified"
 ts = "cli.ts"
 rs = "rs/src/main.rs"
 proof = "tests/scan.test.ts"
+note = "Verified for standalone --version and -v on linux-x64, darwin-arm64, and win32-x64 (parity-platforms); linux-arm64, darwin-x64, and win32-arm64 also answer natively without running parity cases. Other invocations and GLOBFLOW_NO_NATIVE hand back to bin/cli.js."
 
 [[feature]]
 name = "Scan matching paths in the current directory"
@@ -13,7 +14,7 @@ status = "partial"
 ts = "cli.ts; index.ts"
 rs = "rs/src/main.rs"
 proof = "tests/scan.test.ts"
-note = "Flat literal and wildcard matches use the platform separator for relative paths. Recursive patterns, multiple globs, and additional ignore semantics hand back to the bundled JavaScript scanner (Bun or Node)."
+note = "Single flat ASCII literals and single-* wildcards ([A-Za-z0-9._-* ]) use the platform separator for relative paths (verified on linux-x64, darwin-arm64, and win32-x64; linux-arm64, darwin-x64, and win32-arm64 also answer natively without parity cases). No-arg default (./**/*), recursive patterns, multiple globs, other glob syntax (*.*, ?, [], {}), non-ASCII names/patterns, ./.. / -* / numeric literals, symlinks, and GLOBFLOW_NO_NATIVE hand back to bin/cli.js (Bun or Node)."
 
 [[feature]]
 name = "Apply repository ignore rules"
@@ -21,7 +22,7 @@ status = "partial"
 ts = "index.ts; read-text.ts"
 rs = "rs/src/main.rs"
 proof = "tests/scan.test.ts"
-note = "Only supported root-level ignore rules (including .. prefix bypass) run in Rust; missing .gitignore or complex rules hand back."
+note = "Only supported root-level ASCII ignore rules (single-* or literal, optional ! and leading /, trailing / skipped, case-insensitive, .. prefix bypass) run in Rust (verified on linux-x64, darwin-arm64, and win32-x64; linux-arm64, darwin-x64, and win32-arm64 also answer natively without parity cases). Missing .gitignore, complex rules, and GLOBFLOW_NO_NATIVE hand back."
 
 [[feature]]
 name = "Format results as Markdown with an optional message"

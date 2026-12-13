@@ -6,7 +6,7 @@ status = "partial"
 ts = "index.ts; bin/intemp.mjs"
 rs = "rs/src/main.rs"
 proof = "rs/parity.json"
-note = "Rust recognizes an empty directory or a single eligible flat template. Other discovery cases hand back to bin/intemp.mjs."
+note = "Rust recognizes an empty directory or a single eligible flat template (tested on parity-platforms linux-x64, darwin-arm64, win32-x64; linux-arm64, darwin-x64, win32-arm64 also run natively without parity cases). Multiple templates, nested directories, missing env vars, INTEMP_NO_NATIVE, and other discovery cases hand back to bin/intemp.mjs."
 
 [[feature]]
 name = "Render literal content and inline environment slots"
@@ -14,7 +14,7 @@ status = "partial"
 ts = "index.ts; bin/intemp.mjs"
 rs = "rs/src/main.rs"
 proof = "rs/parity.json"
-note = "Simple templates run in Rust. Additional runtime configuration (.env*, bunfig.toml, TTY/FORCE_COLOR), unsupported syntax and error formatting retain the JavaScript behavior."
+note = "Simple templates run in Rust (Rust-only INTEMP_NO_NATIVE forces hand-back, and a broken stdout pipe exits 1). Runtime configuration (.env, .env.local, .env.{development,production,test}{,.local}, bunfig.toml, TTY/FORCE_COLOR), unsupported syntax, missing env vars, and error formatting retain the JavaScript behavior."
 
 [[feature]]
 name = "Resolve file includes and HTTP URL slots"
