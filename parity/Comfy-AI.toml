@@ -1,6 +1,45 @@
 # Parity ledger for Comfy-AI (npm package comfy-ai, command `comfy-ai`).
 # Format and rules: parity/README.md.
 #
+# Reconciled with ef264fd (1.4.0), 2026-12-13, and brought up to date with
+# the port of --help, --version, yargs's usage errors, tail and attach
+# (snomiao/Comfy-AI pull request #8, merged as 0820c16 and released as
+# 1.5.0 the same day; npm latest is 1.5.0). The TypeScript changed after aa56999
+# in four ways, each with an entry below: an update check in the background
+# and its notice (updates.mjs, rustify's updates template, called from
+# ts/cli.ts's onStart), `comfy-ai upgrade`, list naming the comfy-ai of the
+# daemon and of each tab (ts/versions.ts), and the daemon's hello naming its
+# version (ts/serve.ts, part of the daemon). The port had followed them
+# already (1.3.0 and 1.4.0: rs/src/update_check.rs, rs/src/versions.rs, the
+# `versions:` cases); the help texts the binary prints are recorded from
+# dist/cli.js by rs/help.gen.mjs into rs/src/help.rs, which proof.sh checks.
+#
+# What the binary answers itself now: logout, pair, list, send, kill, eval,
+# tail and attach in their plain spellings, a bare `comfy-ai`, --help and
+# the word `help`, --version, and yargs's usage errors, on Linux, macOS and
+# Windows; a plain `comfy-ai upgrade` it hands to updates.mjs itself (with
+# node or bun). Still JavaScript: serve (the daemon), yargs's less common
+# spellings (options other than the commands' own, `--`, values that start
+# with a dash), every command with a terminal on Windows, and the
+# situations the entries below name. The text below this paragraph and the
+# next is the history of the first port, as it was written then.
+#
+# The proof is rs/parity.json (731 cases, written by rs/parity.gen.mjs),
+# run by rs/parity/proof.sh as before. In the release run of 1.5.0
+# (snomiao/Comfy-AI run 49079399093, at 0820c16), each with bun 1.4.5 and
+# the binary built there: Linux x64 (4 lanes, 18 min) and macOS arm64 (3
+# lanes, 16 min, cargo test beside it: 39 and 10 passed) all 731 cases the
+# same, 606 answered by the binary, 125 handed back, the terminal run the
+# same; Windows x64 (3 lanes, 11.5 min, cargo test beside it: 40 and 10
+# passed) 672 the same, 551 answered by the binary, 121 handed back, 59
+# skipped there (49 need a terminal, 3 a POSIX file mode, 3 a symbolic link,
+# 2 a signal, 1 a command line over Windows' limit, 1 a no_proxy that bun on
+# Windows does not pass on). The pull request's own run at 92d45e9 (the same
+# tree) gave the same counts. The verify jobs of the release passed on all
+# six images (Linux x64 and arm64, macOS arm64 and x64, Windows x64 and
+# arm64), with `comfy-ai --help`, `--version` and `nope` answered by the
+# binary.
+#
 # First written by reading the code at aa56999 (1.2.2), 2026-11-27; brought
 # up to date with the port on the project's branch build/rustify-pipeline
 # (pull request snomiao/Comfy-AI#1), 2026-11-28, and again after an
@@ -150,44 +189,75 @@
 #   creates ~/.bun in the home directory it runs with; the state file keeps
 #   the token in clear text with the umask's mode; /spa takes any origin, and
 #   any /ctl client may act on any session (see the daemon entries).
+# - Found in the round of --help, --version, usage errors, tail and attach
+#   (2026-12-13): tail and attach print bun's TypeError report and go on
+#   where an event's payload is missing or null (any tab or daemon can send
+#   one) or a field is an object with its own `toString` key; the binary
+#   ends there with its Rust-only message (exit 1), and the same message now
+#   covers that key in pair and eval, where list goes back. Writing to a
+#   stdout whose reader has gone, bun prints an EPIPE report once and goes
+#   on; the binary goes on silently. tail never ends by itself, not even
+#   when the daemon has gone (the binary does the same). Before this round
+#   the binary sent `comfy-ai upgrade --help`, `upgrade x` and `UPGRADE` to
+#   updates.mjs, which answered with its own usage text (exit 0 or 2) where
+#   yargs prints its help or `Unknown argument` (exit 1); it now answers
+#   them as yargs does. `comfy-ai upgrade --check` asks the registry even
+#   with COMFY_AI_UPDATES=off (that switch is for the background check).
+#   The first run after a pnpm install goes through pnpm's command script,
+#   which exports NODE_PATH, and the binary hands every invocation with a
+#   NODE_ variable back to bun (the startup entry): on a machine with node
+#   and no bun that first run says `comfy-ai needs bun`, whatever the
+#   command; later runs start the binary directly and answer. Seen in the
+#   smoke test of pull request #8 on every system; the node-only smoke
+#   lines start with a line that goes back for that reason.
 
-reconciled = "aa56999"
+reconciled = "0820c16"
 
 # ───────────────────────────── The command ─────────────────────────────
 
 [[feature]]
 name = "comfy-ai (CLI entry point, run by bun)"
 status = "partial"
-ts = "package.json:7 bin; package.json:30 build:cli; ts/cli.ts:1; ts/cli.ts:273"
-rs = "rs/src/main.rs; rs/src/cli.rs:52 parse; rs/src/bun.rs:17 startup"
+ts = "package.json:7 bin; package.json:30 build:cli; ts/cli.ts:1; ts/cli.ts:319 yargs"
+rs = "rs/src/main.rs; rs/src/cli.rs:124 parse; rs/src/cli.rs:65 plain_upgrade; rs/src/bun.rs:17 startup"
 proof = "rs/parity.json; rs/parity/proof.sh"
-note = "The bin is ./dist/cli.js, a `bun build --target bun` bundle of ts/cli.ts with yargs 18.0.0 inside it; the binary hands back to it. The binary takes the command lines of logout, pair, list, send, eval and kill in their plain spellings (positionals, `-s <id>`, `--session <id>`, `--session=<id>`, `--daemon <url>`, `--daemon=<url>`, in either order, words such as `version`, `completion`, `HELP`, `help me` that yargs takes as values) and an empty one; it hands back every other shape (53 `argv:` cases), and every invocation where bun does more than run the program (the `startup:` entry). `serve`, `tail` and `attach` are not ported."
+note = "The bin is ./dist/cli.js, a `bun build --target bun` bundle of ts/cli.ts with yargs 18.0.0 inside it; the binary hands back to it. The binary reads every command line as yargs does for these shapes: words that do not start with a dash are positionals, --help and --version anywhere, and after the command word its own options in their plain spellings (send and eval `-s <id>`, `--session <id>`, `--session=<id>`; list `--daemon <url>`, `--daemon=<url>`; upgrade `--check`, `--to <v>`, `--to=<v>`), each at most once with a value that does not start with a dash. Then, as yargs decides: help (see --help), the version, an unknown command or a wrong number of positionals (usage errors), or the command (also tail and attach now). Every other shape goes back before anything is printed (`argv:` cases marked handback: other options, `--`, a value that starts with a dash or is given twice, a word before the command that starts with a dash, an empty text), and every invocation where bun does more than run the program (the `startup:` entry). `serve` is not ported. A plain `upgrade` line goes to updates.mjs (see the upgrade entry); before this round the binary sent every line whose first word was upgrade in any letter case there (`upgrade --help`, `upgrade x`, `UPGRADE`), where yargs answers them otherwise: it now answers those as yargs does and sends the rest to dist/cli.js."
 
 [[feature]]
 name = "--help (global and per command)"
-status = "missing"
-ts = "ts/cli.ts:354; ts/cli.ts:275"
-note = "Handed back on every system, and so is the word `help` anywhere on the command line (cases `argv: --help`, `argv: pair --help`, `argv: pair <url> help`, `argv: send help`, `argv: help as a command`). yargs-generated help on stdout, exit 0; always English in the bundle (y18n finds no locale files beside dist/cli.js)."
+status = "verified"
+ts = "ts/cli.ts:319 yargs; ts/cli.ts:418 help"
+rs = "rs/src/cli.rs:282 help; rs/src/cli.rs:316 daemon_option; rs/src/help.rs; rs/help.gen.mjs"
+proof = "rs/parity.json; rs/parity/proof.sh; rs/help.gen.mjs --check"
+note = "62 `help:` cases and the `argv:` ones for help. yargs's texts for the eleven topics (global and each command) are recorded from dist/cli.js by rs/help.gen.mjs into rs/src/help.rs (proof.sh fails when they differ); the binary picks the topic as yargs does: --help anywhere or the word help as the last positional, the topic the first positional where it names a command, else the global help (`nope --help`, `help help`, `pair a b --help`, `--version --help`, `SEND --help`). list's `--daemon` line shows COMFY_AI_DAEMON's value as its default (ws: made http:, the built-in daemon when unset or empty), laid out as cliui does at 80 columns: on the option's line while it fits there (48 characters), on a line of its own up to 56. Proven on a pipe and with stdout a terminal of 80 columns (Linux and macOS). Handed back: a terminal narrower than 80 columns (yargs wraps for it), YARGS_DISABLE_WRAP, a --daemon default over 56 characters or not printable ASCII, translations beside an installed dist/cli.js (`<dir of dist>/../../locales`, which y18n reads) or a locale that could name a file elsewhere, and on Windows a terminal (own entry)."
 
 [[feature]]
 name = "--version"
-status = "missing"
-ts = "ts/cli.ts:355"
-note = "Handed back (case `argv: --version`). yargs prints the version of the first package.json found walking up from the directory above the last node_modules in dist/cli.js's own path, or from the current directory in a checkout: `unknown` under `bun i -g`."
+status = "verified"
+ts = "ts/cli.ts:419 version"
+rs = "rs/src/version.rs:27 text; rs/src/version.rs:82 find_up"
+proof = "rs/parity.json; rs/parity/proof.sh"
+note = "29 `version:` cases. yargs prints the version of the first package.json found walking up from the directory above the last `node_modules` in dist/cli.js's real path (symbolic links resolved, as bun gives it), or, where that path has no node_modules (a checkout), from the current directory; `unknown` where it finds none, one without a version, an empty or null version, a file that is not JSON or has a byte order mark, or a package.json that is a directory. The binary walks the same way, with node's path rules ported (a start with an extension counts as a file; `node_modules` matched inside a name, as substring does), and is proven against installed layouts the cases build (`bun i -g` gives `unknown`). Handed back: a version that is not a string (console.log formats a number or true otherwise), a version given twice (bun warns), a package.json that is not UTF-8, and on Windows a terminal (own entry)."
 
 [[feature]]
 name = "usage errors and the error line (exit 1)"
-status = "partial"
-ts = "ts/cli.ts:352 demandCommand; ts/cli.ts:353 strict; ts/cli.ts:356 fail"
-rs = "rs/src/cli.rs:103 run; rs/src/bun.rs:170 error_colour"
+status = "verified"
+ts = "ts/cli.ts:416 demandCommand; ts/cli.ts:417 strict; ts/cli.ts:420 fail"
+rs = "rs/src/cli.rs:124 parse; rs/src/cli.rs:212 unknown_arguments; rs/src/cli.rs:219 run; rs/src/bun.rs:170 error_colour"
 proof = "rs/parity.json; rs/parity/proof.sh"
-note = "Native: a bare `comfy-ai` (`Specify a command`, exit 1) and the `error: <message>` line for every error the ported commands throw, red where bun makes console.error red (stderr a terminal, FORCE_COLOR, NO_COLOR, TERM dumb or unset, CI, COLORTERM; proven by the `--tty stdout,stderr` run and the `tty` and `colour:` cases on Linux and macOS). Handed back: yargs's own messages (unknown argument or command, missing positional); console.error where stdout is a terminal and stderr is not, unless NO_COLOR or FORCE_COLOR decides (bun decides by TERM and more); a NO_COLOR or FORCE_COLOR value whose meaning was not tried; NO_COLOR and FORCE_COLOR both set, whatever their values (the bundle imports node's assert, and bun then prints `(node:<pid>) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.` and `(Use `bun --trace-warnings ...` …)` before the command's output, for every command; seen with NO_COLOR not empty and FORCE_COLOR empty, 1, 2, 3 or true); on Windows anything on a terminal (the parity runner has none there). Handed back on Windows with both variables set, bun's warning names itself `bun` where a bun started from a shell writes `bun.exe` (normalized in those cases)."
+note = "51 `usage:` cases. Native: a bare `comfy-ai` (`Specify a command`), yargs's own messages through the fail() handler, exit 1: `Unknown argument: x` / `Unknown arguments: a, b` for every positional that is not a command name when the first is not one (`nope pair x logout` gives `nope, x`), and for the extra positionals of a command (duplicates kept, command names too: `send hi pair`), with numbers as typed (`1e3`, `0x10`) and empty or blank words in double quotes; `Not enough non-option arguments: got 0, need at least 1`; and the `error: <message>` line for every error the ported commands throw. Red where bun makes console.error red (stderr a terminal, FORCE_COLOR, NO_COLOR, TERM dumb or unset, CI, COLORTERM; proven by the `--tty stdout,stderr` run and the `tty` and `colour:` cases on Linux and macOS). Handed back: the less common spellings (an unknown option, `--`, a negative number, `upgrade --bogus`); console.error where stdout is a terminal and stderr is not, unless NO_COLOR or FORCE_COLOR decides (bun decides by TERM and more); a NO_COLOR or FORCE_COLOR value whose meaning was not tried; NO_COLOR and FORCE_COLOR both set, whatever their values (the bundle imports node's assert, and bun then prints `(node:<pid>) Warning: The 'NO_COLOR' env is ignored due to the 'FORCE_COLOR' env being set.` and `(Use `bun --trace-warnings ...` …)` before the command's output, for every command); translations beside an installed dist/cli.js; and on Windows a terminal (own entry). Handed back on Windows with both variables set, bun's warning names itself `bun` where a bun started from a shell writes `bun.exe` (normalized in those cases)."
+
+[[feature]]
+name = "every command with a terminal on Windows"
+status = "missing"
+ts = "package.json:7 bin"
+note = "On Windows the binary hands back every invocation whose stdout or stderr is a console (rs/src/bun.rs red_errors; --help, --version and attach's stdin check it too): the parity runner has no terminal there, so nothing on a Windows terminal is proven. So a user who types `comfy-ai --help`, `comfy-ai list` or `comfy-ai tail` in a Windows terminal still waits for bun; through a pipe or a file the binary answers there as on Linux and macOS. attach also goes back on Windows when its stdin is a console."
 
 [[feature]]
 name = "what bun does before the program: .env, bunfig.toml, package.json and tsconfig.json up the tree, BUN_/NODE_ variables, proxies"
 status = "partial"
 ts = "package.json:7 bin"
-rs = "rs/src/bun.rs:17 startup; rs/src/bun.rs:88 quiet_for_bun; rs/src/bun.rs proxied"
+rs = "rs/src/bun.rs:17 startup; rs/src/bun.rs:88 quiet_for_bun; rs/src/bun.rs:156 proxied"
 proof = "rs/parity.json; rs/parity/proof.sh"
 note = "60 `startup:` cases. Handed back before anything is printed: a .env, .env.local, .env.development or .env.development.local in the current directory (bun loads them; .env.production, .envrc and a .env in a parent directory are not loaded and stay native), bunfig.toml there or in ~/.bunfig.toml or $XDG_CONFIG_HOME/.bunfig.toml ($XDG_CONFIG_HOME/bun/bunfig.toml and one in a parent directory are not read and stay native), any BUN_ (but BUN_INSTALL*), NODE_, MIMALLOC_ or ICU_ variable, NO_COLOR and FORCE_COLOR together (see the error line), for the commands that connect any HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY, WS_PROXY or WSS_PROXY in any case, and a package.json, tsconfig.json or jsconfig.json in the current directory or any above it unless it is one bun 1.4.0 was seen to read without a word: strict JSON (a JSON-with-comments tsconfig.json, which bun reads silently, also goes back) with no key twice in any object (bun warns `Duplicate key`); in a package.json no `type` other than module or commonjs, no `exports` or `imports`, and a `browser` object only of strings and booleans; in a tsconfig.json or jsconfig.json no `extends`, a jsxFactory and jsxFragmentFactory that are dotted names, importsNotUsedAsValues remove, preserve or error, and `paths` an object of arrays of strings with at most one `*` in each pattern and substitution, every substitution starting with ./ or ../ unless baseUrl is a string. Other fields and other value types bun does not warn about stay native (name, main, browser, bin, dependencies, sideEffects, workspaces of any type; baseUrl, jsx, jsxImportSource of any type; a file that is an array, null or a number). So a command run inside a JavaScript project with an ordinary package.json and tsconfig.json is native; one next to a .env file, or under a tsconfig.json with `extends` or with `paths` such as `src/*` and no baseUrl, is not."
 
@@ -196,31 +266,31 @@ note = "60 `startup:` cases. Handed back before anything is printed: a .env, .en
 [[feature]]
 name = "serve [--port] [--host] [--verbose]"
 status = "missing"
-ts = "ts/cli.ts:276; ts/serve.ts:77; ts/serve.ts:400"
+ts = "ts/cli.ts:322; ts/serve.ts:96; ts/serve.ts:446"
 note = "Handed back on every system (case `serve --port 0 is handed back`), not ported: a long-running Bun.serve daemon whose HTTP and WebSocket behaviour (headers, idle timeout, pings, payload limit) would all need proving. The parity cases use this TypeScript daemon as their stand-in. Starts on --host (default 127.0.0.1) and --port (default 7437), prints on stderr `comfy-ai bridge listening on http://<host>:<port>`, the three endpoints and `Press Ctrl+C to stop.`; --verbose logs `[comfy-ai] session opened <id> <title>`, `session closed <id>`, `cli disconnected`, `pair-request <code> → <id>` (seen in the cases' daemon log)."
 
 [[feature]]
 name = "daemon: GET /pair/<code> (claim a pairing code)"
 status = "missing"
-ts = "ts/serve.ts:127; ts/serve.ts:114 purgeExpiredPairs; ts/serve.ts:65 PAIR_DEFAULT_TTL_MS"
+ts = "ts/serve.ts:146; ts/serve.ts:133 purgeExpiredPairs; ts/serve.ts:73 PAIR_DEFAULT_TTL_MS"
 note = "Part of serve (handed back). Seen through `pair`'s cases: 400 `missing code`, 404 `unknown or expired pairing code` (also for a code past its ttlMs), 410 `session for this code is no longer open`, 200 `{ok,sessionId,title,token}` with the tab told `paired`. The token is issued and the code removed before Response.json: a title too deep for JSON.stringify (about 40,000 levels) gives bun's HTML error page with status 500 after the claim (for the owner)."
 
 [[feature]]
 name = "daemon: /spa WebSocket (browser tab sessions)"
 status = "missing"
-ts = "ts/serve.ts:173; ts/serve.ts:227; ts/serve.ts:247; ts/serve.ts:263 handleSpaMessage"
+ts = "ts/serve.ts:192; ts/serve.ts:246; ts/serve.ts:272; ts/serve.ts:298 handleSpaMessage"
 note = "Part of serve (handed back). Upgrades any request to /spa with no token and no Origin check: any page in a browser on the machine can open a session (for the owner). Frames that are not JSON objects with v === 1 are dropped; hello opens a session, event fans out to subscribed /ctl sockets, evalResult goes to the socket that has the opId pending, pair-request registers a code. What a tab sends (title, exitCode, stdout, stderr) is passed on unchecked."
 
 [[feature]]
 name = "daemon: /ctl WebSocket (CLI clients, token check)"
 status = "missing"
-ts = "ts/serve.ts:185; ts/serve.ts:324 handleCtlMessage"
+ts = "ts/serve.ts:204; ts/serve.ts:364 handleCtlMessage"
 note = "Part of serve (handed back). A token no open session holds is refused with 401 `invalid token`; without a token the socket is accepted, unbound. The session a frame names is not checked against the token: any /ctl client may list, watch, send to, eval in and abort any open session (for the owner). Seen through the client commands' cases against the TypeScript daemon."
 
 [[feature]]
 name = "daemon: GET /health and the banner on every other path"
 status = "missing"
-ts = "ts/serve.ts:211; ts/serve.ts:219"
+ts = "ts/serve.ts:230; ts/serve.ts:238"
 note = "Part of serve (handed back). `pair` cases ask both: /health answers `{\"status\":\"ok\",\"version\":1,\"sessions\":N}`, any other path the text/plain banner, whose endpoint list shows the --port given (0 for `--port 0`)."
 
 # ───────────────────────────── The client commands ─────────────────────────────
@@ -228,99 +298,121 @@ note = "Part of serve (handed back). `pair` cases ask both: /health answers `{\"
 [[feature]]
 name = "pair <url>"
 status = "verified"
-ts = "ts/cli.ts:292; ts/cli.ts:124 cmdPair"
-rs = "rs/src/cli.rs:325 pair; rs/src/net.rs:39 get"
+ts = "ts/cli.ts:338; ts/cli.ts:156 cmdPair"
+rs = "rs/src/cli.rs:563 pair; rs/src/net.rs:39 get"
 proof = "rs/parity.json; rs/parity/proof.sh"
 note = "73 `pair:` cases. Native: the refusal of a URL that does not start with `http` after JavaScript's trim (before any request, any text); and a GET to http://localhost or http://127.x.y.z with a plain path, against the TypeScript daemon (a claim with or without a title, a title of 1.1 MB, nested 300 and 1000 levels deep, with a lone surrogate, numbers such as 0.30000000000000004 or 1459077941253781.25 written as JavaScript writes them, an empty title, an unknown, missing, expired or orphaned code, a percent escape, /health, the banner) and a fake server answering 2xx/4xx/5xx JSON objects of every shape (ok, error and the session fields as strings, numbers, null, objects, arrays, keys twice, a lone surrogate in a key, escapes); the state file written as JSON.stringify(…, null, 2) does, with JavaScript's key order and numbers, lone surrogates as \\udxxx, and the daemon URL as URL.toString() writes it. The answer is read to its Content-Length, of any size. Handed back before the request: https, other hosts, a query, an unusual spelling, a path that starts with // (bun's fetch sends //pair/C and ///pair/C as /pair/C), a stdout-only terminal, and on Windows a state file in the current directory. Handed back after the request, where the whole answer shows that no comfy-ai daemon gave out a token (the JavaScript asks again; for a comfy-ai daemon that only reads): anything but a JSON object at a status below 500 (what is not JSON, such as the daemon's banner, an HTML page, a trailing comma or white space, since res.json()'s words for it change with bun's version; JSON that is an array, null or a string; an empty body, a byte order mark or bytes that are not UTF-8, which res.json() reads and no daemon sends); a redirect, an encoded or chunked body, two lengths, a status without a body; anything to a path that is not /pair/…; a failed connection (bun's words). Before the claim the binary checks that the state file can be written. After a claim it never hands back: a connection broken before the whole answer, a 5xx that is not a JSON object (bun's HTML error page where the daemon's handler threw after the claim), a value nested deeper than 1000 levels, or a write that fails after all end with the Rust-only message (the code is used up by then)."
 
 [[feature]]
 name = "list [--daemon <url>]"
 status = "verified"
-ts = "ts/cli.ts:303; ts/cli.ts:149 cmdList"
-rs = "rs/src/cli.rs:415 list; rs/src/cli.rs:462 sessions_text"
+ts = "ts/cli.ts:349; ts/cli.ts:181 cmdList; ts/cli.ts:141 daemonLine; ts/versions.ts"
+rs = "rs/src/cli.rs:658 list; rs/src/cli.rs:707 sessions_text; rs/src/cli.rs:749 daemon_line; rs/src/versions.rs"
 proof = "rs/parity.json; rs/parity/proof.sh"
-note = "43 `list:` cases, against the TypeScript daemon (two tabs, none, a title with U+2028; the age normalized there to `+<AGE>s`, 0 or 1) and a fake daemon: `(no SPA tabs connected)`, ids and titles of every JSON type as template literals write them (no format codes applied, a lone surrogate as U+FFFD, numbers to the last digit, arrays nested to 1000 levels), `(untitled)`, ages by toFixed(0) (also negative, NaN, 1e+297), a field nested 300 or 100,000 levels deep, a frame of 17 MB, frames it ignores (not JSON, null, v other than 1), a binary frame (bun reads it as text), a refused upgrade, nothing listening, the daemon closing (also with 4000) or dropping the connection or never answering (it waits for ever, as the TypeScript does: compared for 2.5 to 20 s), --daemon against COMFY_AI_DAEMON (also ws:) and the paired daemon, a state file nested 300 levels deep naming the daemon. Handed back: the built-in daemon (own entry), wss:/https and other hosts or spellings (also --daemon ws:), and after the request an answer no comfy-ai daemon gives (sessions not a list or missing, a session not an object, an id or title nested deeper than 1000 levels) or a message over 128 MiB (bun 1.4.0 waits for ever, 1.4.4 fails with `list failed`): the JavaScript asks again, read-only, one more /ctl connection."
+note = "Since 1.4.0 it also names the comfy-ai each tab runs (`  comfy-ai <v>`, and whether it is older or newer than this one) and, on stderr, the daemon's (`daemon: …`, with how to update the older side): 27 `versions:` cases (versions of every JSON type, plainVersion's rule at 64 and 65 characters, pre-releases, the TypeScript daemon and tabs naming theirs). Before that, 43 `list:` cases, against the TypeScript daemon (two tabs, none, a title with U+2028; the age normalized there to `+<AGE>s`, 0 or 1) and a fake daemon: `(no SPA tabs connected)`, ids and titles of every JSON type as template literals write them (no format codes applied, a lone surrogate as U+FFFD, numbers to the last digit, arrays nested to 1000 levels), `(untitled)`, ages by toFixed(0) (also negative, NaN, 1e+297), a field nested 300 or 100,000 levels deep, a frame of 17 MB, frames it ignores (not JSON, null, v other than 1), a binary frame (bun reads it as text), a refused upgrade, nothing listening, the daemon closing (also with 4000) or dropping the connection or never answering (it waits for ever, as the TypeScript does: compared for 2.5 to 20 s), --daemon against COMFY_AI_DAEMON (also ws:) and the paired daemon, a state file nested 300 levels deep naming the daemon. Handed back: the built-in daemon (own entry), wss:/https and other hosts or spellings (also --daemon ws:), and after the request an answer no comfy-ai daemon gives (sessions not a list or missing, a session not an object, an id or title nested deeper than 1000 levels) or a message over 128 MiB (bun 1.4.0 waits for ever, 1.4.4 fails with `list failed`): the JavaScript asks again, read-only, one more /ctl connection."
 
 [[feature]]
 name = "tail [session]"
-status = "missing"
-ts = "ts/cli.ts:310; ts/cli.ts:175 cmdTail"
-note = "Handed back on every system (case `tail is handed back`), not ported: it runs until interrupted, and a payload that is null or missing makes the TypeScript print bun's TypeError report and go on, which cannot be reproduced once printing has begun. The stand-in can interrupt a command after its events (scene `interrupt`), for a later port."
+status = "verified"
+ts = "ts/cli.ts:356; ts/cli.ts:213 cmdTail"
+rs = "rs/src/cli.rs:822 stream; rs/src/cli.rs:951 Screen"
+proof = "rs/parity.json; rs/parity/proof.sh"
+note = "47 `tail:` cases, against a fake daemon and the TypeScript daemon with stand-in tabs: the `subscribe` frame, `tailing <id> — Ctrl+C to exit` on stderr (red on a terminal), each event as a line (event lines entry) and each error the daemon sends as `error: <message>` on stderr (its message a string, a number, an array, an object, null, missing, with format codes), frames it ignores, a binary frame, the session named, paired or set by COMFY_AI_DAEMON, the token form-encoded or absent, nothing listening, a refused upgrade, a token whose tab has closed, an unknown session (the daemon answers nothing). Like the TypeScript it listens for as long as it lives, also after the daemon has closed or dropped the connection: the cases stop both after 3 s (exit 124 on both sides) or with SIGINT after the tab's events (skipped on Windows, which has no signal to send). Not reproduced, after the subscribe: an event whose payload is missing or null, or whose text is an object with a key `toString` or nested deeper than 1000 levels, where the TypeScript's listener throws, bun prints its TypeError report and the command goes on; the binary ends with the Rust-only message (exit 1). A stdout whose reader has gone: bun prints an EPIPE report once and goes on, the binary goes on without it. Handed back: as for every command that connects, stdout a terminal with stderr not, and on Windows a terminal (own entry)."
 
 [[feature]]
 name = "attach [session]"
-status = "missing"
-ts = "ts/cli.ts:316; ts/cli.ts:189 cmdAttach"
-note = "Handed back on every system (case `attach is handed back`), not ported: like tail, and it reads stdin with bun's `for await (const line of console)`. The stand-in can feed stdin step by step (scene `stdin`), for a later port."
+status = "verified"
+ts = "ts/cli.ts:362; ts/cli.ts:227 cmdAttach"
+rs = "rs/src/cli.rs:822 stream; rs/src/cli.rs:917 stdin_lines"
+proof = "rs/parity.json; rs/parity/proof.sh"
+note = "38 `attach:` cases and every `tail` situation again for attach (its banner `attached to <id> — type to send, Ctrl+D to detach`). stdin read as bun's `for await (const line of console)` gives it: split at LF only, bytes that are not UTF-8 as U+FFFD (a cut sequence, overlong forms, surrogates), each line trimmed as String.prototype.trim does (CR, tab, U+3000, U+00A0, U+FEFF, U+2028) and sent as a `send` frame unless empty, the last piece without a line end sent at the end of the input, a line in pieces, 50 lines at once, 200 KB; then a close and exit 0, with what comes after the close not read. Through the TypeScript daemon the tab receives each line; after the daemon closes, later lines are dropped and the end of the input still ends the command. Typed at a terminal (Linux and macOS, 2 cases): lines, and a line ended by Ctrl+D, which is sent at the second Ctrl+D. Interrupted with SIGINT (skipped on Windows). As tail for what is not reproduced and what goes back; also handed back on Windows when stdin is a console."
 
 [[feature]]
 name = "send <text> [-s|--session]"
 status = "verified"
-ts = "ts/cli.ts:322; ts/cli.ts:209 cmdSend"
-rs = "rs/src/cli.rs:507 send"
+ts = "ts/cli.ts:368; ts/cli.ts:247 cmdSend"
+rs = "rs/src/cli.rs:780 send"
 proof = "rs/parity.json; rs/parity/proof.sh"
 note = "43 `send:` cases and the `argv: send …` ones: the frame byte for byte (JSON.stringify's escapes, text as given, numbers-looking text, a single space, a newline, U+2028, 100 KB), the /ctl URL with the token form-encoded, 50 ms then a close; through the TypeScript daemon to the tab (`{type:send,text,source:remote}`), to another tab with the paired token, to an unknown session (exit 0, nothing printed), a token whose tab closed (401: `cannot reach daemon`), a refused upgrade, nothing listening, the daemon answering an error (unheard). The close code (1000, or none) is logged as the normal end: bun sends either. Handed back: as for every command that connects (other entries), and a state file whose token or session id is not a string."
 
 [[feature]]
 name = "eval <script> [-s|--session] (exit code of the tab's run)"
 status = "verified"
-ts = "ts/cli.ts:331; ts/cli.ts:219 cmdEval"
-rs = "rs/src/cli.rs:544 eval; rs/src/cli.rs:600 eval_result; rs/src/cli.rs:624 exit_status"
+ts = "ts/cli.ts:377; ts/cli.ts:257 cmdEval"
+rs = "rs/src/cli.rs:1041 eval; rs/src/cli.rs:1097 eval_result; rs/src/cli.rs:1121 exit_status"
 proof = "rs/parity.json; rs/parity/proof.sh"
 note = "113 `eval:` cases: the frame with a version-4 opId, the result's stdout and stderr written as they came (falsy ones left out, a lone surrogate as U+FFFD, 3 MB, a frame of 17 MB), and process.exit's handling of every exitCode a tab can send under bun: integers (the low byte on Unix, the 32 bits on Windows), null, non-integers and numbers beyond 2^53 written to the last digit as JavaScript writes them (also where two shortest forms are as near), Infinity, booleans, objects, arrays (also nested 300 and 100,000 levels deep) and strings: Number() of them as JavaScriptCore computes it (0x/0o/0b digits beyond 2^53 summed from the last digit, as its parseIntOverflow does), with bun's ERR_INVALID_ARG_TYPE and ERR_OUT_OF_RANGE messages, the string as bun shows it (in single quotes as it is, control characters and all; in double quotes with \\\" where it holds a single quote; over 28 UTF-16 units cut to 25 and `...`, half a pair as U+FFFD); the daemon's error for this opId (its message a string, a number to the last digit, an object, an array, a lone surrogate, nested 1000 levels deep, or none); frames for other opIds, without v 1, binary, or with a field nested 100,000 levels deep; through the TypeScript daemon and a tab; the daemon closing, dropping the connection or never answering (`eval timed out (60s)` after 60 s). Not reproduced, after the eval is sent: a truthy stdout or stderr that is not a string (bun prints a TypeError report and waits out the 60 s), and an error message nested deeper than 1000 levels: the Rust-only message instead. Not tried: an answer over 128 MiB (the binary drops the connection as bun 1.4.0's client does and waits out the timer; bun 1.4.4 fires an `error` nothing listens for, and waits too) and a text frame that is not UTF-8 (no Bun.serve daemon sends one; the binary takes it as the end of the connection and waits out the timer). Through a pipe bun loses output still unwritten at process.exit (about 128 KiB arrive), the binary does not (for the owner, see the header)."
 
 [[feature]]
 name = "kill [session]"
 status = "verified"
-ts = "ts/cli.ts:343; ts/cli.ts:256 cmdKill"
-rs = "rs/src/cli.rs:524 kill"
+ts = "ts/cli.ts:389; ts/cli.ts:294 cmdKill"
+rs = "rs/src/cli.rs:797 kill"
 proof = "rs/parity.json; rs/parity/proof.sh"
 note = "48 `kill:` cases, as send's, with `abort sent to <id>` on stderr (red on a terminal) and the tab receiving `abort` through the TypeScript daemon; an unknown session is silently dropped (exit 0); session ids such as `version`, `completion` and one with a newline."
 
 [[feature]]
 name = "logout"
 status = "verified"
-ts = "ts/cli.ts:349; ts/cli.ts:266 cmdLogout; ts/config.ts:46 clearState"
-rs = "rs/src/cli.rs:237 logout; rs/src/cli.rs:248 write_state"
+ts = "ts/cli.ts:395; ts/cli.ts:304 cmdLogout; ts/config.ts:46 clearState"
+rs = "rs/src/cli.rs:475 logout; rs/src/cli.rs:486 write_state"
 proof = "rs/parity.json; rs/parity/proof.sh"
 note = "24 `logout:` cases and the `startup:` ones that stay native: `{}` and a newline over whatever was there, the directories made (0777 and a new file 0664 under the umask, an existing file keeping its mode; skipped on Windows, where Git Bash reports 644 for everything), written through a symbolic link to a file or a directory (skipped on Windows), COMFY_AI_CONFIG_DIR absolute, relative, with `..`, `./`, `//`, a trailing slash, `~` (a directory of that name), empty, HOME relative or with trailing slashes. Handed back, before anything is changed: a state directory that cannot be made or written, or a state file that is not a writable regular file (bun's own error words), a dangling link, and on Windows a state file in the current directory (bun fails there with EEXIST)."
 
+
+[[feature]]
+name = "the update check in the background and its notice"
+status = "partial"
+ts = "updates.mjs; ts/cli.ts:38 onStart"
+rs = "rs/src/update_check.rs:79 start; rs/src/main.rs"
+proof = "rs/tests/updates.rs"
+note = "New in 1.3.0 (rustify's updates template, level notify, now v4). The binary decides as onStart does whether a check is due (not under CI, sudo, COMFY_AI_UPDATES=off or NO_UPDATE_NOTIFIER; once a day; never beside `upgrade`), starts updates.mjs's check in the background with node or bun from PATH (the registry is asked by that JavaScript, as the TypeScript asks it), and prints the notice after the command's output, on a terminal only. rs/tests/updates.rs (10 tests, against a registry on 127.0.0.1) holds the binary and dist/cli.js to the same answers: a global install checked and told `bun add -g comfy-ai@latest`, nothing asked or written under CI or sudo, no check beside upgrade. Not compared: the notice itself, which only a terminal shows."
+
+[[feature]]
+name = "upgrade [--check] [--to <version>]"
+status = "partial"
+ts = "ts/cli.ts:309 cmdUpgrade; ts/cli.ts:398; updates.mjs"
+rs = "rs/src/main.rs; rs/src/cli.rs:65 plain_upgrade; rs/src/update_check.rs:168 upgrade"
+proof = "rs/tests/updates.rs"
+note = "New in 1.3.0. A plain line (`upgrade`, `--check`, `--to <v>`, `--to=<v>`, each once) the binary hands to updates.mjs itself, with node or bun from PATH and the arguments cmdUpgrade gives it (so it works with node and no bun); its help, version and usage errors are yargs's (native, see those entries); any other spelling goes to dist/cli.js (`usage: upgrade …` cases, handed back). rs/tests/updates.rs compares `upgrade --check` against a registry on 127.0.0.1 (`comfy-ai 9.9.9 is available …`), `upgrade --help` and `upgrade --bogus` with dist/cli.js's. Not compared: an install (it runs a package manager), and the version the binary names, which is its own (stamped from package.json at release, 0.0.0 in a build of the checkout) where cmdUpgrade reads package.json."
 # ───────────────────────────── Shared behaviour ─────────────────────────────
 
 [[feature]]
 name = "pairing state file (~/.config/comfy-ai/state.json, COMFY_AI_CONFIG_DIR)"
 status = "verified"
 ts = "ts/config.ts:23 statePath; ts/config.ts:29 readState; ts/config.ts:40 writeState"
-rs = "rs/src/state.rs:12 path; rs/src/state.rs:96 read; rs/src/cli.rs:248 write_state"
+rs = "rs/src/state.rs:12 path; rs/src/state.rs:96 read; rs/src/cli.rs:486 write_state"
 proof = "rs/parity.json; rs/parity/proof.sh"
 note = "As far as the cases of logout, pair, send, eval, kill and list exercise it (13 `which session` cases per command among them, and the verifier's 11 more for kill): the path by node's path.join (posix, and win32 on Windows), read as Bun.file().json() reads it (strict JSON after one byte order mark, at any depth: 300 and 100,000 levels are in the cases, 1,000,000 were tried; keys twice, the last one wins; a missing file, a directory, an empty file, white space, comments, two byte order marks or anything else that is not JSON is empty; an array is empty too; a `__proto__` key is an own key), written as above. Handed back: a state of `null` (bun's TypeError), a file that is not UTF-8 or cannot be read, HOME (USERPROFILE) unset or empty, a sessionId, token or daemonUrl that is neither a string nor null where the command uses it (a sessionId true)."
 
 [[feature]]
 name = "which session and daemon a command uses (--session, [session], COMFY_AI_DAEMON)"
 status = "partial"
-ts = "ts/cli.ts:32 DEFAULT_DAEMON; ts/cli.ts:46 resolveSession"
-rs = "rs/src/cli.rs:126 default_daemon; rs/src/cli.rs:156 resolve_session"
+ts = "ts/cli.ts:42 DEFAULT_DAEMON; ts/cli.ts:56 resolveSession"
+rs = "rs/src/cli.rs:364 default_daemon; rs/src/cli.rs:394 resolve_session"
 proof = "rs/parity.json; rs/parity/proof.sh"
-note = "Native and proven: the session named or the paired one, `no paired session — …` for every falsy sessionId (no state, empty, 0, -0, false, null) before any connection, the state's daemonUrl over COMFY_AI_DAEMON (ws:/wss: made http:/https:), the saved token sent also with another session named. Handed back: the built-in daemon http://127.0.0.1:7437 (COMFY_AI_DAEMON unset or empty and no daemonUrl saved), because no test may connect there (someone's real daemon may run on it); after `comfy-ai pair` the state names its daemon, so that is the setup before pairing only."
+note = "Native and proven for send, eval, kill, tail and attach: the session named or the paired one, `no paired session — …` for every falsy sessionId (no state, empty, 0, -0, false, null) before any connection, the state's daemonUrl over COMFY_AI_DAEMON (ws:/wss: made http:/https:), the saved token sent also with another session named. Handed back: the built-in daemon http://127.0.0.1:7437 (COMFY_AI_DAEMON unset or empty and no daemonUrl saved), because no test may connect there (someone's real daemon may run on it); after `comfy-ai pair` the state names its daemon, so that is the setup before pairing only. list's help shows COMFY_AI_DAEMON too (see --help)."
 
 [[feature]]
 name = "connecting to the daemon (/ctl URL, token, unreachable daemon)"
 status = "partial"
-ts = "ts/cli.ts:38 deriveWsUrl; ts/cli.ts:70 openCtl; ts/cli.ts:91 parseDaemonMsg"
-rs = "rs/src/url.rs:45 parse; rs/src/url.rs:34 ctl; rs/src/url.rs:81 plain_path; rs/src/net.rs:130 connect; rs/src/cli.rs daemon_message"
+ts = "ts/cli.ts:48 deriveWsUrl; ts/cli.ts:80 openCtl; ts/cli.ts:101 parseDaemonMsg"
+rs = "rs/src/url.rs:45 parse; rs/src/url.rs:34 ctl; rs/src/url.rs:81 plain_path; rs/src/net.rs:130 connect; rs/src/cli.rs:452 daemon_message"
 proof = "rs/parity.json; rs/parity/proof.sh"
-note = "Native and proven for a daemon at http://localhost or http://127.x.y.z (plain decimal, a port without a leading zero, any path, no query, fragment or user): ws://…/ctl with `token=` form-encoded (URLSearchParams), `cannot reach daemon at <url> — is `comfy-ai serve` running?` for no connection, a refused or odd upgrade, a token whose tab closed. For pair's GET, a path that fetch sends as it is written: no dot segment (also not percent-encoded), nothing it would encode, and not // at its start (bun's fetch collapses a run of leading slashes; inner ones it keeps). Handed back: https/wss (needs TLS), other hosts (bun's DNS and connect rules), upper case, numeric shorthand, a query, an empty URL or one that is not a URL (bun's TypeError words). parseDaemonMsg as JSON.parse (any depth) and `v === 1`, binary frames read as their UTF-8 text, as bun's client does; messages up to 128 MiB, as bun's client takes them (above it list goes back and eval waits out its timer, see there)."
+note = "Native and proven, for list, send, eval, kill, tail and attach, for a daemon at http://localhost or http://127.x.y.z (plain decimal, a port without a leading zero, any path, no query, fragment or user): ws://…/ctl with `token=` form-encoded (URLSearchParams), `cannot reach daemon at <url> — is `comfy-ai serve` running?` for no connection, a refused or odd upgrade, a token whose tab closed. For pair's GET, a path that fetch sends as it is written: no dot segment (also not percent-encoded), nothing it would encode, and not // at its start (bun's fetch collapses a run of leading slashes; inner ones it keeps). Handed back: https/wss (needs TLS), other hosts (bun's DNS and connect rules), upper case, numeric shorthand, a query, an empty URL or one that is not a URL (bun's TypeError words). parseDaemonMsg as JSON.parse (any depth) and `v === 1`, binary frames read as their UTF-8 text, as bun's client does; messages up to 128 MiB, as bun's client takes them (above it list goes back and eval waits out its timer, see there)."
 
 [[feature]]
 name = "event lines printed by tail and attach"
-status = "missing"
-ts = "ts/cli.ts:101 formatEvent; ts/cli.ts:183"
-note = "Only tail and attach print them, and both are handed back."
+status = "verified"
+ts = "ts/cli.ts:111 formatEvent; ts/cli.ts:101 parseDaemonMsg"
+rs = "rs/src/cli.rs:1010 format_event; rs/src/cli.rs:1001 show"
+proof = "rs/parity.json; rs/parity/proof.sh"
+note = "Through tail's and attach's cases: `[role] text`, a delta's text as it is, a tool run as `$ script`, its stdout and `[stderr] …` when truthy and `(exit N)` joined by line ends with empty parts left out, `(streaming…)` or `(idle)` by isStreaming's truthiness, `--- session cleared ---`, and `undefined` for any other kind (also a kind in other letter case, an array, null, a payload that is a number, string, boolean or array). Every field of every JSON type as a template literal writes it: numbers to the last digit as JavaScript writes them (0.30000000000000004, 1e21, -0 as 0, 1e300), arrays joined with commas (nested 1000 levels deep, null as empty), objects as `[object Object]`, lone surrogates as U+FFFD, a key given twice (the last wins), escapes, a field nested 100,000 levels deep elsewhere in the payload, 2 MB of text. Not reproduced: see tail."
 
 [[feature]]
 name = "wire protocol v1 (JSON text frames between tab, daemon and CLI)"
 status = "partial"
 ts = "ts/protocol.ts"
-rs = "rs/src/cli.rs frame; rs/src/cli.rs daemon_message"
+rs = "rs/src/cli.rs:446 frame; rs/src/cli.rs:452 daemon_message"
 proof = "rs/parity.json; rs/parity/proof.sh"
-note = "The CLI side the ported commands speak, compared byte for byte against a recording stand-in and end to end against the TypeScript daemon: list, send, eval and abort frames out; sessions, evalResult and error in. subscribe (tail, attach) and the whole daemon side (serve) are not ported."
+note = "The CLI side, all of it now: compared byte for byte against a recording stand-in and end to end against the TypeScript daemon: list, send, eval, abort and subscribe frames out (send also from attach's stdin); sessions (with the daemon's and each tab's version since 1.4.0), evalResult, event and error in. The daemon side (serve, with its hello naming its version since 1.4.0) is not ported."
