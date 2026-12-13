@@ -1,9 +1,11 @@
 # Parity ledger for slack-hub. Format and rules: parity/README.md.
 #
-# Reconciled on 2026-12-03 against slack-hub main at 1e0a142, the merge of
-# PR #127 (build/rs-full at 724a1fb, the same tree). Every command now has a
-# native Rust path (the NATIVE table in rs/src/main.rs). Each entry was
-# checked by reading the TypeScript, the Rust and the parity cases.
+# Reconciled on 2026-12-13 against slack-hub main at 7623e19, the merge of
+# PR #153. Every command has a native Rust path (the NATIVE table in
+# rs/src/main.rs). Each entry was checked by reading the TypeScript, the Rust
+# and the parity cases; the TypeScript changed since 1e0a142 (watch, stream
+# --threads-file, the update check and `slack upgrade`, the relay's version
+# exchange, the --version banner, Windows paths) was read again.
 #
 # `verified` means that passing cases of the parity suites prove the entry.
 # The suites are tests/parity.test.ts and tests/parity/*.test.ts. Each case
@@ -12,15 +14,20 @@
 # stderr and exit code, the same requests (with Authorization, Cookie and
 # Content-Type) and sockets, the same files left under HOME with their
 # modes, and the same SQLite rows (tests/parity/runner.ts). The suites run in
-# rustify's parity job against the binary CI has just built, on linux-x64 and
-# darwin-arm64: in rust-npm-release.yml on pull requests, and in release.yml
-# before anything is published. Run 47095543704 at 724a1fb passed 3,095
-# cases on Linux and 3,059 on macOS, and none failed. A `verified` holds for
-# those two systems. Windows has no parity job; see the Windows entries at
-# the end. The corpora recorded from bun (tests/parity/settings-yaml.json,
-# yaml-stringify.json, write-text.json, redact.json, ask-model.json) are
-# checked against bun by the parity run, and against the Rust by `cargo
-# test`, which CI runs on macOS (176 tests passed in the same run).
+# rustify's parity job against the binary CI has just built, on linux-x64,
+# darwin-arm64 and win32-x64: in rust-npm-release.yml on pull requests, and
+# in release.yml before anything is published. Each system also runs the
+# suites' clock cases without TZ in its own zone, the runner put into nine
+# zones in turn (tests/parity/system-zone.test.ts: /etc/localtime linked, or
+# removed, on Linux and macOS; tzutil on Windows). Run 49065593414 at 5ba582c
+# (the tree merged as 7623e19) passed 3,274 cases on Linux, 3,229 on macOS and 3,112 on Windows, and
+# none failed. A `verified` holds for those three systems; what Windows still
+# hands back is listed at the end. The corpora recorded from bun
+# (tests/parity/settings-yaml.json, yaml-stringify.json, write-text.json,
+# redact.json, ask-model.json) are checked against bun by the parity run, and
+# against the Rust by `cargo test`, which CI runs on Linux, macOS and
+# Windows; there tz::tests::every_zone_is_read_as_bun_reads_it asks bun for
+# every zone's local time at every moment the binary may print one.
 #
 # The hand-back has no TypeScript counterpart. What the binary does not
 # answer goes, unchanged, to the package's ts/cli.ts under bun (not
@@ -31,7 +38,8 @@
 #   JavaScript), SLACK_HUB_PACKAGE_ROOT and RUSTIFY_HANDBACK_TRACE;
 # - without a package root, `this command is not available in the
 #   standalone binary yet` (exit 1);
-# - without bun, `cannot run …: it needs bun …` (exit 127);
+# - without bun, `cannot run …: it needs bun …` (exit 127; on Windows
+#   `…; bun was not found in PATH`, exit 1, as the command prompt's shim);
 # - a hand-back needed after a write was sent, or after a line was printed,
 #   ends the command with a message that names SLACK_HUB_NO_NATIVE=1 and
 #   exit 1, instead of running the command a second time;
@@ -47,7 +55,7 @@
 # code now: nothing calls it. worker/ (the Cloudflare Worker) is keep_ts in
 # projects.toml and has no entry.
 
-reconciled = "1e0a142"
+reconciled = "7623e19"
 
 # ───────────────────────────── Reading ─────────────────────────────
 
@@ -113,7 +121,7 @@ status = "verified"
 ts = "ts/cli.ts:548 cmdNews + dispatch ts/cli.ts:6777; ts/format.ts:436 dayLabel"
 rs = "rs/src/news.rs; rs/src/msgfmt.rs; rs/src/tz.rs check_local_clock, local_time"
 proof = "tests/parity.test.ts"
-note = "Native with --limit/-l (a whole number up to 999,999,999), -w/--workspace and --as-user: the first page of search.messages `to:me`, grouped by local day as dayLabel computes it (Today, Yesterday, else `Weekday, Mon DD`). Proven by 29 cases in `parity: TypeScript against Rust` (seven zones plus the system's, among them a half-hour DST and UTC+14), the terminal and installed cases, alike on Linux and macOS. Like cmdNews it sends no cookie of its own, so a desktop token gets resolveCookie()'s, not the -w profile's (plan B12, a TypeScript bug, copied; for the owner); a bot token gets no fallback. Handed back besides the shared cases under `search <query>`: a limit that is not a whole number or is given twice, a TZ bun reads as UTC (POSIX rules, unknown names, empty, a leading `:`), TZ set by a dotenv file, TZDIR, and dates before 1970 or after 2099."
+note = "Native with --limit/-l (a whole number up to 999,999,999), -w/--workspace and --as-user: the first page of search.messages `to:me`, grouped by local day as dayLabel computes it (Today, Yesterday, else `Weekday, Mon DD`). Proven by 29 cases in `parity: TypeScript against Rust` (seven zones plus the system's, among them a half-hour DST and UTC+14), the terminal and installed cases, alike on Linux, macOS and Windows (the terminal cases on Linux and macOS). Like cmdNews it sends no cookie of its own, so a desktop token gets resolveCookie()'s, not the -w profile's (plan B12, a TypeScript bug, copied; for the owner); a bot token gets no fallback. Handed back besides the shared cases under `search <query>`: a limit that is not a whole number or is given twice, a TZ bun reads as UTC (POSIX rules, unknown names, empty, a leading `:`), TZ set by a dotenv file, TZDIR, and dates before 1970 or after 2099."
 
 [[feature]]
 name = "search <query>"
@@ -233,7 +241,7 @@ status = "verified"
 ts = "ts/cli.ts:6622 (inline handler); ts/slack.ts:1223 listUsers"
 rs = "rs/src/user.rs ls, answer_ls; rs/src/tz.rs local_zone"
 proof = "tests/parity/channels-users.test.ts"
-note = "Group alias `usr`; `ls`/`list`. Native with --limit/-n, --filter/-f (name, real name or email, lower-cased past ASCII), --format text|jsonl|yaml, --json and --external (Slack Connect people found through the shared channels' members, skipping what cannot be read); guests, single-channel guests and external people marked, a person's zone shown unless it is the local one. Proven by `parity: user ls` (27 cases; `TZ=Asia/Calcutta` checks bun's different zone names on Linux and macOS, which the binary follows) and the no-JSON, yargs, @who and terminal cases. With TZ unset the local zone comes from the /etc/localtime link on Linux, which no case compares; on macOS see `user ls / user get on macOS without TZ`. Handed back: a limit that is not a whole number, an option given twice, an uncertain lower case, a member id that is not a string, a TZ with a leading `:`, set by a dotenv file or unknown to bun, and the shared cases under `search <query>`."
+note = "Group alias `usr`; `ls`/`list`. Native with --limit/-n, --filter/-f (name, real name or email, lower-cased past ASCII), --format text|jsonl|yaml, --json and --external (Slack Connect people found through the shared channels' members, skipping what cannot be read); guests, single-channel guests and external people marked, a person's zone shown unless it is the local one. Proven by `parity: user ls` (27 cases; `TZ=Asia/Calcutta` checks bun's different zone names on Linux and macOS, which the binary follows) and the no-JSON, yargs, @who and terminal cases. With TZ unset the local zone is the machine's, as bun's ICU names it (the /etc/localtime link on Linux and macOS, the Windows zone on Windows): `parity: the machine's own zone` compares it with each runner put in nine zones in turn (tests/parity/system-zone.test.ts). Handed back: a limit that is not a whole number, an option given twice, an uncertain lower case, a member id that is not a string, a TZ with a leading `:`, set by a dotenv file or unknown to bun, and the shared cases under `search <query>`."
 
 [[feature]]
 name = "user get"
@@ -244,11 +252,12 @@ proof = "tests/parity/channels-users.test.ts"
 note = "`@handle  ID`, then name, email, phone, title, and the zone unless it is the local one; the user as resolveUserId takes it (`U…` with or without `@`, me, you or your own handle, a name in users.list, a Slack Connect partner from the DM scan). Proven by `parity: user get, and resolveUserId` (17 cases) and the no-JSON, @who and installed cases. The local zone as for `user ls`. Handed back: a user_id from auth.test that is not a string, a zone bun does not know, and the hand-backs of `target forms`."
 
 [[feature]]
-name = "user ls / user get on macOS without TZ"
-status = "missing"
+name = "user ls / user get without TZ (the machine's own zone, macOS included)"
+status = "verified"
 ts = "ts/cli.ts:6699 + ts/cli.ts:6756 (Intl's local zone)"
-rs = "rs/src/tz.rs local_zone; rs/src/user.rs"
-note = "To leave out a zone that is the local one, both need the local zone's name as bun gives it. With TZ set the binary answers from bun's recorded names (rs/src/tznames.rs, rs/src/tznames_macos.rs); without TZ it reads the /etc/localtime link on Linux and hands back on macOS. So on macOS without TZ, the usual setup there, `user ls` in text and `user get` go to the JavaScript whenever a listed person has a zone, which Slack gives nearly everyone; `user ls --json` and `--format yaml` stay native. The same happens on Linux where /etc/localtime is not a link into a zoneinfo directory. No case covers either: the runner sets TZ unless a case removes it."
+rs = "rs/src/tz.rs system_zone, unix_system_zone; rs/src/winzones.rs; rs/src/user.rs"
+proof = "tests/parity/system-zone.test.ts"
+note = "To leave out a zone that is the local one, both need the local zone's name as bun gives it. With TZ set the binary answers from bun's recorded names (rs/src/tznames.rs, rs/src/tznames_macos.rs). Without TZ it names the machine's zone as ICU does: on Linux and macOS the path /etc/localtime links to, after its `/zoneinfo/` (posix/ and right/ skipped, and only a name ICU would take: rs/src/tz.rs zone_after_zoneinfo, is_valid_olson_id), UTC on Linux where there is no /etc/localtime; on Windows the Windows zone and the home region, mapped as ICU maps them (rs/src/winzones.rs). Proven by `parity: the machine's own zone` (11 cases: user ls with 24 people in 24 zones, user get in Tokyo and New York, and the clock cases below), run with TZ removed in each of nine zones on each system (Linux and macOS: none (Linux only), Asia/Tokyo, America/New_York, Europe/London, Asia/Kolkata, Australia/Lord_Howe, America/St_Johns, Pacific/Pago_Pago, Etc/GMT-14; Windows: their Windows zones, and Eastern Standard Time with daylight saving time off). Handed back: an /etc/localtime that is not a link, or whose target names no zone ICU takes, and TZDIR or ICU_TIMEZONE_FILES_DIR set."
 
 [[feature]]
 name = "tail [target]"
@@ -256,7 +265,7 @@ status = "verified"
 ts = "ts/tail.ts:221 cmdTail; ts/cli.ts:9099 dispatch"
 rs = "rs/src/tail.rs; rs/src/realtime.rs"
 proof = "tests/parity/realtime.test.ts"
-note = "Polling follow: --since, --thread, --watch-thread, --me, --interval (ms, 60000), --timeout, --exit-on-message. Proven by `parity: tail` (28 cases) and the four tail cases of `parity: main's diagnostics in the realtime commands`, on Linux and macOS: usage and preflight errors, a rate-limit back-off, every filter, and SIGINT (exit 0) sent half a second after a line is printed. Each case ends by --timeout, --exit-on-message or that one SIGINT within a few polls; pagination after a long pause (5 × --interval), a run of hours and a second signal are covered by no case. Hands back for an option given twice, an --interval below 0 or past 2^31-1 ms, a mention id the TypeScript's RegExp cannot hold, and a non-string auth.test user_id; once a line has reached stdout such a hand-back ends it with exit 1 and a note to rerun with SLACK_HUB_NO_NATIVE=1 (Rust-only). An invalid --timeout is reported as `Invalid --since format` (a TypeScript bug, copied; for the owner)."
+note = "Polling follow: --since, --thread, --watch-thread, --me, --interval (ms, 60000), --timeout, --exit-on-message. Proven by `parity: tail` (28 cases) and the four tail cases of `parity: main's diagnostics in the realtime commands`, on Linux, macOS and Windows (the SIGINT case on Linux and macOS only): usage and preflight errors, a rate-limit back-off, every filter, and SIGINT (exit 0) sent half a second after a line is printed. Each case ends by --timeout, --exit-on-message or that one SIGINT within a few polls; pagination after a long pause (5 × --interval), a run of hours and a second signal are covered by no case. Hands back for an option given twice, an --interval below 0 or past 2^31-1 ms, a mention id the TypeScript's RegExp cannot hold, and a non-string auth.test user_id; once a line has reached stdout such a hand-back ends it with exit 1 and a note to rerun with SLACK_HUB_NO_NATIVE=1 (Rust-only). An invalid --timeout is reported as `Invalid --since format` (a TypeScript bug, copied; for the owner)."
 
 [[feature]]
 name = "tail: RTM WebSocket mode (--no-rtm to poll)"
@@ -272,7 +281,7 @@ status = "verified"
 ts = "ts/stream.ts:674 runStream; ts/cli.ts:8934 dispatch"
 rs = "rs/src/stream.rs; rs/src/jsre.rs; rs/src/realtime.rs"
 proof = "tests/parity/realtime.test.ts"
-note = "All channels the identity is in, threads included. --ignore-case, --channel, --replies-to, --json, --once (exit 0 matches / 2 none / 3 failure), --since, --interval, --thread-window, --thread-scan, --calls-per-min, --as-user (default identity is the bot). Proven by `parity: stream` (39 cases) and three cases of `parity: main's diagnostics in the realtime commands`, on Linux and macOS: --once scans with each option, skipped, fatal, retried and rate-limited reads, and two polling runs ended by SIGTERM or SIGINT a second after a match (exit 0, state saved); more than a cycle or two of polling, --thread-scan's rotation, pacing past the first ten calls, unlimited retries without --once, SIGHUP and a second signal are covered by no case. A --grep that does not compile (its error is JavaScriptCore's), `\\u{…}` without the u flag, and an --interval or --reconcile past 2^31-1 ms hand back (-i with a non-ASCII pattern has its own entry); a hand-back after a line reached stdout ends it with exit 1 (Rust-only, as for tail). Bad --interval, --thread-window, --thread-scan and --reconcile values are reported as `Invalid --since format` (a TypeScript bug, copied; for the owner)."
+note = "All channels the identity is in, threads included. --ignore-case, --channel, --replies-to, --json, --once (exit 0 matches / 2 none / 3 failure), --since, --interval, --thread-window, --thread-scan, --calls-per-min, --as-user (default identity is the bot). Proven by `parity: stream` (39 cases) and three cases of `parity: main's diagnostics in the realtime commands`, on Linux, macOS and Windows (the two runs ended by a signal on Linux and macOS only): --once scans with each option, skipped, fatal, retried and rate-limited reads, and two polling runs ended by SIGTERM or SIGINT a second after a match (exit 0, state saved); more than a cycle or two of polling, --thread-scan's rotation, pacing past the first ten calls, unlimited retries without --once, SIGHUP and a second signal are covered by no case. A --grep that does not compile (its error is JavaScriptCore's), `\\u{…}` without the u flag, and an --interval or --reconcile past 2^31-1 ms hand back (-i with a non-ASCII pattern has its own entry); a hand-back after a line reached stdout ends it with exit 1 (Rust-only, as for tail). Bad --interval, --thread-window, --thread-scan and --reconcile values are reported as `Invalid --since format` (a TypeScript bug, copied; for the owner)."
 
 [[feature]]
 name = "stream -i with a non-ASCII --grep (or a \\u / \\x escape)"
@@ -310,7 +319,7 @@ status = "verified"
 ts = "ts/cli.ts:5915 cmdDownload + ts/cli.ts:5910 parseFileId + dispatch ts/cli.ts:8533"
 rs = "rs/src/files.rs download, cmd_download; rs/src/api.rs raw_get"
 proof = "tests/parity/channel-files.test.ts"
-note = "Native on Linux and macOS: an F-id (any case) or a file permalink, files.info, the bytes fetched with the token (and the cookie, whatever the token), written to dest, into dest when it is a directory (the name's basename), else to the file's own name; then `✓ Downloaded name (size) → path`. Proven by `parity: download` (29 cases, every byte written compared, statuses with node's reason phrases, no answer), `-w: download with a desktop session` and a terminal case, all run with the hand-back trace on. Without dest the file's name is used as a path, so a name like `../x` is written outside the working directory (a TypeScript bug, copied; for the owner). Handed back (4 routes): a write that fails (a missing directory), a file: URL, an answer that redirects (bun follows it), a gzip-encoded body."
+note = "Native on Linux, macOS and Windows: an F-id (any case) or a file permalink, files.info, the bytes fetched with the token (and the cookie, whatever the token), written to dest, into dest when it is a directory (the name's basename), else to the file's own name; then `✓ Downloaded name (size) → path`. Proven by `parity: download` (29 cases, every byte written compared, statuses with node's reason phrases, no answer), `-w: download with a desktop session` and a terminal case, all run with the hand-back trace on. Without dest the file's name is used as a path, so a name like `../x` is written outside the working directory (a TypeScript bug, copied; for the owner). Handed back (4 routes): a write that fails (a missing directory), a file: URL, an answer that redirects (bun follows it), a gzip-encoded body."
 
 [[feature]]
 name = "files ls"
@@ -328,6 +337,22 @@ rs = "rs/src/lists.rs read; rs/src/session.rs list_records"
 proof = "tests/parity/session-apis.test.ts"
 note = "Native: a list URL or F-id; its rows through the desktop session's lists.records.list, 200 a page up to --limit/-l, or with --as-bot through the public slackLists.items.list with the bot token; `RecID  col=value | …` lines across the cell shapes, or the raw records with --format jsonl/--json. Proven by `parity: lists reads` (11 cases) and 2 of `parity: session APIs, more` (paging by cursor), run with the hand-back trace on. A missing_scope on the session path reads `token lacks the the required scope` (friendlySlackError's fallback; a TypeScript bug, copied; for the owner). Handed back: an option given twice, and the shared cases under `search <query>`."
 
+[[feature]]
+name = "watch <target> (one thread or an existing DM)"
+status = "verified"
+ts = "ts/cli.ts:8980 watch; ts/stream.ts runStream; ts/slack.ts resolveChannel (existingDmOnly)"
+rs = "rs/src/stream.rs watch, watch_setup; rs/src/resolve.rs resolve_channel_existing_dm"
+proof = "tests/parity/realtime.test.ts"
+note = "New in slack-hub #139 and #141 (after 1e0a142). Follows one thread (a permalink, `#channel:<ts>`, a scope alias with its thread_ts) or an existing DM or MPIM (`@me`, `@alice`, a D… or G… id; it never opens a new DM, and a public channel without a thread or a private group is refused), through the stream's machinery: --filter (a JavaScript RegExp), --format jsonl|text, --since, --once (exit 2 without a match), the saved thread cursor under $XDG_STATE_HOME or the legacy slack-term state directory, the relay's WebSocket when SLACK_RELAY_URL is set (with --as-user too), else polling with a warning. Proven by `parity: watch` (16 cases; the 3 ended by SIGTERM are skipped on Windows), and the watch cases of `parity: main's diagnostics in the realtime commands` (the token note, SLACK_HUB_TIMING). Handed back: a --filter whose error only JavaScriptCore words, `\\u{…}` without the u flag, an option given twice or not a string, and a non-string auth.test user_id (the routes of `parity: long-running commands handed back to the JavaScript`)."
+
+[[feature]]
+name = "stream --threads-file (threads polled at any age)"
+status = "verified"
+ts = "ts/stream.ts:495 readTrackedThreads; ts/cli.ts:9044 the option"
+rs = "rs/src/stream.rs read_tracked_threads"
+proof = "tests/parity/realtime.test.ts"
+note = "New in slack-hub #142 (after 1e0a142). A file of CHANNEL_ID:THREAD_TS lines, read again on each poll; each thread is polled however old it is, beyond the history window, and its replies (a thread_broadcast among them) are delivered as matches, to --inbox too. Proven by `parity: stream`'s two --threads-file cases: a months-old DM thread resumed from the state file and delivered to its inbox, and an invalid line refused (`--threads-file: <file>:<n>: expected CHANNEL_ID:THREAD_TS`, exit 3) before any poll. A file that cannot be read is fatal in the same words in both (`--threads-file: cannot read <file>`), which no case covers."
+
 # ───────────────────────────── Sending ─────────────────────────────
 
 [[feature]]
@@ -336,7 +361,7 @@ status = "verified"
 ts = "ts/cli.ts:2475 cmdSend + ts/cli.ts:6058 runSend + dispatch ts/cli.ts:6797"
 rs = "rs/src/send.rs; rs/src/gate.rs; rs/src/guards.rs; rs/src/target.rs; rs/src/resolve.rs"
 proof = "tests/parity/send.test.ts"
-note = "Native on Linux and macOS. Proven by tests/parity/send.test.ts: send's confirm gate (17 cases), send, confirmed (12: the post with its markdown block, `✓ Sent: <permalink>` or `(ts: …)`, Slack's refusals as friendlySlackError words them, an answer that is not JSON), send's destinations (15: #name case-insensitively, raw ids, --channel-id, --user-id, @user's existing DM, no DM, an alias of the .slack-hub/ scope), send's command lines, as yargs reads them (31) and send's gate on a terminal (1); the text, the warnings and stdin have their own entries. Handed back before anything is sent (send states handed back, 7 cases): --channel-id, --user-id or --to given twice, a language pack whose choice_patterns is an object, an auth.test whose user_id is not a string, a member name whose lower case is uncertain (see the mention entry) and a recipient zone the tz databases disagree on (see the quiet-hours entry). --as-bot, the write refusals, aliases and the sent log: see --as-bot / SLACK_BOT_TOKEN, write refusals, aliases as targets, and sent log and message attribution."
+note = "Native on Linux, macOS and Windows. Proven by tests/parity/send.test.ts: send's confirm gate (17 cases), send, confirmed (12: the post with its markdown block, `✓ Sent: <permalink>` or `(ts: …)`, Slack's refusals as friendlySlackError words them, an answer that is not JSON), send's destinations (15: #name case-insensitively, raw ids, --channel-id, --user-id, @user's existing DM, no DM, an alias of the .slack-hub/ scope), send's command lines, as yargs reads them (31) and send's gate on a terminal (1); the text, the warnings and stdin have their own entries. Handed back before anything is sent (send states handed back, 7 cases): --channel-id, --user-id or --to given twice, a language pack whose choice_patterns is an object, an auth.test whose user_id is not a string, a member name whose lower case is uncertain (see the mention entry) and a recipient zone the tz databases disagree on (see the quiet-hours entry). --as-bot, the write refusals, aliases and the sent log: see --as-bot / SLACK_BOT_TOKEN, write refusals, aliases as targets, and sent log and message attribution."
 
 [[feature]]
 name = "confirm-hash safety gate (--code)"
@@ -448,7 +473,7 @@ status = "verified"
 ts = "ts/quietHours.ts:35 quietHoursNotice + ts/cli.ts:1256 recipientTzFor"
 rs = "rs/src/quiet.rs; rs/src/quiet_zones.rs; rs/src/quiet_zones_macos.rs; rs/src/gate.rs clock_line/recipient_tz"
 proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts; tests/parity/channel-files.test.ts; tests/parity/session-apis.test.ts"
-note = "Every gate prints `🕐 <en-GB time> (<zone>, recipient|sender — recipient's timezone unknown)`, plus a QUIET HOURS line between SLACK_QUIET_START and SLACK_QUIET_END (23, 8); the zone is a DM recipient's Slack tz (users.info, cached in cache.json as `tz:U…`, `?` for none or a bot), else SLACK_QUIET_TZ (Asia/Tokyo); a zone Intl refuses prints no line. Native; proven on Linux and macOS by send's clock (3), send's 4 'dest:' zone cases, schedule send's 2 (judged at post_at) and the clock cases of delete, upload, channel invite/create/rename and drafts edit. Which names bun accepts is a table recorded from bun by rs/quiet.gen.mjs (rs/src/quiet_zones.rs from bun's own ICU 78.3; rs/src/quiet_zones_macos.rs from Apple's ICU 78.1, recorded on a Mac by .github/workflows/bun-tables.yml), the time is jiff's tz database, and 'the quiet-hours zones recorded from bun' re-checks the table against the bun at hand on both systems; a bun whose ICU takes a name the table lacks would print a line where the binary prints none. Handed back: Africa/Casablanca and Africa/El_Aaiun, whose rules jiff and bun's ICU disagree on (send states handed back: 'a recipient in a zone whose rules the binary does not share')."
+note = "Every gate prints `🕐 <en-GB time> (<zone>, recipient|sender — recipient's timezone unknown)`, plus a QUIET HOURS line between SLACK_QUIET_START and SLACK_QUIET_END (23, 8); the zone is a DM recipient's Slack tz (users.info, cached in cache.json as `tz:U…`, `?` for none or a bot), else SLACK_QUIET_TZ (Asia/Tokyo); a zone Intl refuses prints no line. Native; proven on Linux and macOS by send's clock (3), send's 4 'dest:' zone cases, schedule send's 2 (judged at post_at) and the clock cases of delete, upload, channel invite/create/rename and drafts edit. Which names bun accepts is a table recorded from bun by rs/quiet.gen.mjs (rs/src/quiet_zones.rs from bun's own ICU 78.3; rs/src/quiet_zones_macos.rs from Apple's ICU 78.1, recorded on a Mac by .github/workflows/bun-tables.yml), the time is jiff's tz database, and 'the quiet-hours zones recorded from bun' re-checks the table against the bun at hand on both systems; a bun whose ICU takes a name the table lacks would print a line where the binary prints none. Handed back: a zone at a moment where bun's ICU data and jiff's read its clock differently (rs/src/tz.rs READ_DIFFERENTLY_*, checked against bun by tz::tests::every_zone_is_read_as_bun_reads_it; today, with bun's own ICU on Linux and Windows, Casablanca and El_Aaiun, the Western Canada zones from 2026-11-01 and Havana in the winter of 2026; on macOS, whose zone data reads Casablanca as jiff does, Havana that winter and the POSIX-style US zones; `gate: a recipient in Casablanca, on macOS` compares the macOS gate). A gate met after a write has gone out cannot hand back and prints jiff's reading there, an hour off bun's (no case meets it; for the owner) (send states handed back: 'a recipient in a zone whose rules the binary does not share')."
 
 [[feature]]
 name = "choice-question hint (suggests `slack ask`)"
@@ -512,7 +537,7 @@ status = "verified"
 ts = "ts/cli.ts:5550 cmdUpload + ts/slack.ts:1392 uploadFile + dispatch ts/cli.ts:8366"
 rs = "rs/src/files.rs upload; rs/src/writers.rs fmt_size"
 proof = "tests/parity/channel-files.test.ts"
-note = "Native on Linux and macOS. Proven by upload (22 cases), upload, sent (18) and the upload cases of 'channel writes and files with -w' and '… on a terminal': one file or a batch, --title, a thread, a permalink's thread, an alias, --channel-id, --user-id, a DM to yourself, a file not there, --comment's URL guard (the comment on the first file only), --as-bot, a desktop token's cookie, files.getUploadURLExternal, the bytes POSTed, files.completeUploadExternal and every failure on the way. Under --as-bot the preview's From line lacks `[as bot]` (fromLine without asBot, ts/cli.ts:5592 and 5599): a TypeScript bug, copied; for the owner. Handed back (channel writes and files handed back): a path that is a directory or cannot be read, --title or --channel-id given twice, an upload URL that is not a string or whose scheme fetch answers itself."
+note = "Native on Linux, macOS and Windows. Proven by upload (22 cases), upload, sent (18) and the upload cases of 'channel writes and files with -w' and '… on a terminal': one file or a batch, --title, a thread, a permalink's thread, an alias, --channel-id, --user-id, a DM to yourself, a file not there, --comment's URL guard (the comment on the first file only), --as-bot, a desktop token's cookie, files.getUploadURLExternal, the bytes POSTed, files.completeUploadExternal and every failure on the way. Under --as-bot the preview's From line lacks `[as bot]` (fromLine without asBot, ts/cli.ts:5592 and 5599): a TypeScript bug, copied; for the owner. Handed back (channel writes and files handed back): a path that is a directory or cannot be read, --title or --channel-id given twice, an upload URL that is not a string or whose scheme fetch answers itself."
 
 [[feature]]
 name = "schedule send"
@@ -520,14 +545,15 @@ status = "verified"
 ts = "ts/cli.ts:5401 cmdScheduleSend + ts/cli.ts:5360 parsePostAt + ts/cli.ts:5373 fmtPostAt + dispatch ts/cli.ts:7878"
 rs = "rs/src/schedule.rs; rs/src/tz.rs; rs/src/postat_zones.rs; rs/src/postat_zones_macos.rs; rs/src/tznames.rs; rs/src/tznames_macos.rs"
 proof = "tests/parity/send-family.test.ts"
-note = "Native. Proven by schedule send's gate (34 cases on Linux, 33 on macOS) and schedule send, confirmed (7): --at as an ISO date (UTC), a date-time (local), Z, an offset, a space for the T, a Unix ts; the local time shown in Tokyo, Stockholm (CET/CEST), New York, Kolkata, UTC and the Azores; a thread, a permalink's thread, an alias, --channel-id/--user-id said in the preview, a DM to yourself, the clock at post_at, an empty message, unparsable and out-of-range times, the URL guard, --as-bot (the bot's DM, its note, the reminder to pass --as-bot to ls/rm). The zone's short name comes from tables recorded from bun (rs/postat.gen.mjs, rs/tz.gen.mjs, with macOS twins recorded on a Mac), re-checked against the bun at hand on both systems. Handed back before anything is sent: a local zone with two names for one offset or with rules the tz databases disagree on (Europe/Istanbul, Europe/Minsk, Europe/Kaliningrad, Europe/Simferopol, Asia/Amman, Asia/Damascus, Asia/Famagusta, Africa/Tripoli, Africa/Casablanca, Africa/El_Aaiun), a TZ the recorded names lack or set from a dotenv file, TZDIR set, a post time before 2000 or from 2041 on, a local time a DST change skips or repeats, --at given twice, and on Linux without TZ an /etc/localtime that is not a link (without TZ and with the link it is native: 'the machine's own zone', Linux only). macOS without TZ and --at forms beyond ISO 8601 have their own entries."
+note = "Native. Proven by schedule send's gate (34 cases on Linux, 33 on macOS) and schedule send, confirmed (7): --at as an ISO date (UTC), a date-time (local), Z, an offset, a space for the T, a Unix ts; the local time shown in Tokyo, Stockholm (CET/CEST), New York, Kolkata, UTC and the Azores; a thread, a permalink's thread, an alias, --channel-id/--user-id said in the preview, a DM to yourself, the clock at post_at, an empty message, unparsable and out-of-range times, the URL guard, --as-bot (the bot's DM, its note, the reminder to pass --as-bot to ls/rm). The zone's short name comes from tables recorded from bun (rs/postat.gen.mjs, rs/tz.gen.mjs, with macOS twins recorded on a Mac), re-checked against the bun at hand on both systems. Handed back before anything is sent: a local zone with two names for one offset (Europe/Istanbul, Europe/Minsk, Europe/Kaliningrad, Europe/Simferopol, Asia/Amman, Asia/Damascus, Asia/Famagusta, Africa/Tripoli), a post time where bun's zone data and the binary's read the local clock differently (the stretches of rs/src/tz.rs READ_DIFFERENTLY_*: with bun's own ICU, Casablanca and El_Aaiun from 2026-09-20, the Western Canada zones from 2026-11-01, Havana in the winter of 2026 and a few moments in the past; on macOS, Havana that winter and the POSIX-style US zones), a TZ the recorded names lack or set from a dotenv file, TZDIR or ICU_TIMEZONE_FILES_DIR set, a post time before 2000 or from 2041 on, a local time a DST change skips or repeats, --at given twice, and without TZ an /etc/localtime that is not a link. Without TZ it is native on all three systems (its own entry); --at forms beyond ISO 8601 have their own entry."
 
 [[feature]]
-name = "schedule send and todos --due on macOS without TZ (the machine's own zone)"
-status = "missing"
+name = "schedule send and todos --due without TZ (the machine's own zone and clock, macOS included)"
+status = "verified"
 ts = "ts/cli.ts:5373 fmtPostAt + ts/cli.ts:5360 parsePostAt"
-rs = "rs/src/tz.rs local_zone; rs/src/schedule.rs; rs/src/todos.rs"
-note = "Without TZ, bun on macOS takes the machine's zone from Apple's ICU, which the binary does not ask, so every `schedule send` (the gate shows the post time in the local zone, and a confirmed send computes it too) hands back to the JavaScript, before any request. This is the ordinary case on a Mac; the parity cases all set TZ (TZ=Asia/Tokyo by default), so what is native on macOS is the TZ-set case only. Proven to reach the JavaScript by the macOS-only case 'hand-back: schedule send in the machine's own zone, on macOS' (tests/parity/send-family.test.ts, the send family's states handed back). `todos add` and `todos edit` with --due hand back there in the same way, since their gate shows the due time in the local zone (rs/src/todos.rs, fmt_post_at); no case runs them without TZ."
+rs = "rs/src/tz.rs local_zone, local_time, local_wall_ms, vouch; rs/src/schedule.rs; rs/src/todos.rs"
+proof = "tests/parity/system-zone.test.ts"
+note = "Without TZ bun reads the machine's zone and that zone's rules from its ICU's data: bun's own ICU 78.3 on Linux and Windows, Apple's on macOS (the edition /var/db/timezone/icutz links to). The binary names the zone as `user ls without TZ` says, reads the clock from jiff's tz database (tzdb 2026f; chrono's reading of the system's zoneinfo on macOS), and vouches for each moment: where the two data sets read the clock differently it hands back (rs/src/tz.rs READ_DIFFERENTLY_ICU: Casablanca and El_Aaiun from 2026-09-20, Bogota on 1992-05-02, the Western Canada zones from 2026-11-01 (America/Vancouver, Edmonton, Winnipeg and their aliases), Havana in the winter of 2026, Tehran on one night of 1979, each with three days' margin; READ_DIFFERENTLY_MACOS: Havana, and CST6CDT, EST5EDT, MST7MDT and PST8PDT, which Apple's ICU shows as UTC), outside 1970 to 2099, and on macOS for an edition of Apple's data not compared (2026e and 2026f are). tz::tests::every_zone_is_read_as_bun_reads_it checks the lists against bun on Linux and macOS (598 zones, 22,098,557 local times on Linux), and tz::tests::windows_clock_as_bun_gives_it the Windows zones. Proven by `parity: the machine's own zone`: schedule send's gate in winter, in summer and with Z, the clock at post_at in the sender's zone, and todos add --due as an ISO date and a Unix time, in the nine zones of each system."
 
 [[feature]]
 name = "schedule send --at in forms other than ISO 8601 or a Unix ts"
@@ -600,7 +626,7 @@ status = "verified"
 ts = "ts/cli.ts:3698 cmdAsk + dispatch ts/cli.ts:7319; ts/ask.ts; ts/reactionSeed.ts"
 rs = "rs/src/ask/mod.rs; rs/src/ask/post.rs; rs/src/ask/model.rs; rs/src/ask/slack.rs"
 proof = "tests/parity/ask-poll.test.ts"
-note = "Proven by 'ask: the confirm gate' (40 cases: the addressee rules, @here/@channel/@everyone and <!here>, raw <@U> tags, unresolved and ambiguous tags, a 1:1 DM, a DM to yourself and tagging yourself from an agent, threads, permalinks, --body, --lang, --channel-id, --user-id, @ops identities, the clock line, a bot's last message masked), 'ask: arguments' (20) and 'ask: posting' (14, with the code: the post, the 1️⃣..🔟 and ➕ pills seeded in order, a pill or the marker that will not go on, a bot that joins the channel to seed them, the metadata retry, Slack's refusals), on Linux and macOS, each run so that a hand-back would show. Handler errors exit 3. The pause between pills (SLACK_REACTION_SEED_GAP_MS, 1100 ms by default) is off in every case. The gate, the URL guard, mention encoding and the sent-log row are shared: see confirm-hash safety gate (--code), URL boundary guard, @handle → <@USERID> mention encoding, sent log and message attribution. Handed back: a binary without its package (the ask copy is read from the package's locales/), a pack it cannot read as bun does, text with code points bun's Unicode does not assign."
+note = "Since slack-hub #137 the link `✓ Asked:` shows for a question in a thread, and the one `ask --pending` names, carry the thread (`?thread_ts=…&cid=…`), so that collecting it reads the thread (`post: in a thread` compares that line). Proven by 'ask: the confirm gate' (40 cases: the addressee rules, @here/@channel/@everyone and <!here>, raw <@U> tags, unresolved and ambiguous tags, a 1:1 DM, a DM to yourself and tagging yourself from an agent, threads, permalinks, --body, --lang, --channel-id, --user-id, @ops identities, the clock line, a bot's last message masked), 'ask: arguments' (20) and 'ask: posting' (14, with the code: the post, the 1️⃣..🔟 and ➕ pills seeded in order, a pill or the marker that will not go on, a bot that joins the channel to seed them, the metadata retry, Slack's refusals), on Linux, macOS and Windows, each run so that a hand-back would show. Handler errors exit 3. The pause between pills (SLACK_REACTION_SEED_GAP_MS, 1100 ms by default) is off in every case. The gate, the URL guard, mention encoding and the sent-log row are shared: see confirm-hash safety gate (--code), URL boundary guard, @handle → <@USERID> mention encoding, sent log and message attribution. Handed back: a binary without its package (the ask copy is read from the package's locales/), a pack it cannot read as bun does, text with code points bun's Unicode does not assign."
 
 [[feature]]
 name = "ask --choices \"A|B\" (alias for the positional choices; --question and --target refused)"
@@ -932,7 +958,7 @@ status = "verified"
 ts = "ts/scope.ts:33 findScope; ts/scope.ts:200 readSettingsFile; ts/scope.ts:154 atomicWrite; ts/scope.ts:163 withFileLock; ts/scope.ts:399 registerScope"
 rs = "rs/src/settings.rs; rs/src/scope.rs; rs/src/yaml.rs"
 proof = "tests/parity/scope.test.ts; tests/parity/read.test.ts; tests/parity/outbox-sent.test.ts"
-note = "Nearest .slack-hub/ (or legacy .slack-term/) walking up from the cwd, else ~/.config/slack-hub (SLACK_HUB_HOME). Keys: prefix, channel, as_bot, subscriptions, restrict_to_subscriptions, owner, auto_subscribe, nudge_after_min (identities: see settings.yml). Writes are tmp + rename (mode 600) under a lock file (stale after 10 s, given up after 5 s), YAML as Bun.YAML.stringify writes it, plus a registry of scopes in <global>/scopes. Proven by the cases of scope.test.ts, outbox-sent.test.ts and `parity: read <alias>` on Linux and macOS, which compare every file left and its mode; yaml-stringify.json records what bun writes for 5,697 values, which `cargo test` compares rs/src/yaml.rs against, in CI by the `Rust unit tests on macOS` job (176 tests passed in run 47095543704). A file the YAML reader does not prove (anchors, tags, several documents, hex/octal numbers, infinities, raw control characters, or a broken file, whose error is bun's) hands the command back; an empty SLACK_HUB_HOME makes the global scope the working directory (a TypeScript bug, copied; for the owner)."
+note = "Nearest .slack-hub/ (or legacy .slack-term/) walking up from the cwd, else ~/.config/slack-hub (SLACK_HUB_HOME). Keys: prefix, channel, as_bot, subscriptions, restrict_to_subscriptions, owner, auto_subscribe, nudge_after_min (identities: see settings.yml). Writes are tmp + rename (mode 600) under a lock file (stale after 10 s, given up after 5 s), YAML as Bun.YAML.stringify writes it, plus a registry of scopes in <global>/scopes. Proven by the cases of scope.test.ts, outbox-sent.test.ts and `parity: read <alias>` on Linux, macOS and Windows, which compare every file left and its mode (no mode on Windows: the TypeScript skips its chmods there); yaml-stringify.json records what bun writes for 5,697 values, which `cargo test` compares rs/src/yaml.rs against, in CI by the `Rust unit tests on macOS` job (176 tests passed in run 47095543704). A file the YAML reader does not prove (anchors, tags, several documents, hex/octal numbers, infinities, raw control characters, or a broken file, whose error is bun's) hands the command back; an empty SLACK_HUB_HOME makes the global scope the working directory (a TypeScript bug, copied; for the owner)."
 
 [[feature]]
 name = "init [dir]"
@@ -1076,6 +1102,14 @@ ts = "ts/relayInit.ts:182 relayHealth"
 rs = "rs/src/relay_init.rs get_health"
 note = "Handed back to the JavaScript: a refused connection, a host name that does not resolve or a TLS failure is reported in bun's words, so the binary leaves it to the TypeScript (`parity: auth and relay invocations handed back`, \"relay health: nothing listening\"). A relay that is down is what `relay health` is there to report."
 
+[[feature]]
+name = "the relay's slack-hub version and protocol (relay health, stream over the relay)"
+status = "verified"
+ts = "sdk/client.ts:384 relayNotice; ts/relay.ts UPDATE_CLI; ts/relayInit.ts relayHealth; ts/stream.ts:877"
+rs = "rs/src/relay.rs notice; rs/src/relay_init.rs health; rs/src/stream.rs"
+proof = "tests/parity/auth.test.ts; tests/parity/realtime.test.ts"
+note = "New in slack-hub #148 (after 1e0a142): the relay reports its slack-hub version and relay protocol, and the CLI says on stderr when the relay is older than itself (`update the relay: install slack-hub@latest in the app that mounts it, then redeploy`), speaks another protocol (and which side to update), or reports no version at all. Proven by `parity: relay init and health` (this relay's version, an older one, an older one not ok, another protocol, values that do not read as a version or a protocol, an old relay without one) and `parity: stream over the relay` (another protocol said once per connection; the same protocol says nothing; another protocol with a version that does not read as one)."
+
 # ───────────────────────────── Credentials and identity ─────────────────────────────
 
 [[feature]]
@@ -1139,7 +1173,7 @@ status = "verified"
 ts = "ts/identity.ts + ts/cli.ts:6178 splitWho, applyIdentity + ts/cli.ts:6288 middleware"
 rs = "rs/src/identity.rs; rs/src/middleware.rs prelude, run"
 proof = "tests/parity/global.test.ts; tests/parity/cli.test.ts; tests/parity/read.test.ts; tests/parity/channels-users.test.ts"
-note = "`identities:` from the global scope (SLACK_HUB_HOME, ~/.config/slack-hub, the legacy ~/.config/slack-term) and the nearest .slack-hub/ (its settings.local.yml unless the scope is restricted), nearer winning; env, env_file (its own parser, `~` expanded) and profile; SLACK_HUB_IDENTITY; every error with exit 2, before --help too. Proven by the identities block of global.test.ts (28), `cli: an identity, then the command line` (11), `parity: read/thread/dump with @who` (5), `parity: channel/user/thread with settings.yml and @who` (7), `ask --pending: identities` (7) and `async: as @ops, the worker runs it as @ops`. Handed back: an env_file that is not UTF-8, and a settings.yml the binary does not read (see the settings.yml entry)."
+note = "`identities:` from the global scope (SLACK_HUB_HOME, ~/.config/slack-hub, the legacy ~/.config/slack-term, which a ~/.config/slack-hub without settings.yml does not hide since slack-hub #132: five cases of global.test.ts, `identities: an empty new global directory does not hide legacy settings` among them) and the nearest .slack-hub/ (its settings.local.yml unless the scope is restricted), nearer winning; env, env_file (its own parser, `~` expanded) and profile; SLACK_HUB_IDENTITY; every error with exit 2, before --help too. Proven by the identities block of global.test.ts (28), `cli: an identity, then the command line` (11), `parity: read/thread/dump with @who` (5), `parity: channel/user/thread with settings.yml and @who` (7), `ask --pending: identities` (7) and `async: as @ops, the worker runs it as @ops`. Handed back: an env_file that is not UTF-8, and a settings.yml the binary does not read (see the settings.yml entry)."
 
 [[feature]]
 name = "write refusals (bot token exported without --as-bot; user session inside an agent; --as-user)"
@@ -1341,6 +1375,14 @@ proof = "tests/parity/cli.test.ts"
 note = "The version in the package.json of the npm package the binary was installed with, anywhere on the command line (--help wins). Proven by `cli: --version` (6; run with the real package as root, so these alone would pass handed back) and `cli: --version is answered by the binary` (a stand-in package's 9.8.7). Without a package root the binary prints the version built into it, as `<version> (rust, dev)`. A package.json without a version hands back. Since slack-hub #140 (08f7507; this entry was checked there, the rest of the ledger is still reconciled at 1e0a142) both print a banner, `<version> (<runtime>, <source>)`: TypeScript `(bun|node, release|git <sha>|dev)`, Rust `(rust, …)` and, where the package's JavaScript entry exists, a second line `-> <version> (bun, …)`, which TypeScript does not print. A bare `--version` is answered before the checks that hand other command lines back. The six `cli: --version` cases and `@bot --version` mask the runtime part (`VERSION_RUNTIME`), so they prove the version, not the banner; `cli: --version is answered by the binary` checks the Rust banner exactly. The different runtime and the arrow line are by design (rustify docs/npm-distribution.md, `Report the runtime in --version`)."
 
 [[feature]]
+name = "the update check in the background, its notice, and slack upgrade"
+status = "verified"
+ts = "updates.mjs; ts/cli.ts:9230 upgrade; ts/cli.ts:6342 the notice's exceptions"
+rs = "rs/src/update_check.rs; rs/src/main.rs"
+proof = "tests/parity/updates.test.ts"
+note = "New in slack-hub #146 to #149 (after 1e0a142). The binary starts the same background check of the registry that the TypeScript does (updates.mjs, the template shared with the other rustified CLIs; its state file read and written by both), prints the same notice after the command's output and after a usage error, at most once per check, never under CI, SLACK_HUB_UPDATES=off, NO_UPDATE_NOTIFIER, SLACK_HUB_NO_UPDATE_NOTIFIER or sudo, installs a newer version in the background with the package manager that installed this copy (level auto), and answers `slack upgrade` (--check, --to) itself. Proven against a stand-in registry and stand-in package managers by `the binary's update check` (22 tests, tests/updates.test.ts holding the TypeScript to the same) and `cli: slack upgrade, the yargs way` (6 cases: help and usage errors from the table; `--to` with no value handed back). The update check's tests are skipped on Windows (their package managers are POSIX shell stand-ins), so on Windows the check and `slack upgrade` are native and compared by no case."
+
+[[feature]]
 name = "complete output on a pipe; exit 141 when the reader goes away"
 status = "verified"
 ts = "ts/stdout.ts"
@@ -1383,8 +1425,8 @@ note = "`note: using SLACK_TOKEN …, which overrides profiles.json (…)` once 
 [[feature]]
 name = "slack-term rename notice (SLACK_HUB_NO_RENAME_NOTICE)"
 status = "missing"
-ts = "ts/brand.ts:45 renameNotice + ts/cli.ts:5950"
-note = "Printed on stderr when installed under the old npm name. release.yml publishes `slack-term` as a JavaScript-only mirror of each release (it never carries the binary), so whoever sees the notice is running the JavaScript; the binary has no notice. Only the owner can decide that it is not ported (`dropped`)."
+ts = "ts/brand.ts:112 renameNotice + ts/cli.ts:5992"
+note = "Printed on stderr when installed under the old npm name; since slack-hub #135 it names the uninstall and install commands of the package manager that installed it. release.yml publishes `slack-term` as a JavaScript-only mirror of each release (it never carries the binary), so whoever sees the notice is running the JavaScript; the binary has no notice. Only the owner can decide that it is not ported (`dropped`)."
 
 [[feature]]
 name = "legacy slack-term names still read (SLACK_TERM_* variables, .slack-term/ and slack-term config dirs)"
@@ -1427,78 +1469,64 @@ proof = "tests/parity/cli.test.ts; tests/parity/channels-users.test.ts; tests/pa
 note = "A port of yargs 18 and yargs-parser 22 driven by the command table generated from ts/cli.ts (`cli table` checks it is current): -n10, -n=10, --x=v, --no-x, repeated options, camelCase twins, Number() on number options, `--` (bun's leading one dropped), command aliases, $0 default commands. Proven by `cli: option shapes the native commands take` (22), `parity: channel/user/thread command lines as yargs reads them` (35), `parity: send's command lines, as yargs reads them` (31) and the usage-error blocks. Handed back: a number option yargs makes NaN or ±Infinity (`--count abc`), an option word with characters outside the BMP, a dotted option through an Object.prototype member; and each command hands back shapes its handler does not take (mostly an option given twice)."
 
 # ───────────────────────────── Windows ─────────────────────────────
-# No parity job runs on Windows (parity-platforms is linux-x64 and
-# darwin-arm64). Only CI's install test runs there: `slack --version` and
-# `slack --help` on windows-latest and windows-11-arm. What the binary still
-# hands back on Windows is listed here. What it answers there itself is the
-# last entry.
+# The parity suites run on win32-x64 too (parity-platforms), so a `verified`
+# above holds there. A case that cannot mean the same thing on Windows
+# carries `skip: { win32 }` with why: ended by a signal (the harness has no
+# way to send a console program SIGINT or SIGTERM there), a POSIX shell
+# script standing in for ps, ay, security or a browser, a command line past
+# 32,767 characters, a terminal (no pty there). A case the binary hands back
+# there carries `handback: { win32 }` and shows it reaching ts/cli.ts with
+# the arguments as typed, having sent no write (101 such cases in run
+# 49065593414). What is handed back on Windows, and what no case compares there,
+# is listed here.
 
 [[feature]]
-name = "auth writes and imports on Windows (saving a token, login, auth save, use, logout, auth app, the browser and desktop imports)"
+name = "auth imports, prompts and a piped token on Windows (auth app, the browser and desktop imports, login and auth token reading stdin)"
 status = "missing"
-ts = "ts/auth.ts:64 saveToken; ts/auth.ts:692 cmdAuthSave; ts/auth.ts:710 cmdAuthLogin; ts/profiles.ts"
-rs = "rs/src/auth.rs (`!cfg!(unix)` in save_token, cmd_save, cmd_use, cmd_logout, cmd_login, read_stdin); rs/src/auth_import.rs"
-note = "Handed back on Windows: what writes profiles.json, the lockfiles or an env file (node's path.resolve and chmod are those of Linux and macOS in the Rust), reading a token from stdin, every prompt, and the browser and desktop imports (Chrome's app-bound cookies there need the TypeScript's elevated helper, ts/chromeCookieWin.ts). The reads (`auth ls`, `auth env`, `auth tokens`, `auth token` printing the active token) are native there; see the last entry."
-
-[[feature]]
-name = "outbox add, ls and flush on Windows"
-status = "missing"
-ts = "ts/inbox.ts:158 listOutbox; ts/inbox.ts:163 addOutbox; ts/cli.ts:7223 outbox"
-rs = "rs/src/outbox.rs windows()"
-note = "Handed back on Windows: node's path.join writes `\\` in the paths the outbox prints and stores, which the Rust's paths do not."
-
-[[feature]]
-name = "sent on Windows"
-status = "missing"
-ts = "ts/cli.ts:7808 sent; ts/sentlog.ts"
-rs = "rs/src/sent.rs run"
-note = "Handed back on Windows: node's path writes `\\` in the log's path and resolves --cwd its own way. The sent log itself is written natively by the writers there (no case proves it on Windows)."
-
-[[feature]]
-name = "download and upload on Windows"
-status = "missing"
-ts = "ts/cli.ts:5915 cmdDownload; ts/cli.ts:5550 cmdUpload"
-rs = "rs/src/files.rs download, upload"
-note = "Handed back on Windows."
-
-[[feature]]
-name = "stream, tail, agent run and inbox listen on Windows"
-status = "missing"
-ts = "ts/stream.ts; ts/tail.ts:221 cmdTail; ts/agent.ts:40 runAgent; ts/cli.ts:7142 inbox listen"
-rs = "rs/src/stream.rs; rs/src/tail.rs; rs/src/agent.rs run; rs/src/inbox.rs listen; rs/src/realtime.rs"
-note = "Handed back on Windows: their signal handling (rs/src/realtime.rs) is written for Unix, and inbox listen names each file as node's path.join writes it there (with `\\`). `agent status` is native there."
-
-[[feature]]
-name = "relay init on Windows"
-status = "missing"
-ts = "ts/relayInit.ts"
-rs = "rs/src/relay_init.rs cmd_init (cfg(not(unix)))"
-note = "Handed back on Windows: the Rust resolves paths and writes the scaffold as on Linux and macOS. `relay health` is native there."
+ts = "ts/auth.ts (readline prompts, `for await` over process.stdin); ts/chromeCookieWin.ts; ts/leveldb.ts"
+rs = "rs/src/auth_import.rs check, login_from (Linux and macOS only); rs/src/auth.rs read_stdin; rs/src/readline.rs"
+note = "Handed back on Windows before anything is read or written: Chrome's cookies there are app-bound (the TypeScript's elevated helper, ts/chromeCookieWin.ts), Firefox's and the Slack app's files are elsewhere, every prompt is node's readline, and a token piped in is read with `for await` over process.stdin. Shown to reach the JavaScript there by every case of `parity: auth login chrome`, `auth cookie`, `auth firefox and auth login firefox`, `auth login --from-*` and `auth app (prompts off a terminal)`, and by the stdin and browser cases of `auth token and login (saving a token)` (their win32 marks). Saving a token given with --token, `login --token`, `auth save`, `auth use` and `auth logout` are native on Windows and verified there by the rest of those suites: profiles.json, the lockfiles and the env file written as path.win32 names them, without a chmod (the TypeScript skips it on win32)."
 
 [[feature]]
 name = "a message read from stdin on Windows (send -, reply -, outbox add -)"
 status = "missing"
-ts = "ts/cli.ts:2880 isStdinArg, stdinText"
-rs = "rs/src/send.rs; rs/src/reply.rs run; rs/src/escapes.rs put_back"
-note = "Handed back on Windows before stdin is read: the binary can put what it read back for the JavaScript only on Unix (rs/src/escapes.rs put_back), so it does not start reading there."
+ts = "ts/cli.ts:2889 stdinText (`await Bun.stdin.text()`)"
+rs = "rs/src/escapes.rs stdin_text"
+note = "Handed back on Windows before stdin is read. There bun 1.4's `await Bun.stdin.text()` in ts/cli.ts ends the command at that line, exit 0 and nothing printed, whether stdin is a pipe or NUL: `slack send #general -` with a piped message sends nothing and says nothing (a TypeScript/bun bug on Windows; for the owner). The binary could read the message, but would then answer differently, so it leaves the command to the JavaScript. Shown by the win32 marks of the stdin cases of `parity: send's stdin and empty messages` (6), `parity: reply` (3) and `parity: outbox add` (5); `--async` with `-` queues the job natively (readFileSync(0) reads there) and its worker's `send -` is handed back, so the job ends `done` as the TypeScript's does. `pinlog --file -` reads stdin with readFileSync(0) and is native there."
 
 [[feature]]
-name = "local time zone on Windows (schedule send, todos --due, the tz line of user ls and user get, a TZ that is set)"
+name = "relay init on Windows"
 status = "missing"
-ts = "ts/cli.ts:5373 fmtPostAt; ts/cli.ts:6699 user ls; ts/cli.ts:6731 user get"
-rs = "rs/src/tz.rs local_zone, check_local_clock; rs/src/schedule.rs fmt_post_at"
-note = "On Windows the binary does not know the local zone as Intl names it: `schedule send` (its gate shows the post time in the local zone), `todos add`/`todos edit` with --due (the due time in their gate), and `user ls`/`user get` in text form when a user has a time zone (the line is printed only when it differs from the local one), hand back. With TZ set, every command that prints local times hands back too (news, dump, sent, todos, ask --pending, read and thread lines). With TZ unset, those use the system's zone, which no case checks on Windows."
+ts = "ts/relayInit.ts:164 initReport"
+rs = "rs/src/relay_init.rs cmd_init (cfg(not(unix)))"
+note = "Handed back on Windows (the win32 marks of the 11 init cases of `parity: relay init and health`): the binary's scaffold is written and resolved as on Linux and macOS, and the TypeScript's report there names the folder by its whole path (`0. cd C:\\…`, its test for `${cwd}/` never true with `\\`). `relay health` is native and verified there."
 
 [[feature]]
 name = "--help and usage errors on a Windows terminal"
 status = "missing"
 ts = "ts/cli.ts main(), yargs wrapping at min(80, the terminal width)"
 rs = "rs/src/yargs.rs text_as_generated, terminal_columns (cfg(not(unix)))"
-note = "yargs wraps its text at the terminal's width; the binary cannot read a Windows console's width, so on a Windows terminal every --help page and usage error is handed back. Through a pipe they are native there."
+note = "yargs wraps its text at the terminal's width; the binary does not read a Windows console's width, so on a Windows terminal every --help page and usage error is handed back. Through a pipe they are native there and verified. No case runs on a Windows console (the terminal cases need a pty)."
 
 [[feature]]
-name = "every other command on Windows (native, without a parity run there)"
+name = "the long-running commands ended by Ctrl+C or a signal on Windows (stream, tail, watch, agent run, ask --pending --push --watch)"
 status = "ported"
+ts = "ts/stream.ts; ts/tail.ts; ts/agent.ts:66 process.on SIGINT, SIGTERM; ts/cli.ts:9015"
+rs = "rs/src/realtime.rs catch (SetConsoleCtrlHandler); rs/src/stream.rs; rs/src/tail.rs; rs/src/agent.rs"
+note = "Native on Windows. libuv, which bun's process.on uses there, makes Ctrl+C SIGINT, Ctrl+Break SIGBREAK and closing the console SIGHUP; the TypeScript listens for SIGINT and SIGTERM only, so the binary handles Ctrl+C and lets every other console event end it as Windows does (rs/src/realtime.rs on_console; before this change it took Ctrl+Break for SIGINT and a closing console for SIGTERM). Their runs that end by --once, --timeout or --exit-on-message are verified there; the 26 cases ended by a signal (stream 2, stream over the relay 11, tail 1, tail over RTM 4, watch 3, agent run 2, ask --pending --push --watch 4) are skipped on Windows, which offers the harness no way to send a console program a signal, so what each prints and leaves behind when stopped is compared on Linux and macOS only."
+
+[[feature]]
+name = "local time zone on Windows (schedule send, todos --due, the tz line of user ls and user get, the times every command prints)"
+status = "verified"
+ts = "ts/cli.ts:5373 fmtPostAt; ts/cli.ts:6699 user ls; ts/cli.ts:6731 user get"
+rs = "rs/src/tz.rs system_zone; rs/src/winzones.rs; rs/src/schedule.rs fmt_post_at"
+proof = "tests/parity/system-zone.test.ts"
+note = "Without TZ the binary takes the zone as bun's ICU does on Windows (the Windows zone and the home region, rs/src/winzones.rs), and reads its clock from jiff's data, vouched for as on Linux (bun ships the same ICU 78.3 there). Proven by `parity: the machine's own zone` in nine Windows zones (Tokyo, Pacific, India, Lord Howe, Newfoundland, UTC-11, Line Islands, GMT, and Eastern with daylight saving time off), and with TZ set by every clock case of the suites. tz::tests::windows_clock_as_bun_gives_it (cargo test on windows-latest, against bun, in six zone and home-region pairs) checks the name and the clock of every moment it vouches for."
+
+[[feature]]
+name = "Windows: paths, files and processes as bun has them there (every other command, native on Windows)"
+status = "verified"
 ts = "ts/cli.ts"
-rs = "rs/src/main.rs NATIVE"
-note = "On Windows the binary answers natively what the entries above do not list: the reads, send and the rest of the send family, ask and poll, pinlog, todo, todos, drafts, lists, init, alias, inbox ls/nudge, done, relay health, auth's reads, agent status, --async and jobs, --help, --version and the usage errors. Smaller hand-backs there: `pinlog set`/`note` meeting another writer's lock (the holder's pid cannot be checked), and a settings, TSV or --file path that is a directory. Their cases pass on linux-x64 and darwin-arm64 only; on Windows nothing compares them with the TypeScript, so they count as ported there. Some Rust paths are written for Unix only and simply answer `false` elsewhere: whether a process is alive (rs/src/sentlog.rs pid_alive, used by ask --pending's \"is the asker alive\" and ask --push), where the TypeScript's process.kill(pid, 0) works on Windows too. Nothing checks what that changes there."
+rs = "rs/src/main.rs NATIVE; rs/src/nodepath.rs; rs/src/profiles_write.rs bun_mkdir_on_windows; rs/src/stream.rs pid_alive; rs/src/attribution.rs hostname"
+proof = "tests/parity.test.ts; tests/parity/outbox-sent.test.ts; tests/parity/scope.test.ts; tests/parity/realtime.test.ts; tests/parity/ask-bookkeeping.test.ts; tests/parity/pinlog-todo.test.ts"
+note = "On Windows the binary answers what the entries above do not list, and the suites compare it there: the reads, send and the send family, ask and poll, pinlog, todo, todos, drafts, lists, init, alias, inbox, outbox, sent, download and upload, done, relay health, auth's reads and writes, agent status, stream, tail, watch and agent run, --async and jobs, --help, --version and the usage errors. What it does as bun does on Windows: paths as path.win32 writes them; files with the TypeScript's own line endings (LF) and no chmod (the TypeScript skips it on win32); os.hostname() as GetHostNameW (the sent log's host column; `unknown` if it fails); process.kill(pid, 0) as libuv's uv_kill (pids 1, 2, 3 and 999999999 are gone, 4 is the System process and alive; ask --pending's 'is the asker alive', pinlog's and stream's locks); bun 1.4.0's recursive mkdirSync, which throws EEXIST for `.` and `..` (`stream --state s.json` and a registry in the working directory fail there, in the TypeScript as in the binary) and ENOTDIR where a folder on the way is a file; a missing USERPROFILE (libuv gives a child the parent's, so no case can unset it). Handed back there: a folder named with `.` or `..` among other names or ending in a separator (bun's mkdirSync throws ENOENT without a path for those, or EPERM for a drive's root), and `sent --cwd` or a shared write's target whose real path is spelled otherwise than typed (bun 1.4.0's realpathSync keeps 8.3 short names such as RUNNER~1 and the case typed; the binary answers only where the two agree). Cases skipped on Windows besides the signal ones: the terminal cases (no pty), the update check's (a POSIX package-manager stand-in), the stand-ins for ps and ay (their checks; the outcomes are still compared), a 40,001-character argument, and `HOME unset`."
