@@ -47,24 +47,26 @@
 # as <package>/. ) did not reach the JavaScript, one naming another package
 # or no directory at all did, and RUSTIFY_HANDBACK_TRACE never did.
 #
-# Where the binary answers at all. Only on a machine it can vouch for, and
-# that is a small part of the machines today. All of these have to hold:
+# Where the binary answers at all. Until 1.27.1 only with no terminal, in
+# UTC and outside any JavaScript project: CI jobs, containers and servers.
+# Since snomiao/qqdocs PR #9 (2026-12-13) on most machines of a person, too.
+# All of these have to hold:
 # - the machine is Linux or macOS, not Windows;
-# - neither standard output nor standard error is a terminal;
-# - the machine's zone is UTC by name: TZ is UTC, Etc/UTC or Etc/GMT±N, or,
-#   on Linux only, TZ is not set and /etc/localtime links to UTC (on macOS
-#   the binary takes the zone from TZ alone);
-# - there is no package.json, tsconfig.json or jsconfig.json in the current
-#   directory or in any directory above it;
-# - no proxy, NODE_* or BUN_* variable, no bunfig.toml, and any .env file and
-#   config.yaml in the plain forms.
-# So: CI jobs, containers and servers that run in UTC, outside a JavaScript
-# project, on Linux or macOS. A person's own computer, set to the zone they
-# live in, gets the JavaScript for every command, as does any command run
-# from inside a JavaScript or TypeScript project, and every command on
-# Windows. Each of these has its own entry below with the reason; the second
-# and third were added after an independent verification showed the binary
-# answering differently there.
+# - the zone is one of the tz database by its exact name, from TZ or, with
+#   TZ not set, from where /etc/localtime leads (as ICU reads it), and the
+#   local day is one where bun's zone data and the binary's agree (all but
+#   16 stretches, about an hour a day in each; see "the local day where the
+#   zone data differs"); on macOS also an ICU data edition that was compared;
+# - every package.json, tsconfig.json and jsconfig.json in the current
+#   directory and above it is one bun reads without a word, and none above
+#   the program sets what bun applies to it;
+# - no proxy, NODE_*, BUN_*, ICU_*, MIMALLOC_* or TZDIR variable, no
+#   bunfig.toml, and any .env file and config.yaml in the plain forms.
+# A terminal no longer matters: the binary prints the links, colours and
+# the redrawn `ls` list the TypeScript prints there. So: a person's own
+# Linux or Mac, in their own zone, in or out of a project, gets the binary
+# for the commands that read. Windows gets the JavaScript for every
+# command. Each situation that still goes back has its own entry below.
 #
 # Per system. Linux x64 and macOS arm64: native as above, and proven there by
 # the parity job, which runs the cases on linux-x64, darwin-arm64 and
@@ -84,7 +86,31 @@
 #
 # Proofs. The parity job runs them on linux-x64, darwin-arm64 and win32-x64
 # (parity-platforms), through rs/parity/proof.mjs, against the binary built
-# for each. Seen passing by hand on 2026-11-27, at build/rust-port 83c419c,
+# for each.
+# At PR #9 (merged as ddb765a; release run 49054593882 for 1.28.0,
+# 2026-12-13, bun 1.4.5), as they are now:
+# - rs/parity.json: 931 cases. Linux and macOS: all the same; 614 answered
+#   by the binary, 317 handed back. Windows: 924 the
+#   same, all 924 handed back, 7 skipped (5 that need a symbolic link, and
+#   the two thirty-call `ls --dates` cases, whose counter lock loses calls
+#   there with the TypeScript on both sides).
+# - rs/parity-tty.json (new): 664 cases on a terminal (stdout and stderr
+#   on one pty), Linux and macOS: all the same; 652 answered by the binary,
+#   12 handed back. Skipped on Windows. On a terminal a CR repeated before a
+#   LF is read as one: macOS's terminal driver sends it twice when its queue
+#   is full at that LF (xnu ttyoutput/ttwrite; seen once, in a case of
+#   50 000 characters).
+# - cargo test: 51 unit tests (among them every zone against bun, and 4000
+#   generated project files against bun, Unix only), rs/tests/handback.rs
+#   (13) and rs/tests/updates.rs (4); Windows 50 and 3.
+# - On CI only, Linux and macOS: the 3 cases without TZ again in each of
+#   eight zones of the runner (/etc/localtime set with sudo, then put back):
+#   all the same, all answered by the binary.
+# - By hand, Linux x64, bun 1.4.5, node 20: all of the above (from a copy
+#   outside /code: a tsconfig.json there setting `jsx` makes the binary hand
+#   every case back, which proof.mjs now refuses to run with), and the
+#   cases without TZ under four zones moved in with an LD_PRELOAD shim.
+# What follows is the record from before PR #9. Seen passing by hand on 2026-11-27, at build/rust-port 83c419c,
 # with the runner of rustify's releases/v1:
 # - Linux x64 (glibc build), bun 1.4.0, node 20: everything below.
 # - macOS arm64, bun 1.4.4. node is bun on that Mac, so there the runner and
@@ -176,8 +202,8 @@
 # case differed and one was answered by the binary. with-mock.mjs now closes
 # the socket itself, the same under node and bun.
 #
-# Not covered by any proof: the real service (never contacted), a terminal,
-# Linux arm64, macOS x64 and Windows arm64 (only the install test runs
+# Not covered by any proof: the real service (never contacted), a Windows
+# console, Linux arm64, macOS x64 and Windows arm64 (only the install test runs
 # there), the musl build the pipeline ships (built in CI only; this machine
 # has no C compiler for it; the parity job runs whatever the pipeline built
 # for linux-x64), bun versions other than 1.4.0, 1.4.4 and 1.4.2, and the
@@ -233,7 +259,7 @@
 #   usage.json (see "errors").
 # - The first call ever does not wait two seconds (see "the call counter").
 
-reconciled = "ea064c4"
+reconciled = "ddb765a"
 
 # ───────────────────────────── Commands ─────────────────────────────
 
@@ -269,9 +295,11 @@ note = "Recent documents (-n/--count, -p/--page), a folder by id, `root` or a pa
 
 [[feature]]
 name = "ls on a terminal (the cached list, redrawn in place)"
-status = "missing"
-ts = "src/index.ts:695"
-note = "On a terminal `ls` prints ~/.qqdocs/cache.json first, fetches, and rewrites the lines with cursor movements, links, owner and date, and stores the fresh list. Not ported; see `output on a terminal`."
+status = "verified"
+ts = "src/index.ts:695; src/index.ts:1563 loadSyncCache"
+rs = "rs/src/commands/ls.rs on_terminal, sync_cache, write_sync_cache; rs/src/main.rs finish"
+proof = "rs/parity-tty.json: every `tty ls:` and `tty x ls:` case (the `ls:` cases again on a terminal) and the 36 `terminal ls:` cases (no sync, a sync 1 s, 4 min and 10 min old, one from the future, the old bare list, odd entries, --dates with owners and failed calls, folders, the first run, -n/-p, the colour variables, one stream a terminal)"
+note = "Since PR #9. The documents of the last sync (~/.qqdocs/cache.json, also the bare list of old versions) are printed, dimmed when the sync is five minutes old or more; within five minutes `✓ up to date (cached)` and nothing is asked. Otherwise `fetching…`, the service's list (with --dates the owner and the time of each), written over the old lines with `\\e[NA`, `\\e[2K` and `\\e[J`, and for the recent documents the list kept in cache.json (after the calls are counted, so also on a first run). A known timing difference, for the owner to decide: the binary asks first and prints everything at once, the same bytes, where the TypeScript prints the cached rows before it asks and the rest after; the screen ends the same. Goes back: a request that fails (the TypeScript writes `⚠ fetch failed:` and bun's message; see \"errors\"), a cache.json the TypeScript fails on (an entry that is null or has no address, no entries, a time that is text, a time too far back for a date)."
 
 [[feature]]
 name = "search <query>"
@@ -504,10 +532,18 @@ note = "src/env.ts also looks there (for running from a checkout or a monorepo).
 
 [[feature]]
 name = "a directory inside a JavaScript project: package.json, tsconfig.json, jsconfig.json here or above"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:1 (bun reads them before the program starts)"
-rs = "rs/src/env.rs startup, PROJECT_FILES"
-note = "Found by the verification. bun reads these three files in the current directory and in every directory above it, whatever script it runs, and writes what it finds wrong with them to standard error before the program's own output: a file it cannot parse, a key given twice, a `type` it does not know, an `exports` it does not accept. It takes comments and trailing commas, so what it accepts in silence is its parsers' to say. Rust therefore hands back whenever a file of one of these names exists in the current directory or above it, in any state (20 cases handed back, and rs/tests/handback.rs for directories further up; one more case shows that files of other names change nothing). Files of other names (package-lock.json, bun.lock, tsconfig.base.json) and project files below the current directory or above the installed package are not read by bun and change nothing. This is common: a command run from anywhere inside a JavaScript or TypeScript project gets the JavaScript. A narrower rule (taking a package.json that is plain JSON with fields bun does not warn about) would need its own proof."
+rs = "rs/src/project.rs quiet; rs/src/env.rs startup"
+proof = "rs/parity.json the `project:` and `x project:` cases the binary answers (13: an ordinary package.json here and above, a workspace's with comments, `tsc --init`'s tsconfig.json, one that extends another, a jsconfig.json with paths, all three at once, an empty file); rs/tests/handback.rs project_files_above_the_current_directory_and_above_the_program; cargo test every_project_file_taken_is_one_bun_passes_over_in_silence (4000 generated files run under bun: 1300 taken, bun silent on each)"
+note = "Since PR #9. The binary reads the three files in the current directory and every directory above it as bun 1.4.5 does (JSON with comments and trailing commas; a key given twice is reported), and answers where bun says nothing about them: the rules are those of bun's resolver (src/resolver/package_json.rs and tsconfig_json.rs at bun-v1.4.5), measured. Files of other names, and those below the current directory, are not read by bun. Above the program bun applies a tsconfig.json to the program itself; see the next entry. The rest of this note is how it was before. Found by the verification. bun reads these three files in the current directory and in every directory above it, whatever script it runs, and writes what it finds wrong with them to standard error before the program's own output: a file it cannot parse, a key given twice, a `type` it does not know, an `exports` it does not accept. It takes comments and trailing commas, so what it accepts in silence is its parsers' to say. Rust therefore hands back whenever a file of one of these names exists in the current directory or above it, in any state (20 cases handed back, and rs/tests/handback.rs for directories further up; one more case shows that files of other names change nothing). Files of other names (package-lock.json, bun.lock, tsconfig.base.json) and project files below the current directory or above the installed package are not read by bun and change nothing. This is common: a command run from anywhere inside a JavaScript or TypeScript project gets the JavaScript. A narrower rule (taking a package.json that is plain JSON with fields bun does not warn about) would need its own proof."
+
+[[feature]]
+name = "a project file bun reports on, or a tsconfig.json above the program that bun applies to it"
+status = "missing"
+ts = "bin/qqdocs.ts:1"
+rs = "rs/src/project.rs quiet_package_json, quiet_tsconfig"
+note = "Goes back: a file bun cannot parse or reports on (a key twice, a `type` other than module or commonjs, `browser`, `exports` or `imports` values it does not take, `paths` that are not lists or have two `*`, moduleSuffixes, jsxFactory, importsNotUsedAsValues), one that is a directory or a link to nowhere, an `extends` that is not a relative .json file that is there (bun says nothing of a missing one; the binary does not follow it), and above the program (the package and its bin/ and src/, as given and where links lead, and every directory above them) a tsconfig.json or jsconfig.json that sets anything bun reads (paths, baseUrl, jsx…, extends, the decorator options), as bun applies those to the program and `paths` can change what it imports (18 cases; above the program in rs/tests/handback.rs, as no case writes above the checkout). On a machine where the global install sits below such a tsconfig.json (for one in the home directory), every command goes back."
 
 [[feature]]
 name = "config.yaml: the tier"
@@ -534,10 +570,18 @@ note = "Rust counts when the command has succeeded, the TypeScript after each ca
 
 [[feature]]
 name = "the local day in a zone that is not UTC: every zone named after a place"
+status = "verified"
+ts = "src/index.ts:1694 localDateStr"
+rs = "rs/src/zone.rs; rs/src/env.rs startup, local_day"
+proof = "rs/parity.json the `zone:`, `usage:` and `x machine: TZ=` cases the binary answers (69: 27 zones by a place's name, every Etc/GMT±N, eight other names of UTC, the system's zone); cargo test every_zone_is_read_as_the_runtime_reads_it (all 598 zones against bun); on CI the cases without TZ again with the runner's /etc/localtime set to eight zones (rs/parity/proof.mjs, QQDOCS_PARITY_SYSTEM_ZONES)"
+note = "Since PR #9. The zone data is compiled into the binary (jiff 1.1 with jiff-tzdb 1.0, tzdb 2026f), as bun carries its own (ICU 78.3 in bun 1.4.5). The test asks bun for the local time of every zone every 31h13m11s from 1970 to 2100 and a second and an hour around every transition, 22.1 million times in all, and fails on any difference that is not listed in rs/src/zone.rs: there are 16 such stretches (next entry). A zone is taken by its exact name only, from TZ or from where /etc/localtime leads with every link followed (the part after `/zoneinfo/`, as ICU reads it). The rest of this note is how it was before. Found by the verification. JavaScript takes the local day from the zone data inside its runtime (ICU, in bun), not from /usr/share/zoneinfo; the two are of different releases and disagree wherever a zone's rules changed in between. For America/Vancouver, bun 1.4.0 and tzdata 2026b are an hour apart, and between 07:00 and 08:00 UTC the binary (which then read the system's files) counted calls on another day than the TypeScript. The binary cannot know which release a user's bun carries, so it now answers only where the zone is a fixed number of hours from UTC by its very name: TZ set to UTC, Etc/UTC, Etc/GMT+1…+12 or Etc/GMT-1…-14, or, on Linux, TZ not set and /etc/localtime a link to UTC or Etc/UTC (with /etc/timezone, if there is one, saying the same; on macOS TZ has to be set, see \"the zone of a Mac without TZ\"). Everything else goes back before anything is looked at, for every ported command, since each of them reads or writes the counter (43 cases): Asia/Shanghai, Europe/London, any other place; TZ in another notation; no link at /etc/localtime; and Windows altogether. This is the common case for a person's own computer: there the binary answers nothing yet. For the owner to decide: accept the system's zone files as the source of the day (one hour off, for part of the day, wherever the two data sets differ), or count by UTC day on both sides."
+
+[[feature]]
+name = "the local day where the zone data differs, and TZ in other notations"
 status = "missing"
 ts = "src/index.ts:1694 localDateStr"
-rs = "rs/src/env.rs fixed_zone"
-note = "Found by the verification. JavaScript takes the local day from the zone data inside its runtime (ICU, in bun), not from /usr/share/zoneinfo; the two are of different releases and disagree wherever a zone's rules changed in between. For America/Vancouver, bun 1.4.0 and tzdata 2026b are an hour apart, and between 07:00 and 08:00 UTC the binary (which then read the system's files) counted calls on another day than the TypeScript. The binary cannot know which release a user's bun carries, so it now answers only where the zone is a fixed number of hours from UTC by its very name: TZ set to UTC, Etc/UTC, Etc/GMT+1…+12 or Etc/GMT-1…-14, or, on Linux, TZ not set and /etc/localtime a link to UTC or Etc/UTC (with /etc/timezone, if there is one, saying the same; on macOS TZ has to be set, see \"the zone of a Mac without TZ\"). Everything else goes back before anything is looked at, for every ported command, since each of them reads or writes the counter (43 cases): Asia/Shanghai, Europe/London, any other place; TZ in another notation; no link at /etc/localtime; and Windows altogether. This is the common case for a person's own computer: there the binary answers nothing yet. For the owner to decide: accept the system's zone files as the source of the day (one hour off, for part of the day, wherever the two data sets differ), or count by UTC day on both sides."
+rs = "rs/src/zone.rs READ_DIFFERENTLY_BY_THE_RUNTIME, Zone::day_is_certain"
+note = "Goes back. Bun 1.4.5's data and tzdb 2026f give another hour in 16 stretches: America/Vancouver, Edmonton, Inuvik, Rainy_River, Winnipeg, Yellowknife and Canada/Central, Mountain and Pacific from 2026-11-01 (an hour earlier in bun), Africa/Casablanca and El_Aaiun from 2026-09-20 (an hour later), America/Havana and Cuba from 2026-11-01 to 2027-03-13, America/Bogota on 1992-05-02 and Asia/Tehran and Iran on 1979-05-25. There the binary answers only when both give the same day for the next 15 minutes, so about an hour a day goes back in those zones. On macOS (system ICU, CST6CDT and the like listed as unknown) only with ICU data of an edition compared (MACOS_EDITIONS_COMPARED). Also back: TZ in any other notation than an exact zone name (`JST-9`, `:Asia/Tokyo`, `utc`, an empty TZ, a path), an /etc/localtime that leads to no name (or to posix/ or right/), and TZDIR, ICU_* and MIMALLOC_* set (18 cases). A new bun or a new jiff-tzdb changes this list; the test names what changed."
 
 [[feature]]
 name = "the quota warning after a command"
@@ -557,38 +601,47 @@ note = "Doubles in JavaScript's number format, index-like keys first, a repeated
 
 [[feature]]
 name = "output on a terminal: links, colours, dimmed text"
-status = "missing"
-ts = "src/index.ts:1501 isTTY; src/index.ts:1504 formatLink; src/index.ts:653 dim; src/index.ts:1777 usageColor; src/index.ts:1812"
-rs = "rs/src/env.rs startup"
-note = "When standard output or standard error is a terminal, every invocation goes back, before anything else is looked at (rs/tests/handback.rs). The parity runner has no terminal, so nothing printed there could be compared. This is the common case for a person typing the command: they see no speed-up yet."
+status = "verified"
+ts = "src/index.ts:1501 isTTY; src/index.ts:1504 formatLink; src/index.ts:653 dim; src/index.ts:1777 usageColor; src/index.ts:1812; updates.mjs onStart"
+rs = "rs/src/env.rs stdout_is_terminal, stderr_is_terminal; rs/src/commands/mod.rs link, dim; rs/src/usage.rs colour, lines, warning; rs/src/update_check.rs finish"
+proof = "rs/parity-tty.json: every case the binary answers, again with stdout and stderr on a terminal (run by the parity runner on a pty, python3), and the `terminal` cases with NO_COLOR, FORCE_COLOR=0, TERM=dumb, no TERM, COLORTERM=truecolor and with only stdout or only stderr a terminal (on Linux and macOS; skipped on Windows); rs/tests/handback.rs a_terminal_is_answered"
+note = "Since PR #9, on Linux and macOS. OSC 8 links, the dimmed kind of a document, the usage bars in green, yellow or red, the quota warning's colour switched off where stderr is a terminal, and the update notice (the same state and words as updates.mjs). bun's colour variables change only how bun itself colours values that are not text (bun 1.4.5 src/bun_core/output.rs); the TypeScript's escapes depend on isTTY alone. The one value of that kind the ported commands print is `undefined`, in `canvas find` for a block without content: that goes back on a terminal and wherever FORCE_COLOR is set (4 cases). A Windows console goes back (see \"the ported commands on Windows\")."
 
 [[feature]]
 name = "proxy and certificate variables, NODE_* and BUN_* variables, bunfig.toml"
 status = "missing"
 ts = "bin/qqdocs.ts:1"
 rs = "rs/src/env.rs steers_the_runtime"
-note = "HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, SSL_CERT_FILE, SSL_CERT_DIR, any NODE_* variable, any BUN_* variable other than BUN_INSTALL*, a bunfig.toml in the current directory or the user's configuration: bun and its fetch act on these in their own ways, and the invocation goes back (9 cases). A machine behind a proxy sees no speed-up."
+note = "HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, SSL_CERT_FILE, SSL_CERT_DIR, TZDIR, any NODE_*, ICU_* or MIMALLOC_* variable (since PR #9), any BUN_* variable other than BUN_INSTALL*, a bunfig.toml in the current directory or the user's configuration: bun and its fetch act on these in their own ways, and the invocation goes back (9 cases). A machine behind a proxy sees no speed-up."
 
 [[feature]]
 name = "the second command name: qqdoc"
 status = "ported"
 ts = "bin/qqdocs.ts:8 resolveScriptName"
 rs = "rs/src/main.rs"
-note = "package.json installs bin/qqdocs.ts under both names. The TypeScript uses the name only for yargs's help text, which stays in the JavaScript, and under bun it sees its real path whichever name was typed. The binary does not look at its own name. No parity case runs it as `qqdoc`; rs/tests/handback.rs shows that the binary under both names answers the same and hands the same script back, and the install test runs `qqdoc --help` (marked as handed back everywhere) and `qqdoc usage` (marked as the binary's on Linux and macOS, handed back on Windows; smoke-env sets TZ=UTC)."
+note = "package.json installs bin/qqdocs.ts under both names. The TypeScript uses the name only for yargs's help text, which stays in the JavaScript, and under bun it sees its real path whichever name was typed. The binary does not look at its own name. No parity case runs it as `qqdoc`; rs/tests/handback.rs shows that the binary under both names answers the same and hands the same script back, and the install test runs `qqdoc --help` (marked as handed back everywhere) and `qqdoc usage` (marked as the binary's on Linux and macOS, handed back on Windows; since PR #9 in the runner's own zone, TZ not set)."
 
 [[feature]]
 name = "the zone of a Mac without TZ"
-status = "missing"
+status = "verified"
 ts = "src/index.ts:1694 localDateStr"
-rs = "rs/src/env.rs fixed_zone"
-note = "On macOS the binary takes the zone from TZ only: with TZ not set, every ported command goes back there. Reading the zone /etc/localtime links to, as on Linux, has not been compared with bun on a Mac set to UTC (the Mac the port was tried on is in Asia/Tokyo, and there the one case with TZ unset went back while it said the binary answers). `usage: the system's zone when TZ is not set` says \"handback\" for darwin, and the parity job on darwin-arm64 shows it. TZ=UTC, Etc/UTC and Etc/GMT±N are answered on a Mac as on Linux (the `zone:` and `x machine: TZ=` cases there). Few Macs are set to UTC, so this costs little: a Mac in a place's zone goes back in any case (see \"the local day in a zone that is not UTC\")."
+rs = "rs/src/zone.rs local_zone, system_zone_name, compared_data"
+proof = "rs/parity/proof.mjs on darwin-arm64 in CI (PR #9): the cases without TZ (`usage: the system's zone when TZ is not set`, `zone: the system's zone, …`) in the runner's own zone and again with /etc/localtime set to Asia/Tokyo, America/New_York, Europe/London, Asia/Kolkata, Australia/Lord_Howe, America/St_Johns, Pacific/Pago_Pago and Etc/GMT-14 (it led to /private/var/db/timezone/tz/2026f.1.0/zoneinfo/…), each the same and answered by the binary; cargo test every_zone_is_read_as_the_runtime_reads_it there against the Mac's ICU (edition 2026f); the install test's `[native] qqdocs usage` on macos-latest and macos-15-intel without TZ"
+note = "Since PR #9. bun on macOS uses the system's ICU, which takes the zone from where /etc/localtime leads (/var/db/timezone/…/zoneinfo/<zone>), as the binary now does, and the zone data of the edition macOS has installed (/var/db/timezone/icutz). The binary answers only with an edition compared (MACOS_EDITIONS_COMPARED: 2026e, taken over from onenote-cli's measurement, and 2026f, the one on the CI runners); with another it goes back until the test has been run there. Before PR #9 every command went back on a Mac without TZ."
 
 [[feature]]
 name = "the ported commands on Windows"
 status = "missing"
 ts = "src/index.ts:1519; src/index.ts:1606"
-rs = "rs/src/env.rs fixed_zone, home_dir"
-note = "Every invocation goes back on Windows, before anything is read: the binary has no way there to tell that the zone is UTC, and how bun maps Windows' zones is its own. Every case says \"handback\" for win32. The parity job on win32-x64 runs 905 of the 910 cases there (5 make a symbolic link, which Git Bash's ln -s cannot, and are skipped on Windows): all reach the JavaScript, and through the hand-back they behave as the TypeScript does (output, exit code, requests, the home directory; that comparison last ran at 83c419c, with helper v5; at ebeebe3 only the --handback check ran there). Since ebeebe3 the JavaScript is started as npm's and bun's shims start it (helper v6, see the header): bun from PATH with PATHEXT, npm's bun.cmd included, never node; without bun the binary's own line and exit 1. Windows arm64 runs the same code and only the install test. Common for anyone on Windows: no speed-up there yet."
+rs = "rs/src/zone.rs local_zone; rs/src/env.rs Env::startup, home_dir"
+note = "Every invocation goes back on Windows, before anything is read: how bun maps Windows' zones is its own, and a Windows console was never compared (the parity runner opens a terminal with python3's pty, which Windows does not have). Every case says \"handback\" for win32, and the cases on a terminal (rs/parity-tty.json) are skipped there. The parity job on win32-x64 runs 924 of the 931 cases there (5 make a symbolic link, which Git Bash's ln -s cannot, and 2 count thirty calls at once, where the JavaScript's own lock loses counts at random on Windows; both skipped there): all reach the JavaScript, and through the hand-back they behave as the TypeScript does (output, exit code, requests, the home directory). Since ebeebe3 the JavaScript is started as npm's and bun's shims start it (helper v6, see the header): bun from PATH with PATHEXT, npm's bun.cmd included, never node; without bun the binary's own line and exit 1. Windows arm64 runs the same code and only the install test. Common for anyone on Windows: no speed-up there yet."
+
+[[feature]]
+name = "upgrade, and the update notice"
+status = "ported"
+ts = "bin/qqdocs.ts:58 onStart; bin/qqdocs.ts:251 upgrade; updates.mjs"
+rs = "rs/src/update_check.rs (rustify updates template v4); rs/src/main.rs"
+note = "Added in 1.27.0 (rustify docs/updates.md, levels U1 and U3), not by the port. The binary reads the state updates.mjs writes and prints the same notice in the same words (`noticeFor` and `notice_for` are line for line the same), after the quota warning, only where stderr is a terminal: since PR #9 also where the binary answers on a terminal, before that only by the JavaScript. `upgrade` with --check or --to starts updates.mjs with node or bun, the script the JavaScript's `upgrade` runs. rs/tests/updates.rs (4 tests against a stand-in registry) covers the binary's half; no parity case compares a notice with the JavaScript's, as a notice needs an installed copy."
 
 [[feature]]
 name = "the library: `import … from \"qqdocs\"`"
