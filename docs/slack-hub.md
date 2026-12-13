@@ -1,8 +1,9 @@
 # slack-hub
 
-State at slack-hub main `1e0a142` (2026-12-03), where PR #127 merged the
-rest of the port. Every `slack` command has a native Rust path, proven
-against the TypeScript case by case. How the port went, package by package,
+State at slack-hub main `7623e19` (2026-12-13), where PR #153 brought
+the machine's own zone to every system and the parity suites to Windows.
+Every `slack` command has a native Rust path, proven against the TypeScript
+case by case on Linux, macOS and Windows. How the port went, package by package,
 and the survey it started from: [slack-hub-port-plan.md](slack-hub-port-plan.md).
 Feature by feature: [parity/slack-hub.toml](../parity/slack-hub.toml).
 
@@ -44,10 +45,21 @@ systems. `npm i -g slack-hub` and `bun i -g slack-hub` both make `slack` the
 native binary (`slack-hub/rustify/slack`), checked with
 `RUSTIFY_HANDBACK_TRACE=1`. The verify step should wait for the main version
 for longer than a minute (rustify's pipeline, a follow-up).
+2.6.0 (2026-12-13, from main at `7623e19`, run 49067322239) is the first
+whose parity run covers Windows, and the first that names and reads the
+machine's own zone natively on macOS and Windows. The parity suites passed
+on Linux, macOS and Windows before the tag. The registry served the main
+package 1,055 seconds after publishing, and the verify jobs, which wait up
+to 30 minutes, passed on all six systems. On windows-latest, `bun i -g` and
+`npm i -g` both start the binary directly (26.7 ms installed, under bun).
+Under bun on Windows the native copy stays beside the launcher inside the
+package, because the crate carries hand-back helper v6. Copying
+`templates/rust/js_fallback.rs` v7 or later into it would move the copy to
+the commands directory ([npm-distribution.md](npm-distribution.md)).
 
 ## What is native
 
-On Linux and macOS, every command:
+On Linux, macOS and Windows, every command:
 
 - reading: `read`/`msgs`, `thread` (every target and format), `dump`,
   `search`, `news`, `channel ls/get`, `user ls/get`, `files ls`, `download`,
@@ -63,15 +75,21 @@ On Linux and macOS, every command:
 - `pinlog *`, `todo *`, `mytodo ls`, `todos *`, `drafts *`, `lists *`;
 - `auth` (all of it, the browser and desktop imports and every prompt on a
   terminal among them), `login`, `relay init/health`;
-- `stream` (polling, and the relay client over WebSocket and SSE), `tail`
-  (polling and RTM), `agent status/run`;
+- `stream` (polling, the relay client over WebSocket and SSE, and
+  `--threads-file`), `tail` (polling and RTM), `watch`, `agent status/run`;
+- `upgrade`, and the update check every command starts in the background;
 - what every command goes through: the dotenv files, `settings.yml`,
   `slack @<who>`, the global middleware and its refusals, `--async` and
   `jobs`, every `--help`, `--version` and every usage error, the lookup
-  cache, `SLACK_HUB_TIMING`.
+  cache, `SLACK_HUB_TIMING`;
+- the machine's own zone when TZ is not set (the /etc/localtime link on
+  Linux and macOS, the Windows zone on Windows), named and read as bun
+  does, for `user ls/get`, `schedule send`, `todos --due` and every time a
+  command prints.
 
-On Windows the binary answers the same commands except those listed below,
-but no parity job runs there.
+On Windows, all but what the Windows group below lists: there the browser
+and desktop imports, the prompts, a token or a message read from stdin, and
+`relay init` hand back.
 
 ## What hands back, and why
 
@@ -103,12 +121,19 @@ of its own.
   --due`, `ask --since`) and a character whose lower case the binary
   cannot be sure of (a capital Σ). It also covers code points bun does not
   assign (NFKC) and `stream -i` with a pattern outside ASCII. Then come the
-  time zones: a TZ that bun reads as UTC, a TZ set in a dotenv file, and
-  `TZDIR`. A local zone where ICU and the tz database disagree (Istanbul,
-  Minsk, Casablanca, …) goes back too. So does the machine's own zone
-  where the binary cannot name it as Intl does: on macOS without TZ, which
-  affects `schedule send`, `todos --due` and `user ls/get`, and on Linux
-  where /etc/localtime is not a link.
+  time zones: a TZ that bun reads as UTC, a TZ set in a dotenv file,
+  `TZDIR` and `ICU_TIMEZONE_FILES_DIR`. A local zone with two short names
+  for one offset (Istanbul, Minsk, …) goes back for the schedule gate, and
+  any zone at a moment where bun's ICU data and the binary's tz database
+  read its clock differently. With bun's own ICU (Linux and Windows) that
+  is Casablanca and El_Aaiun from 2026-09, the Western Canada zones
+  (Vancouver, Edmonton, Winnipeg) from 2026-11-01 and Havana in the winter
+  of 2026. With Apple's (macOS), it is Havana in that winter and the
+  POSIX-style US zones (rs/src/tz.rs READ_DIFFERENTLY_ICU and _MACOS,
+  checked against bun for every zone and moment by a unit test on Linux and
+  macOS). Without TZ, an /etc/localtime
+  that is not a link, and on macOS an edition of Apple's zone data no one
+  has compared (2026e and 2026f have been), go back too.
 - **yargs' text in another language or width.** `--help`, the usage
   errors and bare `auth` go back when the locale has a yargs translation
   (`LANG=ja_JP.UTF-8`, `de`, `zh_CN`, …), when stdout is a terminal under
@@ -120,12 +145,16 @@ of its own.
 - **Paths no case has walked.** These include `download` answered with a
   redirect, `relay health` against a relay that cannot be reached, and
   `ask --pending --push --watch` with a relay configured.
-- **Windows**, where no parity job runs. `auth`'s file writes, prompts and
-  browser and desktop imports go back, and so do `outbox`, `sent`,
-  `download`, `upload`, `stream`, `tail`, `agent run`, `inbox listen`,
-  `relay init`, a message read from stdin, and anything that needs the
-  local zone's name. Everything else is native there, but no case compares
-  it.
+- **Windows.** The browser and desktop imports, every prompt and a token
+  piped to `auth token`/`login` go back. So does a message read from stdin
+  (`send -`, `reply -`, `outbox add -`): there bun 1.4's `await
+  Bun.stdin.text()` ends the TypeScript at once, exit 0 and nothing said,
+  and only the JavaScript can answer that way. `relay init` goes back, as
+  does a folder bun's `mkdirSync` takes its own way there (`.` or `..`
+  among other names, a trailing separator), and `sent --cwd` where the real
+  path is spelled otherwise than typed (bun 1.4.0's `realpathSync` keeps
+  8.3 short names). Everything else is native there and compared by the
+  suites.
 
 Once a write has been sent or a line printed, the binary does not hand back,
 because the JavaScript would send or print it again. Instead it ends with
@@ -162,16 +191,25 @@ package laid out as npm installs it.
 The suites run against the binary just built, in rustify's parity job:
 rust-npm-release.yml on every pull request that touches rs/, ts/ or the
 suites, and release.yml before anything is tagged or published, on
-linux-x64 and darwin-arm64 (`parity-platforms`; 60 minutes allowed). At
-`724a1fb` (run 47095543704, the tree `1e0a142` merged) 3,095 cases passed on
-Linux and 3,059 on macOS, none failed. The two lists differ by the cases
-only one system can run. Linux runs the browser imports from Linux's cookie
-stores (the `peanuts` key, secret-tool, the snap and flatpak profiles) and a
-schedule gate in the machine's own zone, which macOS hands back. macOS runs
-the Keychain cases. A Rust unit-test job runs on macOS as well. Windows has
-no parity run: CI only installs the package there (windows-latest and
-windows-11-arm) and runs the smoke commands (`slack --version`, `slack
---help` and a few more).
+linux-x64, darwin-arm64 and win32-x64 (`parity-platforms`; 75 minutes
+allowed). Each system also runs the clock cases without TZ in its own zone,
+the runner put in nine zones in turn (tests/parity/system-zone.test.ts):
+`/etc/localtime` relinked on Linux and macOS (and removed, on Linux),
+`tzutil` on Windows. At `5ba582c` (run 49065593414, the tree `7623e19`
+merged) 3,274 cases passed on
+Linux, 3,229 on macOS and 3,112 on Windows, none failed. The lists differ
+by the cases only some systems can run. Linux runs the browser imports from
+Linux's cookie stores (the `peanuts` key, secret-tool, the snap and flatpak
+profiles); macOS the Keychain cases. Windows skips, each with its reason,
+the cases ended by a signal (the harness cannot send a console program
+one), on a terminal (no pty), with a POSIX shell script standing in for a
+tool, or with an argument past its 32,767-character command line, and
+checks the cases it hands back reach the JavaScript (`handback: { win32 }`).
+The Rust unit tests run on Linux, macOS and Windows; on Linux and macOS one
+of them asks bun for every zone's local time at every moment the binary may
+print one (598 zones, 22 million local times), and on Windows another
+compares the machine's zone and its clock with bun's under six pairs of a
+Windows zone and a home region (tzutil, Set-WinHomeLocation).
 
 ## bun: the pin and the tables recorded from it
 
@@ -306,6 +344,18 @@ auth:
   its end asks its question, then exits 0 (B5). `auth use <name that is not
   a profile>` still creates `./.slack-cli/`.
 
+Windows (bun 1.4, found by the Windows parity run):
+
+- `await Bun.stdin.text()` ends the command there, exit 0 and nothing
+  printed, whether stdin is a pipe or NUL: `slack send #general -`,
+  `reply … -` and `outbox add … -` with a piped message do nothing and say
+  nothing. The binary hands these back, so they do the same.
+- `mkdirSync(".", { recursive: true })` throws EEXIST, so `stream --state
+  s.json` (a state file in the working directory) and `SLACK_HUB_HOME=""`
+  fail there with `EEXIST: file already exists, mkdir '.'`; `relay init`'s
+  report names the folder by its whole path (`0. cd C:\…`), its test for
+  `${cwd}/` never true with `\`.
+
 Found, but not copied:
 
 - The middleware's "No profiles configured → login wizard" branch is dead
@@ -321,12 +371,13 @@ Found, but not copied:
 
 ## For the owner besides
 
-- slack-hub's README still describes the time before the port: "One
-  package, no native binaries", "verified byte-for-byte by
-  tests/parity.sh", which now runs `bun run test`, and `cargo install
-  --path rs` with clap and reqwest. The comment in rust-npm-release.yml
-  still says that every command but a few is handed back, with `slack
-  sent` as the handed-back smoke command. `sent` is native now.
+- A quiet-hours clock met after a write has gone out cannot hand back: in
+  the stretches where bun's zone data and the binary's read a zone's clock
+  differently (above), it prints the binary's reading, an hour off bun's.
+  No case meets it; the alternative is to refuse natively there.
+- Rust-only on Windows: without bun, a hand-back says `…; bun was not
+  found in PATH` and exits 1, as the command prompt's shim does (127
+  elsewhere).
 - rs/src/legacy.rs, the first Rust read, thread, news, send and dump, is
   dead code.
 - Undecided: whether `worker/` moves to Rust, and whether the slack-term
