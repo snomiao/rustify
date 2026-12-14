@@ -397,7 +397,7 @@ The template's own tests are `tests/unit/updates.test.mjs` for the JavaScript,
 and the tests inside `update_check.rs`, which `tests/e2e/toy` compiles. Both
 halves are held to the same versions, levels and notice texts.
 
-## Where the projects stand (2026-12-13)
+## Where the projects stand (2026-12-14)
 
 The levels chosen above are in place in these projects, each carrying the
 updates template v4 or v5 (`templates/updates/`; v5 only adds the `finish`
@@ -409,7 +409,7 @@ that `onStart` returns) and its own peer-version code.
 | codehost | Cluster: VS Code, so a shell, over WebRTC | U4 + U2: the daemon checks hourly and installs detached, and never restarts itself while serving | P1: `version` and `protocol` in the peer metadata.<br>P2: codehost.dev shows them.<br>P3: `MIN_DAEMON_VERSION` on the room worker, off until set. | snomiao/codehost#14, #15, #16, #17 |
 | rechrome | Cluster: drives the owner's signed-in Chrome over WebRTC | U4 + U2: the daemon's `watch` | P1 on every connection: CLI and daemon, client daemon, bridge, and the WebRTC hello and confirm frame.<br>P2: `rech status`, `rech session ls`, `rech share devices`, the settings UI, the invite page.<br>P3: `rech signal serve --min-version` and the Worker's `MIN_VERSION`, off until set. | snomiao/rechrome#170, #174, #175, #176 |
 | slack-hub | Operates Slack; a relay the user deploys, and its clients | U4, with U3 | P1: the relay's `/health` and first stream message carry its version and protocol; clients send theirs.<br>P2: `slack relay health`. | snomiao/slack-hub#146, #147, #148, #149 |
-| winrpc | A Windows RPC server that runs AHK and PowerShell for other machines | U2 + U3: notices in the server log and the tray tooltip | P1: version headers, to authenticated callers only.<br>P2: the tray. | snomiao/winrpc#8, #9, #10 (merged; its release is dispatched by hand) |
+| winrpc | A Windows RPC server that runs AHK and PowerShell for other machines | U2 + U3: notices in the server log and the tray tooltip | P1: version headers, to authenticated callers only.<br>P2: the tray. | snomiao/winrpc#8, #9, #10 |
 | fbi-proxy | An HTTPS gateway in front of local services | U2 + U3: `[update]` lines in the proxy's log; no automatic install; off under sudo | — | snomiao/fbi-proxy#15, #16 |
 | Comfy-AI | A WebSocket bridge between agents and the in-browser panel | U1 + U3 | P1: the daemon answers a tab hello that names its version.<br>P2: `comfy-ai list`.<br>ComfyUI's own panel, in another repo, still has to send its version. | snomiao/Comfy-AI#5, #6, #7 |
 | onenote-cli | Operates OneNote | U1 + U3 | — | snomiao/onenote-cli#9, #10 |
@@ -417,7 +417,7 @@ that `onStart` returns) and its own peer-version code.
 | dotenvdotenc | Keeps `.env` files and their encrypted twins in sync | U1 + U3 | — | snomiao/dotenvdotenc#11, #12 |
 | gh-live | Operates GitHub; a hub holding the webhook secret | U1 + U3 | P1: the hub's 101 response, `hello` and `/` carry its version and protocol; the CLI sends `User-Agent: gh-live/<version>` and says which side to update (upgrade the hub first) | snomiao/gh-live#4 |
 | comfy-codesearch | Client of cs.comfy.org | U1 + U3 | — | snomiao/comfy-codesearch-cli#3 |
-| stdout2webstream | Serves its stdin over HTTP to whoever connects | U1 on stderr: the server shows its notice right after startup via `finish()` (template v5) | — | snomiao/stdout2webstream#2 (merged; awaiting release) |
+| stdout2webstream | Serves its stdin over HTTP to whoever connects | U1 on stderr: the server shows its notice right after startup via `finish()` (template v5) | — | snomiao/stdout2webstream#2 |
 | otoji | A library and a web app whose peers are the same web page | U0 | P1: its signalling blobs carry `v: 1` | as chosen |
 | wtx | A PTY WebSocket server used as a library | U0 | — | as chosen |
 | cpu-wait, userbuild, intemp, globflow, my-version | Local only; used in scripts, CI and as libraries | U0, pinned by the projects that use them | — | as chosen |
