@@ -784,14 +784,15 @@ export async function upgrade({
       warn(`${tool} upgrade: the background install is still running; try again in a few minutes, or run: ${command}`);
       return 1;
     }
+  }
+  try {
+    // A background install can also finish during our registry check, before
+    // our first lock attempt. Always recheck the installed version under lock.
     const onDisk = versionAt(root);
     if (to === "latest" && reached && onDisk && compareVersions(onDisk, state.latest) >= 0) {
-      dropLock(file, fd);
       say(`${tool} ${onDisk} is installed; it runs from the next start.`);
       return 0;
     }
-  }
-  try {
     warn(`Running: ${command}`);
     const r = runInstall(install, `${pkg}@${to}`, file, env, "inherit");
     if (r.status === 0) {
