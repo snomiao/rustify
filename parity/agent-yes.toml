@@ -1,39 +1,44 @@
 # Parity ledger for agent-yes. Format and rules: parity/README.md.
 #
-# Reconciled from 30116f1 against snomiao/agent-yes origin/main 6b56fe7 (v1.329.2)
+# Reconciled against snomiao/agent-yes origin/main 8f3f0af (v1.329.2, PR #715)
 # across ts/, rs/src/, tests/, default.config.yaml, and CI workflows:
 #   TypeScript  ts/cli.ts (launcher + TS subcommand dispatch), ts/subcommands.ts
-#               (management commands, fleet/usage/worktree/shareCmd modules),
+#               (management commands, fleet/worktree/shareCmd modules),
 #               ts/index.ts (TypeScript agent loop), ts/serve.ts (serve daemon)
-#   Rust        rs/src/main.rs + rs/src/cli.rs (the `agent-yes` runner),
+#   Rust        rs/src/lib.rs (`agent_yes` shared crate reused by both
+#               `agent-yes` and `ayrs`), rs/src/main.rs + rs/src/cli.rs (`agent-yes`
+#               runner plus native `usage`, `reap`, `whoami`),
 #               rs/src/front_door.rs + front_door_os.rs + js_fallback.rs (native
 #               `ay` front door when installed as `agent-yes-native`),
-#               rs/src/bin/ayrs.rs + rs/src/serve/ (the `ayrs serve` daemon),
+#               rs/src/bin/ayrs.rs + rs/src/serve/ (`ayrs serve` daemon),
 #               rs/src/bin/ay-spawn-hidden.rs (Windows detached launcher helper)
 #
 # How the two fit together:
 #   In the native npm layout (`package.json` `rustify.bins`: `ay` ->
 #   `agent-yes-native`), the Rust binary runs first in the `Command` role
-#   (`front_door_os::role_from`), answering `-v`/`--version` and plain
-#   Linux/macOS agent launches natively (`front_door::decide`) and handing
-#   subcommands, Windows, and dynamic/flag/config cases back to ts/cli.ts via
-#   `js_fallback::run`. Outside that layout (`Standalone` role, e.g. cargo
-#   install), rs/src/cli.rs delegates leading subcommands and `--worktree` back
-#   to `ay` / `$AGENT_YES_JS_CLI`, while an orphaned copy exits 127. `ay serve`
-#   hands eligible invocations to `ayrs serve`.
+#   (`front_door_os::role_from`), handling `-v`/`--version`, native subcommands
+#   (`usage`, `reap`, `whoami` via `Checked::NativeSubcommand`), and plain
+#   Linux/macOS agent launches natively (`front_door::decide`) while handing
+#   remaining subcommands, Windows agent runs, and dynamic/flag/config cases
+#   back to ts/cli.ts via `js_fallback::run`. Outside that layout (`Standalone`
+#   role, e.g. cargo install), rs/src/main.rs executes `usage`/`reap`/`whoami`
+#   in Rust and rs/src/cli.rs delegates leading other subcommands and
+#   `--worktree` back to `ay` / `$AGENT_YES_JS_CLI`, while an orphaned copy exits
+#   127. `ay serve` hands eligible invocations to `ayrs serve`.
 #
 # Proofs observed passing in upstream CI:
 # - tests/front-door/e2e.ts + ts/tests/front-door-e2e.spec.ts +
 #   ts/frontDoor/reference.spec.ts + tests/fixtures/front-door/decisions.jsonl:
-#   Build Rust Binaries (`49265323754` on 6b56fe7) passed `bun tests/front-door/e2e.ts --native`
-#   across linux-x64, linux-arm64, darwin-arm64, darwin-x64, comparing the
-#   native Command role directly against the JS launcher across probes, exit
-#   code, banner/transcript, home/work files, pids.jsonl, and process tree.
-#   Matrix Test (`49264487395` on 7db75f8) passed Rust `front_door` (6,810
-#   fixture decisions + probes.json), `js_fallback`, `front_door_orphan`, and
-#   vitest `front-door-e2e.spec.ts` / `reference.spec.ts`.
-# - ts/tests/shared-e2e.spec.ts: Matrix Test (`49264487395` on 7db75f8) runs
-#   each case with `--no-rust` and `--rust` after building rs/ on Linux.
+#   Matrix Test on PR #715 (`49465583666`, merge commit `8f3f0af`) passed Rust
+#   `front_door` (decisions + probes), `js_fallback`, `front_door_orphan`, and
+#   vitest `reference.spec.ts` / `front-door-e2e.spec.ts` across node and bun;
+#   `Build Rust Binaries` (`49265323754` on `6b56fe7`) passed `bun tests/front-door/e2e.ts --native`
+#   across linux-x64, linux-arm64, darwin-arm64, darwin-x64 (PR #715 added
+#   `usage`/`reap`/`whoami` to `NATIVE_SUBCOMMANDS` and updated `e2e.ts:631` to
+#   exclude them from JS-entry comparison, with `--lib` cargo test checks in
+#   `49465584257`).
+# - ts/tests/shared-e2e.spec.ts: Matrix Test (`49465583666` / `49264487395`)
+#   runs each case with `--no-rust` and `--rust` after building rs/ on Linux.
 #   Assertions remain coarse (e.g. Case 1 checks spawn cwd directly; Case 5
 #   checks Rust-only COLUMNS/LINES).
 # - Separate per-runtime CI checks (not single comparative proofs):
@@ -49,7 +54,7 @@
 #   `partial` for other differences. tests/codex_restart_pty.py is not run in CI.
 # - ts/subcommandMirror.spec.ts compares source text, not behaviour.
 
-reconciled = "6b56fe7"
+reconciled = "8f3f0af"
 
 # ═════ Launching an agent run ════════════════════════════════════════════════
 
@@ -71,16 +76,16 @@ note = "`front_door_os` classifies how the native binary was invoked (Command in
 [[feature]]
 name = "native front door: decision engine and plain Linux/macOS launches (Command role)"
 status = "verified"
-ts = "ts/cli.ts:31; ts/frontDoor/reference.ts:372 decide; ts/frontDoor/reference.ts:364 versionLine; ts/buildRustArgs.ts:13"
-rs = "rs/src/front_door.rs:663 decide; rs/src/front_door.rs:637 version_line; rs/src/front_door.rs:797 build_rust_args; rs/src/front_door_os.rs:1040 decide_and_check"
+ts = "ts/cli.ts:31; ts/frontDoor/reference.ts:369 NATIVE_SUBCOMMANDS; ts/frontDoor/reference.ts:375 decide; ts/frontDoor/reference.ts:364 versionLine; ts/buildRustArgs.ts:13"
+rs = "rs/src/front_door.rs:663 decide; rs/src/front_door.rs:637 version_line; rs/src/front_door.rs:797 build_rust_args; rs/src/front_door_os.rs:1040 decide_and_check; rs/src/main.rs:207"
 proof = "tests/front-door/e2e.ts; ts/tests/front-door-e2e.spec.ts; ts/frontDoor/reference.spec.ts; tests/fixtures/front-door/decisions.jsonl"
-note = "In the Command role (`agent-yes-native` invoked as `ay`/`agent-yes`), Rust evaluates the deterministic rule table (`front_door::decide`) covering 6,810 fixture vectors (`decisions.jsonl`, `probes.json`), answers `-v` (leading) / `--version` (anywhere) via `version_line`, and runs plain `PRE* CLI POST* [-- ANY*]` agent launches natively on Linux and macOS (printing the exact winston banner measured in `banner.json`). Build Rust Binaries (`49265323754` on 6b56fe7) passed `bun tests/front-door/e2e.ts --native` across linux-x64, linux-arm64, darwin-arm64, and darwin-x64 comparing probes, exit code, stdout/stderr banner & transcript, home/work files, `pids.jsonl`, and process tree (`compareRuns`). Matrix Test (`49264487395` on 7db75f8) passed Rust `front_door` tests plus vitest `reference.spec.ts` and `front-door-e2e.spec.ts`."
+note = "In the Command role (`agent-yes-native` invoked as `ay`/`agent-yes`), Rust evaluates the deterministic rule table (`front_door::decide`) covering fixture vectors (`decisions.jsonl`, `probes.json`), answers `-v` (leading) / `--version` (anywhere) via `version_line`, handles `NATIVE_SUBCOMMANDS` (`usage`, `reap`, `whoami`) directly via `Checked::NativeSubcommand`, and runs plain `PRE* CLI POST* [-- ANY*]` agent launches natively on Linux and macOS (printing the exact winston banner measured in `banner.json`). Matrix Test on PR #715 (`49465583666` -> `8f3f0af`) passed Rust `front_door` tests plus vitest `reference.spec.ts` and `front-door-e2e.spec.ts`, and Build Rust Binaries (`49265323754` on `6b56fe7`) passed `bun tests/front-door/e2e.ts --native` across all 4 parity platforms (note `tests/front-door/e2e.ts:631` skips `NATIVE_SUBCOMMANDS` in JS-entry native comparison because JS handles them in TypeScript)."
 
 [[feature]]
 name = "native front door: Windows starts and dynamic hand-back to JS launcher"
 status = "missing"
-ts = "ts/cli.ts; ts/frontDoor/reference.ts:372 decide"
-note = "All cases where `front_door::decide` returns `Outcome::HandBack` — Windows launches (`Platform::Win32`), non-UTF8 args, bare/help/subcommands, `--cwd` before `--`, dynamic flags (`--detach`, `--worktree`, `--stream`, `--verbose`, `--auto=no`, unknown/invalid flags), `.env` files, update check/install due, `SpawnGate`, occupied cwd, non-empty CLI configs, unmigrated home (`native-migration-1`), `BannerStdout`, nested background fork, and `AGENT_YES_NO_EXEC=1` — invoke `rs/src/js_fallback.rs:237 run` and rely on JS to implement them."
+ts = "ts/cli.ts; ts/frontDoor/reference.ts:375 decide"
+note = "All cases where `front_door::decide` returns `Outcome::HandBack` — Windows agent launches (`Platform::Win32`), non-UTF8 args, bare/help/other subcommands (all except native `usage`/`reap`/`whoami`), `--cwd` before `--`, dynamic flags (`--detach`, `--worktree`, `--stream`, `--verbose`, `--auto=no`, unknown/invalid flags), `.env` files, update check/install due, `SpawnGate`, occupied cwd, non-empty CLI configs, unmigrated home (`native-migration-1`), `BannerStdout`, nested background fork, and `AGENT_YES_NO_EXEC=1` — invoke `rs/src/js_fallback.rs:237 run` and rely on JS to implement them."
 
 [[feature]]
 name = "--version / -v"
@@ -106,8 +111,8 @@ note = "TS: `ay -h` / `--help` as the only argument prints management help; `--h
 name = "subcommand word recognition (manager entry vs cli-bound alias)"
 status = "partial"
 ts = "ts/cli.ts:68; ts/subcommands.ts:704 SUBCOMMANDS; ts/subcommands.ts:765 MANAGER_SUBCOMMANDS; ts/subcommands.ts:1046 isSubcommand; ts/subcommands.ts:1058 isUnknownManagerToken; ts/invokedCli.ts:20 invokedCliName"
-rs = "rs/src/cli.rs:22 SUBCOMMANDS; rs/src/cli.rs:76 MANAGER_SUBCOMMANDS; rs/src/cli.rs:96 is_subcommand; rs/src/cli.rs:105 invoked_cli_name; rs/src/cli.rs:149 maybe_delegate_subcommand; rs/src/cli.rs:184 delegate_to_js; rs/src/front_door.rs:697"
-note = "Same two word lists (now including `fleet`, `worktree`, and `usage` as well as `setup`, `ws`, `schedules`, `sched`, `cron`, `read`, `share`, `connect`, `kill` on the manager entry only); `rs/src/cli.rs:105 invoked_cli_name` now maps `cy` -> `claude` like `ts/invokedCli.ts`, delegates bare manager invocations to JS `help`, `--worktree` to JS, and guards `delegate_target` (`front_door_os::delegate_target`) against re-execing a native `ay` symlink to itself. Rust implements none of the subcommands itself (always delegates to JS via `front_door` hand-back or `delegate_to_js`, exiting 127 when missing), standalone `current_exe()` resolves Linux symlinks, and Rust lacks `isUnknownManagerToken` typo rejection (`ay: unknown subcommand or CLI '...'`). ts/subcommandMirror.spec.ts compares source text only."
+rs = "rs/src/cli.rs:22 SUBCOMMANDS; rs/src/cli.rs:76 MANAGER_SUBCOMMANDS; rs/src/cli.rs:96 is_subcommand; rs/src/cli.rs:105 invoked_cli_name; rs/src/cli.rs:149 maybe_delegate_subcommand; rs/src/cli.rs:184 delegate_to_js; rs/src/front_door.rs:697; rs/src/main.rs:207,220"
+note = "Same two word lists (`fleet`, `worktree`, `usage`, `setup`, `ws`, `schedules`, `sched`, `cron`, `read`, `share`, `connect`, `kill` on manager entry only); `rs/src/cli.rs:105 invoked_cli_name` maps `cy` -> `claude` like `ts/invokedCli.ts`. Rust now executes `usage`, `reap`, and `whoami` natively in-process (`front_door.rs:697`, `main.rs:207,220`) while delegating bare manager `help`, `--worktree`, and all other subcommands to JS (`delegate_target` guards against self-re-exec, exiting 127 when missing). Standalone `current_exe()` resolves Linux symlinks, and Rust lacks `isUnknownManagerToken` typo rejection. ts/subcommandMirror.spec.ts compares source text only."
 
 [[feature]]
 name = "unknown first word on the manager entry is an error"
@@ -197,7 +202,7 @@ note = "Finds the live agent with an IPC path in the current directory, writes t
 name = "Rust runner handoff (--rust default, --no-rust, CLI name hoisted to --cli=)"
 status = "missing"
 ts = "ts/cli.ts:258; ts/buildRustArgs.ts:13 buildRustArgs; ts/parseCliArgs.ts:149; ts/execReplace.ts:36 execReplace; ts/launchRuntime.ts:43 launchRuntime"
-note = "Launcher-only. --rust is on by default and --no-rust runs the TypeScript loop. `launchRuntime` and `buildRustArgs` strip `--rust`, hoist the first supported-CLI word before `--` (or entry-name CLI) to `--cli=`, pass `AGENT_YES_USAGE_RUNTIME`/`AGENT_YES_USAGE_ENTRY`, and on Unix replace the JS process via `execReplace` (`execve` via `bun:ffi`, skipped with `AGENT_YES_NO_EXEC=1` or TTY/stdio overrides). In the native `Command` role, `front_door::decide` stays in Rust directly without launching JS and runs `front_door::build_rust_args:797` for plain Linux/macOS starts."
+note = "Launcher-only. --rust is on by default and --no-rust runs the TypeScript loop. `launchRuntime` and `buildRustArgs` strip `--rust`, hoist the first supported-CLI word before `--` (or entry-name CLI) to `--cli=`, still pass legacy `AGENT_YES_USAGE_RUNTIME`/`AGENT_YES_USAGE_ENTRY` (now ignored and stripped by Rust `usage_monitor::prepare`), and on Unix replace the JS process via `execReplace` (`execve` via `bun:ffi`, skipped with `AGENT_YES_NO_EXEC=1` or TTY/stdio overrides). In the native `Command` role, `front_door::decide` stays in Rust directly without launching JS and runs `front_door::build_rust_args:797` for plain Linux/macOS starts."
 
 [[feature]]
 name = "Rust binary lookup, download and cache"
@@ -580,7 +585,7 @@ note = "TS on a match exits the CLI (exit commands, 2s kill), then respawns full
 name = "auto-retry on recoverable API errors (autoRetry)"
 status = "partial"
 ts = "ts/index.ts:1507; ts/index.ts:1059; ts/autoRetry.ts:100; ts/usagePace.ts:24 usageRetryAllowed"
-rs = "rs/src/context.rs:2009; rs/src/usage_monitor.rs:112 retry_allowed"
+rs = "rs/src/context.rs:2009; rs/src/usage_monitor.rs:97 retry_allowed; rs/src/usage/pace.rs:287 retry_allowed_at"
 note = "Same rules, text, and workspace pacing check (`retry_allowed` / `usageRetryAllowed` reading `.agent-yes/usage/runtime-<cli>.json` before retrying): arm when `autoRetry` and `ready` are visible, backoff 8s to 256s up to 8h, reset on clean ready. Different: TS reads last 24 rendered lines, Rust whole screen; Rust inbox record omits `origin: wrapper` and is uncapped. Rust-only on `agy` (not part of `autoRetry`): `rs/src/quota_wait.rs` implements `quotaWait` (banner parse, `/usage` inspect, exponential resend ladder, `pids.jsonl` `quota_wait`, parent report), which has no TS runner implementation."
 
 [[feature]]
@@ -606,10 +611,10 @@ note = "Both now read/write the shared `~/.config/agent-yes/codex-sessions.json`
 
 [[feature]]
 name = "workspace usage monitoring & admission pacing during launch and retry"
-status = "partial"
+status = "ported"
 ts = "ts/usageCli.ts:14 startUsageMonitor; ts/usageCli.ts:33 prepareUsage; ts/usagePace.ts:24 usageRetryAllowed; ts/usagePace.ts:77 paceDecision; ts/usageStore.ts"
-rs = "rs/src/usage_monitor.rs:6 cache_agy; rs/src/usage_monitor.rs:52 prepare; rs/src/usage_monitor.rs:112 retry_allowed"
-note = "TS owns the `<cwd>/.agent-yes/usage/` collector (`usage watch`, `ingest`, `pace`, `wait`, `show`). Rust natively writes `agy` limit snapshots (`cache_agy`) and checks `.agent-yes/usage/runtime-<cli>.json` (`retry_allowed`) before auto-retry; on `claude`/`codex`/`gemini` startup, `usage_monitor::prepare` spawns the JS entrypoint (`AGENT_YES_USAGE_RUNTIME`/`AGENT_YES_USAGE_ENTRY`) for `usage watch` and (`policy.json` mode `adaptive`/`manual`) `usage wait`, so standalone Rust runs without those env vars skip usage collection and launch waiting."
+rs = "rs/src/usage_monitor.rs:15 cache_agy; rs/src/usage_monitor.rs:51 start_in_process_watch; rs/src/usage_monitor.rs:72 prepare; rs/src/usage_monitor.rs:97 retry_allowed; rs/src/usage/store.rs:885 collect_usage; rs/src/usage/pace.rs:264 wait_for_usage_pace"
+note = "Both sides implement `<cwd>/.agent-yes/usage/` snapshot collection, runtime pace publication (`runtime-<cli>.json`), launch wait (`adaptive` / `manual`), background watching, and `retry_allowed` gating with zero polling/spawning when `policy.json` is `off` or absent. Rust `usage_monitor::prepare` now runs collection, pace wait, and an in-process watcher thread (`ay-usage-watch`) natively with zero Bun/JS spawning (stripping legacy `AGENT_YES_USAGE_*` env vars), and also caches native `agy` quota snapshots (`cache_agy`); TS `startUsageMonitor` now prefers spawning native `agent-yes usage watch` when pacing is active. No comparative CI test proves the two end-to-end."
 
 # ───────────── Typing into the agent ─────────────
 
@@ -831,8 +836,8 @@ note = "TS senders (`ay send`/`key`/`stop` and the TS serve daemon) hold a prope
 name = "orphan reaper registry (reaper.jsonl)"
 status = "partial"
 ts = "ts/reaper.ts:50 register; ts/reaper.ts:62 sweep; ts/reaper.ts:114 pruneStaleActivityMarkers; ts/index.ts:630"
-rs = "rs/src/reaper.rs:49 register; rs/src/reaper.rs:71 sweep; rs/src/fifo.rs:91 prune_stale_activity_markers; rs/src/main.rs:405"
-note = "Same file and line format {wpid, pgid} (wrapper pid, agent CLI pid as its process group) and the same sweep on every start: prune activity/<pid>.stdin markers of dead pids, SIGKILL the recorded group of each dead wrapper, rewrite through reaper.jsonl.tmp keeping live wrappers. On non-unix Rust treats every pid as alive, so on Windows its sweep keeps every line forever where TS drops dead wrappers. TS-only: pgidForWrapper (newest group for a wrapper, used by force-kill). Rust-only: the runner writes the activity/<pid>.stdin markers (the TS runner never does; TS only reads and prunes them)."
+rs = "rs/src/reaper.rs:68 register; rs/src/reaper.rs:90 sweep; rs/src/reaper.rs:96 sweep_with_options; rs/src/fifo.rs:91 prune_stale_activity_markers; rs/src/main.rs:486; rs/src/bin/ayrs.rs:153"
+note = "Same file and line format {wpid, pgid} (wrapper pid, agent CLI pid as its process group) and the same sweep on every start: prune activity/<pid>.stdin markers of dead pids, SIGKILL the recorded group of each dead wrapper, rewrite through reaper.jsonl.tmp keeping live wrappers (`ayrs` now shares `agent_yes::reaper` via `rs/src/lib.rs`). On non-unix Rust treats every pid as alive (`reaper.rs:62`), so on Windows its sweep keeps every line forever where TS drops dead wrappers. TS-only: pgidForWrapper (newest group for a wrapper, used by force-kill). Rust-only: the runner writes the activity/<pid>.stdin markers (the TS runner never does; TS only reads and prunes them)."
 
 [[feature]]
 name = "PTY size side file (ptysize/<pid>)"
@@ -880,7 +885,7 @@ note = "`ay setup` symlinks the bun-global bins into /usr/local/bin, never overw
 name = "other launcher-only variables (spawn gate, auto-update, Rust binary cache, tray)"
 status = "missing"
 ts = "ts/spawnGate.ts:41 spawnGateEnabled; ts/versionChecker.ts; ts/rustBinary.ts:211 cacheBinRoots; ts/tray.ts"
-note = "Read by the JS launcher before Rust is spawned (or stripped before handoff): AGENT_YES_MAX_AGENTS, AGENT_YES_MIN_FREE_MB, AGENT_YES_SPAWN_WAIT_MS, AGENT_YES_NO_UPDATE, AGENT_YES_UPDATED, AGENT_YES_CACHE_DIR / XDG_CACHE_HOME, AGENT_YES_TRAY, CLAUDE_YES_HOME, AGENT_YES_NO_EXEC (`ts/execReplace.ts`), AGENT_YES_USAGE_RUNTIME / AGENT_YES_USAGE_ENTRY (usage launcher bridge stripped by `rs/src/usage_monitor.rs:56`). Rust-only: AGENT_YES_JS_CLI names the JS launcher re-exec'd for delegated subcommands (`rs/src/cli.rs:185`)."
+note = "Read by the JS launcher before Rust is spawned: AGENT_YES_MAX_AGENTS, AGENT_YES_MIN_FREE_MB, AGENT_YES_SPAWN_WAIT_MS, AGENT_YES_NO_UPDATE, AGENT_YES_UPDATED, AGENT_YES_CACHE_DIR / XDG_CACHE_HOME, AGENT_YES_TRAY, CLAUDE_YES_HOME, AGENT_YES_NO_EXEC (`ts/execReplace.ts`), and legacy `AGENT_YES_USAGE_RUNTIME` / `AGENT_YES_USAGE_ENTRY` (no longer used by Rust, stripped in `rs/src/usage_monitor.rs:74`). Rust-only: AGENT_YES_JS_CLI names the JS launcher re-exec'd for delegated subcommands (`rs/src/cli.rs:185`)."
 
 [[feature]]
 name = "runner variables Rust ignores (AGENT_YES_REPORT_PARENT, CLAUDE_PPID)"
@@ -1017,9 +1022,10 @@ note = "Polls every --interval s (default 2, minimum 0.5). --watch: a JSON line 
 
 [[feature]]
 name = "whoami"
-status = "missing"
+status = "partial"
 ts = "ts/subcommands.ts:567 cmdWhoami"
-note = "Inside an agent (AGENT_YES_PID): lines agent, identity, title, state, cwd, started, wrapper/parent, log, fifo, reply, envelope; --json prints the registry record plus state, question, reply. Outside an agent or with a stale AGENT_YES_PID: exit 1 (--json prints {agent: null, reason: unregistered | no-agent-context}). Unrelated to the daemon GET /api/whoami, which returns only the host."
+rs = "rs/src/whoami.rs:181 derive_live_state; rs/src/whoami.rs:247 run_whoami_with_env; rs/src/whoami.rs:370 run_whoami; rs/src/front_door.rs:697; rs/src/main.rs:212,235"
+note = "Both `Command` and `Standalone` Rust roles now run `ay whoami [--json] [-h|--help]` natively: resolves `AGENT_YES_PID`, `AGENT_YES_ID`/`AGENT_YES_AGENT_ID`, and Unix `ps -eo pid=,ppid=,etime=` ancestry with 5 s PID-reuse guard, derives `stopped`/`quota-wait`/`stuck`/`needs_input`/`active`/`idle`, and formats the same 11 lines or JSON (`{agent: null, reason: unregistered | no-agent-context}` on failure, exit 1). Differences remain: Rust `derive_live_state` has no `unreachable` FIFO reachability probe, reads global `pids.jsonl` only (not per-cwd `.agent-yes/pid-records.jsonl`), `read_process_table` returns `None` on non-Unix (`whoami.rs:102`), `format_identity` takes username from env vs OS account, and unknown flags exit 1 directly via `parse_whoami_args`. Unrelated to daemon `GET /api/whoami`."
 
 [[feature]]
 name = "result"
@@ -1272,15 +1278,16 @@ note = "ay note <keyword> [text]: sets the note shown by ls, read and status; no
 
 [[feature]]
 name = "reap"
-status = "missing"
-ts = "ts/subcommands.ts:1233 dispatch; ts/reaper.ts:62 sweep"
-note = "SIGKILLs the recorded process group of every agent in ~/.agent-yes/reaper.jsonl whose wrapper is gone, keeps the live entries, prunes stale typing-activity markers; prints nothing, exit 0. Rust has the same sweep (rs/src/reaper.rs:71), run at every runner start (rs/src/main.rs:405) and at `ayrs serve` start (rs/src/bin/ayrs.rs:145), but no command."
+status = "partial"
+ts = "ts/subcommands.ts:1303 dispatch; ts/reaper.ts:62 sweep"
+rs = "rs/src/reaper.rs:96 sweep_with_options; rs/src/reaper.rs:173 run_reap_with_writers; rs/src/reaper.rs:216 run_reap; rs/src/fifo.rs:97 prune_stale_activity_markers_with_options; rs/src/front_door.rs:697; rs/src/main.rs:211,231; rs/src/bin/ayrs.rs:153"
+note = "Both `Command` and `Standalone` Rust roles now run `ay reap` natively: on Unix, sweeps `reaper.jsonl` (SIGKILLing recorded groups of dead wrappers) and prunes stale typing-activity markers, silent with exit 0 by default like TS; Rust also supports `--dry-run`, `--json`, and `-h|--help` (TS ignores flags). Still `partial` because `reaper::is_alive` (`rs/src/reaper.rs:62`) returns `true` unconditionally on non-Unix, so `ay reap` is a no-op on Windows unlike TS `ts/reaper.ts:14 isAlive`."
 
 [[feature]]
 name = "gc"
 status = "missing"
 ts = "ts/subcommands.ts:1242 dispatch; ts/rustBinary.ts:130 gcOldBinaryDirs; ts/globalPidIndex.ts:440 gcLogs"
-note = "Deletes cached binary dirs older than the current version (~/.cache/agent-yes/bin/<version>/) and session logs past retention (AGENT_YES_LOG_RETENTION_DAYS, default 7) found through the index plus an orphan-file sweep; prints `removed <version>` and `freed X MiB (N bytes) across ...` lines, exit 0. Rust only prunes indexed old logs at runner start (rs/src/pid_store.rs:406, called at rs/src/main.rs:377) and compacts oversized logs in the daemon (rs/src/serve/log_gc.rs); no orphan sweep, no binary-cache cleanup, no command."
+note = "Deletes cached binary dirs older than the current version (~/.cache/agent-yes/bin/<version>/) and session logs past retention (AGENT_YES_LOG_RETENTION_DAYS, default 7) found through the index plus an orphan-file sweep (and `--compact-logs`); prints `removed <version>` and `freed X MiB (N bytes) across ...` lines, exit 0. Rust only prunes indexed old logs at runner start (rs/src/pid_store.rs:514, called at rs/src/main.rs:458) and compacts oversized logs in the daemon (rs/src/serve/log_gc.rs) or startup (`compact_orphan_logs`); no orphan deletion sweep, no binary-cache cleanup, no command."
 
 [[feature]]
 name = "dsh-legacy"
@@ -1649,9 +1656,10 @@ note = "Manager entry only (`MANAGER_SUBCOMMANDS` in `rs/src/cli.rs:79`). Remove
 
 [[feature]]
 name = "usage / usage pace / usage ingest / usage wait / usage show (workspace quota pacing CLI)"
-status = "missing"
+status = "ported"
 ts = "ts/usageCli.ts:42 cmdUsage; ts/usageStore.ts; ts/usagePace.ts; ts/subcommands.ts:1145"
-note = "`ay usage [show|watch|ingest <provider>|pace <adaptive|manual|off>|wait <provider>]` tracks provider usage snapshots and admission pacing policy in `<cwd>/.agent-yes/usage/`. Listed in `SUBCOMMANDS` (`rs/src/cli.rs:27`) and delegated to JS; Rust `usage_monitor::prepare` only invokes JS `usage watch`/`usage wait` during startup when launcher env vars exist."
+rs = "rs/src/usage/mod.rs; rs/src/usage/cli.rs:243 run_usage; rs/src/usage/store.rs:885 collect_usage; rs/src/usage/store.rs:1089 ingest_usage; rs/src/usage/pace.rs:178 publish_usage_pace; rs/src/usage/pace.rs:264 wait_for_usage_pace; rs/src/front_door.rs:697; rs/src/main.rs:210,228"
+note = "Both `Command` and `Standalone` Rust roles now execute all five `ay usage` actions (`show`, `watch`, `ingest <provider>`, `pace [adaptive|manual|off]`, `wait <provider>`) natively in Rust with JSON schema parity under `<cwd>/.agent-yes/usage/`, cross-platform `FileLock` (`flock` / exclusive lockfile), `CollectorCache` (`collector-index.json`), cached Codex rollout cwd indexing, and incremental byte-offset tailing; TS `startUsageMonitor` (`ts/usageCli.ts:14`) also prefers invoking native `agent-yes usage watch`. Differences: Rust adds `--refresh` and `--interval <ms>` and uses manual arg parsing (`Unknown argument` exit 1 vs yargs), and on non-Unix `parent_alive` returns `true` (`rs/src/usage/cli.rs:183`). Unproven by comparative CI test."
 
 # ───────────── Multi-agent fleet orchestration (ay fleet) ───────────────────
 
@@ -1849,7 +1857,7 @@ note = "Bare `ay serve` is HTTP mode, re-exec'd under `portless agent-yes …` w
 name = "serve --help, unknown subcommand and argument errors"
 status = "partial"
 ts = "ts/serve.ts:2022 cmdServe help; ts/serve.ts:2099 unknown subcommand"
-rs = "rs/src/bin/ayrs.rs:39 clap Cli"
+rs = "rs/src/bin/ayrs.rs:14 clap Cli"
 note = "Rust help is clap-generated (`agent-yes Rust serve daemon (experimental)`), not the TS text. TS: an unknown bare word exits 2 with its own message listing the subcommands (plus `did you mean --share?`); unknown flags are ignored by yargs and stray words only warned about. Rust: clap usage errors exit 2 for any unknown subcommand or flag, so TS-accepted flags (--http, --host, --token, --tls-*, --share, --local, --allow-spawn no-op, --takeover, -d) are errors. Argument order differs: ayrs takes the flags on `serve` before the action word (`ayrs serve --webrtc <url> install`), and `ayrs serve install --webrtc …` is a clap error."
 
 [[feature]]
@@ -1894,15 +1902,15 @@ note = "Sugar for `ay serve install <flags>`."
 name = "serve --webrtc (bare: host the persisted share room)"
 status = "partial"
 ts = "ts/serve.ts startShare; ts/serve.ts:2699 join-secret help; ts/share.ts startShare"
-rs = "rs/src/serve/share.rs run_share; rs/src/serve/share.rs:1181 format_new_fleet_token; rs/src/bin/ayrs.rs:150; rs/src/serve/room_member.rs; rs/src/serve/token.rs:303 load_or_create_generated"
-note = "Both load/mint the persisted room and bridge viewers without a port. Rust still uses `.share-room-ayrs`, accepts `--sighost`, always announces `multi:true` master membership, and parks for another host instead of exiting. Rust-only (delegated by TS `ay serve` when eligible): `--webrtc <host link> --join` (reads `AY_JOIN_SECRET`/`AY_ROOM_URL`/`AY_ROOM` or `.share-join-<room>` via `load_or_create_generated`, plus `AY_NAME`), `serve join-secret`, and `serve join-secret --new` (`ayrs.rs:150`, emitting `AY_ROOM_URL` + `AY_JOIN_SECRET`), plus signaling relay, `stdin` fast path, ICE env, and startup NAT check."
+rs = "rs/src/serve/share.rs run_share; rs/src/serve/share.rs:1181 format_new_fleet_token; rs/src/bin/ayrs.rs:116; rs/src/serve/room_member.rs; rs/src/serve/token.rs:303 load_or_create_generated"
+note = "Both load/mint the persisted room and bridge viewers without a port. Rust still uses `.share-room-ayrs`, accepts `--sighost`, always announces `multi:true` master membership, and parks for another host instead of exiting. Rust-only (delegated by TS `ay serve` when eligible): `--webrtc <host link> --join` (reads `AY_JOIN_SECRET`/`AY_ROOM_URL`/`AY_ROOM` or `.share-join-<room>` via `load_or_create_generated`, plus `AY_NAME`), `serve join-secret`, and `serve join-secret --new` (`ayrs.rs:116`, emitting `AY_ROOM_URL` + `AY_JOIN_SECRET`), plus signaling relay, `stdin` fast path, ICE env, and startup NAT check."
 
 [[feature]]
 name = "serve --webrtc <room link> (host an explicit room)"
 status = "partial"
 ts = "ts/serve.ts; ts/webrtcLink.ts:100 toWebrtcUrl"
-rs = "rs/src/serve/share.rs parse_share_url; rs/src/serve/service.rs:121 ROOM_LINK_ENV"
-note = "TS accepts every link spelling and converts https room URLs before spawning ayrs (also extracting `AY_WEBRTC_URL` from env in `serve.ts:2745` like `ayrs.rs:114`). ayrs alone accepts `webrtc://room:token@host`. Both refuse non-e1. links and never rotate an explicit room."
+rs = "rs/src/serve/share.rs parse_share_url; rs/src/serve/service.rs:121 ROOM_LINK_ENV; rs/src/bin/ayrs.rs:80"
+note = "TS accepts every link spelling and converts https room URLs before spawning ayrs (also extracting `AY_WEBRTC_URL` from env in `serve.ts:2745` like `ayrs.rs:80`). ayrs alone accepts `webrtc://room:token@host`. Both refuse non-e1. links and never rotate an explicit room."
 
 [[feature]]
 name = "persisted share room file (~/.agent-yes/.share-room)"
@@ -1969,13 +1977,13 @@ note = "TS retries EADDRINUSE 5 times with backoff; then with --webrtc it contin
 name = "serve process lifecycle (signals, clean shutdown, environment scrub)"
 status = "missing"
 ts = "ts/serve.ts shutdown; ts/serve.ts:2745"
-note = "TS prints `(Ctrl-C to stop)`, handles SIGINT/SIGTERM cleanly (closing peers, revoking scoped shares, releasing host lock), and scrubs `AGENT_YES_PID` + `ROOM_LINK_ENV` (`AY_WEBRTC_URL`) from the process env. ayrs installs no signal handler, yet `rs/src/bin/ayrs.rs:114-124` now ALSO scrubs `AGENT_YES_PID` and `AY_WEBRTC_URL` before starting Tokio threads; Rust-only startup tasks include raising fd limits, sweeping `reaper.jsonl`, spawning `log_gc`, spawning `heap_trim::spawn` (Linux glibc `mallopt`/`malloc_trim`), and writing `.ayrs-serve.receipt`."
+note = "TS prints `(Ctrl-C to stop)`, handles SIGINT/SIGTERM cleanly (closing peers, revoking scoped shares, releasing host lock), and scrubs `AGENT_YES_PID` + `ROOM_LINK_ENV` (`AY_WEBRTC_URL`) from the process env. ayrs installs no signal handler, yet `rs/src/bin/ayrs.rs:80-90` ALSO scrubs `AGENT_YES_PID` and `AY_WEBRTC_URL` before starting Tokio threads and shares `agent_yes::reaper` via `rs/src/lib.rs`; Rust-only startup tasks include raising fd limits, sweeping `reaper.jsonl`, spawning `log_gc`, spawning `heap_trim::spawn`, and writing `.ayrs-serve.receipt`."
 
 [[feature]]
 name = "serve liveness heartbeat file (~/.agent-yes/.serve-heartbeat)"
 status = "partial"
 ts = "ts/serve.ts"
-rs = "rs/src/serve/heartbeat.rs:55 spawn; rs/src/bin/ayrs.rs:176"
+rs = "rs/src/serve/heartbeat.rs:55 spawn; rs/src/bin/ayrs.rs:142"
 note = "Same file, unix-ms every 5 s, temp+rename. Rust stamps in every mode (also --port only); TS only when WebRTC is on."
 
 [[feature]]
