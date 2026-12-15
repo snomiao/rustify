@@ -18,8 +18,9 @@ cargo run -q --release -- audit slack-hub  # one project
 ```
 
 The audit only reads: local checkouts, the ledgers in `parity/`, and the public
-npm and crates.io registries. In Claude Code, `/rustify` runs it and then works
-on what it finds.
+npm and crates.io registries. From the repo root, run `$rustify` in Codex or
+`/rustify` in Claude Code to audit all projects. Add a project name to focus
+on one port, for example `$rustify slack-hub`.
 
 Which files it reads:
 - **Its `projects.toml` and `parity/`:** those of the rustify checkout that
@@ -70,5 +71,6 @@ How it works: [docs/npm-distribution.md](docs/npm-distribution.md).
 | `templates/parity/` | Runner that compares the TypeScript and the Rust implementation case by case |
 | `templates/updates/` | Update checks, notices, `upgrade` and background installs ([docs/updates.md](docs/updates.md)), for a project to copy |
 | `tests/e2e/run.sh`, `tests/unit/` | Local rehearsal of the npm delivery; unit tests of the launcher |
-| `.claude/skills/rustify/` | The `/rustify` skill |
+| `.claude/skills/rustify/` | Shared instructions for the rustify skill |
+| `.agents/skills/rustify/` | Link to the same instructions for Codex |
 | `docs/` | Purpose, design, standards (arguments, [updates](docs/updates.md)), per-project surveys, latest status |
