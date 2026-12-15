@@ -1,6 +1,6 @@
 # Parity ledger for agent-yes. Format and rules: parity/README.md.
 #
-# Reconciled against snomiao/agent-yes origin/main 9e709fb (v1.330.0, PR #717)
+# Reconciled against snomiao/agent-yes origin/main d61b714 (v1.331.0, PR #718 + #721 + #722)
 # across ts/, rs/src/, tests/, default.config.yaml, and CI workflows:
 #   TypeScript  ts/cli.ts (launcher + TS subcommand dispatch), ts/subcommands.ts
 #               (management commands, fleet/worktree/shareCmd modules),
@@ -11,6 +11,9 @@
 #               rs/src/cli_read.rs (native Tier 1 read-only local subcommands:
 #               `ls`/`list`, `ps`, `status`, `cat`/`read`/`tail`/`head`, `result`,
 #               and `note`),
+#               rs/src/cli_control.rs (native Tier 1 local control & messaging:
+#               `kill`, `stop`, `exit`, `restart`, `msgs`, `key`, plus `--help`/
+#               strict arg validation for `submit` and `send`),
 #               rs/src/front_door.rs + front_door_os.rs + js_fallback.rs (native
 #               `ay` front door when installed as `agent-yes-native`),
 #               rs/src/bin/ayrs.rs + rs/src/serve/ (`ayrs serve` daemon),
@@ -20,17 +23,20 @@
 #   In the native npm layout (`package.json` `rustify.bins`: `ay` ->
 #   `agent-yes-native`), the Rust binary runs first in the `Command` role
 #   (`front_door_os::role_from`), handling `-v`/`--version`, unconditionally native
-#   subcommands (`usage`, `reap`, `whoami`), eligible local Tier 1 read
-#   subcommands (`ls`/`list`, `ps`, `status`, `cat`/`read`/`tail`/`head`, local
-#   `result` != `set`, and local `note` via `Checked::NativeSubcommand` +
-#   `cli_read::dispatch`), and plain Linux/macOS agent launches natively
+#   subcommands (`usage`, `reap`, `whoami`, `kill`), eligible local Tier 1 read
+#   (`ls`/`list`, `ps`, `status`, `cat`/`read`/`tail`/`head`, local `result` !=
+#   `set`, `note`) and Tier 1 control/messaging (`stop`, `exit`, `restart` !=
+#   `--scheduled`, `msgs`, `key`, `submit`, `send`) subcommands via
+#   `Checked::NativeSubcommand` (`cli_read::dispatch` then
+#   `cli_control::dispatch`), and plain Linux/macOS agent launches natively
 #   (`front_door::decide`) while handing remaining subcommands, Windows agent
 #   runs, dynamic/flag/config cases, and runtime `CliOutcome::HandBack` cases
-#   (remote aliases, interactive TTY ambiguity pickers) back to ts/cli.ts via
-#   `js_fallback::run` / `front_door_os::hand_back`. Outside that layout
-#   (`Standalone` role, e.g. cargo install), rs/src/main.rs executes `usage`/
-#   `reap`/`whoami` and eligible Tier 1 read subcommands (gating `read` on
-#   `cli::is_manager_invocation()`) natively when `cli_read::dispatch` returns
+#   (remote aliases, interactive TTY ambiguity pickers, Windows named-pipe IPC,
+#   self-restart `--scheduled`, `submit`, and valid `send` deliveries) back to
+#   ts/cli.ts via `js_fallback::run` / `front_door_os::hand_back`. Outside that
+#   layout (`Standalone` role, e.g. cargo install), rs/src/main.rs executes
+#   `usage`/`reap`/`whoami` and eligible Tier 1 read/control subcommands (gating
+#   `read` on `cli::is_manager_invocation()`) natively when dispatch returns
 #   `Exit`, and rs/src/cli.rs delegates leading other/`HandBack` subcommands
 #   and `--worktree` back to `ay` / `$AGENT_YES_JS_CLI`, while an orphaned copy
 #   exits 127. `ay serve` hands eligible invocations to `ayrs serve`.
@@ -38,20 +44,22 @@
 # Proofs observed passing in upstream CI:
 # - tests/front-door/e2e.ts + ts/tests/front-door-e2e.spec.ts +
 #   ts/frontDoor/reference.spec.ts + tests/fixtures/front-door/decisions.jsonl:
-#   Matrix Test on PR #717 (`49471086246`, merge commit `9e709fb`) passed Rust
-#   tests (`front_door`, `cli_read`, `js_fallback`, `front_door_orphan`) and
-#   vitest `reference.spec.ts` / `front-door-e2e.spec.ts` / `shared-e2e.spec.ts`
-#   across ubuntu-latest and windows-latest (node and bun), and PR #717 `Build
-#   Rust Binaries` (`49471086847`) built targets across platforms; PR #715
-#   (`49465583666`) and `Build Rust Binaries` (`49265323754`) previously passed
-#   `bun tests/front-door/e2e.ts --native` across linux-x64, linux-arm64,
-#   darwin-arm64, darwin-x64 (`tests/front-door/e2e.ts:633` excludes
-#   `isNativeSubcommand(c.args)` — now Tier 1 read commands plus `usage`/`reap`/
-#   `whoami` — from JS-entry comparison because JS runs subcommands in
-#   TypeScript; `cli_read` has unit tests in `rs/src/cli_read.rs` only, not
-#   comparative CI parity tests; post-merge main `Matrix Test` `49472185960` /
-#   `Build Rust Binaries` `49472928844` were still queued/in-progress at audit).
-# - ts/tests/shared-e2e.spec.ts: Matrix Test (`49471086246` / `49465583666`)
+#   Matrix Test on PR #718 (`49473160654`, merge commit `d61b714`) passed Rust
+#   tests (`front_door`, `cli_read`, `cli_control`, `js_fallback`,
+#   `front_door_orphan`) and vitest `reference.spec.ts` / `front-door-e2e.spec.ts` /
+#   `shared-e2e.spec.ts` across ubuntu-latest and windows-latest (node and bun).
+#   PR #718 `Build Rust Binaries` (`49473161269`) passed `Build aarch64-pc-windows-msvc`
+#   but failed `actions/checkout@v4` on the other 7 cross-build jobs before
+#   running parity steps (post-merge main `Matrix Test` `49475268888` and
+#   `Build Rust Binaries` `49476265163` were still in-progress/queued at audit);
+#   PR #715 (`49465583666`) and `Build Rust Binaries` (`49265323754` on `6b56fe7`)
+#   previously passed `bun tests/front-door/e2e.ts --native` across linux-x64,
+#   linux-arm64, darwin-arm64, darwin-x64 (`tests/front-door/e2e.ts:633` excludes
+#   `isNativeSubcommand(c.args)` — now including `kill` and local `stop`/`exit`/
+#   `restart`/`msgs`/`key`/`submit`/`send` — from JS-entry comparison because JS
+#   runs subcommands in TypeScript; `cli_read` and `cli_control` have Rust unit
+#   tests only, not comparative CI parity tests).
+# - ts/tests/shared-e2e.spec.ts: Matrix Test (`49473160654` / `49471086246`)
 #   runs each case with `--no-rust` and `--rust` after building rs/ on Linux.
 #   Assertions remain coarse (e.g. Case 1 checks spawn cwd directly; Case 5
 #   checks Rust-only COLUMNS/LINES).
@@ -68,7 +76,7 @@
 #   `partial` for other differences. tests/codex_restart_pty.py is not run in CI.
 # - ts/subcommandMirror.spec.ts compares source text, not behaviour.
 
-reconciled = "9e709fb"
+reconciled = "d61b714"
 
 # ═════ Launching an agent run ════════════════════════════════════════════════
 
@@ -90,43 +98,43 @@ note = "`front_door_os` classifies how the native binary was invoked (Command in
 [[feature]]
 name = "native front door: decision engine and plain Linux/macOS launches (Command role)"
 status = "verified"
-ts = "ts/cli.ts:31; ts/frontDoor/reference.ts:383 isNativeSubcommand; ts/frontDoor/reference.ts:486 decide; ts/frontDoor/reference.ts:364 versionLine; ts/buildRustArgs.ts:13"
-rs = "rs/src/front_door.rs:679 is_native_subcommand; rs/src/front_door.rs:768 decide; rs/src/front_door.rs:637 version_line; rs/src/front_door.rs:908 build_rust_args; rs/src/front_door_os.rs:1041 decide_and_check; rs/src/main.rs:191"
+ts = "ts/cli.ts:31; ts/frontDoor/reference.ts:396 isNativeSubcommand; ts/frontDoor/reference.ts:532 decide; ts/frontDoor/reference.ts:364 versionLine; ts/buildRustArgs.ts:13"
+rs = "rs/src/front_door.rs:702 is_native_subcommand; rs/src/front_door.rs:824 decide; rs/src/front_door.rs:637 version_line; rs/src/front_door.rs:964 build_rust_args; rs/src/front_door_os.rs:1041 decide_and_check; rs/src/main.rs:192"
 proof = "tests/front-door/e2e.ts; ts/tests/front-door-e2e.spec.ts; ts/frontDoor/reference.spec.ts; tests/fixtures/front-door/decisions.jsonl"
-note = "In the Command role (`agent-yes-native` invoked as `ay`/`agent-yes`), Rust evaluates the deterministic rule table (`front_door::decide`) covering fixture vectors (`decisions.jsonl`, `probes.json`), answers `-v` (leading) / `--version` (anywhere) via `version_line`, handles `is_native_subcommand` (`usage`, `reap`, `whoami`, plus eligible local `ls`/`list`, `ps`, `status`, `cat`/`read`/`tail`/`head`, local `result` != `set`, and local `note`) via `Checked::NativeSubcommand` (handing back dynamically via `cli_read::CliOutcome::HandBack` when remote aliases or interactive pickers are hit), and runs plain `PRE* CLI POST* [-- ANY*]` agent launches natively on Linux and macOS (printing the exact winston banner measured in `banner.json`). Matrix Test on PR #717 (`49471086246`) passed Rust `front_door` tests plus vitest `reference.spec.ts` and `front-door-e2e.spec.ts`, and `Build Rust Binaries` (`49265323754` on `6b56fe7`) passed `bun tests/front-door/e2e.ts --native` across all 4 parity platforms (`tests/front-door/e2e.ts:633` skips `isNativeSubcommand(c.args)` in JS-entry native comparison because JS handles subcommands in TypeScript)."
+note = "In the Command role (`agent-yes-native` invoked as `ay`/`agent-yes`), Rust evaluates the deterministic rule table (`front_door::decide`) covering fixture vectors (`decisions.jsonl`, `probes.json`), answers `-v` (leading) / `--version` (anywhere) via `version_line`, handles `is_native_subcommand` (`usage`, `reap`, `whoami`, `kill`, plus eligible local `ls`/`list`, `ps`, `status`, `cat`/`read`/`tail`/`head`, local `result` != `set`, `note`, `stop`, `exit`, `restart` != `--scheduled`, `msgs`, `key`, `submit`, and `send`) via `Checked::NativeSubcommand` (handing back dynamically via `CliOutcome::HandBack` when remote aliases, TTY pickers, Windows IPC, `submit`, or valid `send` bodies are hit), and runs plain `PRE* CLI POST* [-- ANY*]` agent launches natively on Linux and macOS (printing the exact winston banner measured in `banner.json`). Matrix Test on PR #718 (`49473160654`) passed Rust `front_door` tests plus vitest `reference.spec.ts` and `front-door-e2e.spec.ts`, and `Build Rust Binaries` (`49265323754` on `6b56fe7`) passed `bun tests/front-door/e2e.ts --native` across all 4 parity platforms (`tests/front-door/e2e.ts:633` skips `isNativeSubcommand(c.args)` in JS-entry native comparison because JS handles subcommands in TypeScript)."
 
 [[feature]]
 name = "native front door: Windows starts and dynamic hand-back to JS launcher"
 status = "missing"
-ts = "ts/cli.ts; ts/frontDoor/reference.ts:486 decide"
-note = "All cases where `front_door::decide` returns `Outcome::HandBack` — Windows agent launches (`Platform::Win32`), non-UTF8 args, bare/help/remaining subcommands (outside `usage`/`reap`/`whoami` and eligible local `ls`/`list`/`ps`/`status`/`cat`/`read`/`tail`/`head`/`result`/`note`, or dynamic `CliOutcome::HandBack` on remote aliases / TTY pickers), `--cwd` before `--`, dynamic flags (`--detach`, `--worktree`, `--stream`, `--verbose`, `--auto=no`, unknown/invalid flags), `.env` files, update check/install due, `SpawnGate`, occupied cwd, non-empty CLI configs, unmigrated home (`native-migration-1`), `BannerStdout`, nested background fork, and `AGENT_YES_NO_EXEC=1` — invoke `rs/src/js_fallback.rs:237 run` / `front_door_os::hand_back` and rely on JS to implement them."
+ts = "ts/cli.ts; ts/frontDoor/reference.ts:532 decide"
+note = "All cases where `front_door::decide` returns `Outcome::HandBack` — Windows agent launches (`Platform::Win32`), non-UTF8 args, bare/help/remaining subcommands (outside `usage`/`reap`/`whoami`/`kill` and eligible local Tier 1 read/control subcommands, or dynamic `CliOutcome::HandBack` on remote aliases, TTY pickers, Windows IPC, `submit`, or valid `send` deliveries), `--cwd` before `--`, dynamic flags (`--detach`, `--worktree`, `--stream`, `--verbose`, `--auto=no`, unknown/invalid flags), `.env` files, update check/install due, `SpawnGate`, occupied cwd, non-empty CLI configs, unmigrated home (`native-migration-1`), `BannerStdout`, nested background fork, and `AGENT_YES_NO_EXEC=1` — invoke `rs/src/js_fallback.rs:237 run` / `front_door_os::hand_back` and rely on JS to implement them."
 
 [[feature]]
 name = "--version / -v"
 status = "partial"
 ts = "ts/cli.ts:21 runtimeNote; ts/cli.ts:31 fast path; ts/versionChecker.ts:367 versionString; ts/versionChecker.ts:374 displayVersion; ts/parseCliArgs.ts:195"
-rs = "rs/src/front_door.rs:637 version_line; rs/src/front_door.rs:785; rs/src/cli.rs:325; rs/src/main.rs"
+rs = "rs/src/front_door.rs:637 version_line; rs/src/front_door.rs:841; rs/src/cli.rs:325; rs/src/main.rs"
 note = "TS prints `agent-yes v<version> (<git|source|bun|npm|npx|unknown>) (ts; agents run in <runtime>)` and exits 0 for `-v` first or `--version` anywhere in argv; the yargs path (`--no-rust` with a later -v) also prints latest npm status. Rust in the `ay` Command role handles `-v` first or `--version` anywhere natively via `front_door::version_line` (`agent-yes v<version> (<label>) rust (<build>)`, handing back only if `.env` sets install vars). Standalone `agent-yes` clap `-V`/`--version` still prints `agent-yes <version>` only before the first positional, and forwards `-v` to the CLI."
 
 [[feature]]
 name = "bare `ay` / `agent-yes` prints help"
 status = "missing"
 ts = "ts/cli.ts:85; ts/subcommands.ts:1026 isBareManagerInvocation; ts/subcommands.ts:1362 cmdHelp"
-note = "A run of the manager entry with no arguments prints the management help and exits 0, while a bare cli-bound alias (`cy`, `claude-yes`) launches its agent; a flags-only run (`ay --continue`) launches. In Command role `front_door::decide:799` hands bare invocations back to JS; standalone `rs/src/cli.rs:168` re-execs `ay help` (exit 127 when missing)."
+note = "A run of the manager entry with no arguments prints the management help and exits 0, while a bare cli-bound alias (`cy`, `claude-yes`) launches its agent; a flags-only run (`ay --continue`) launches. In Command role `front_door::decide:855` hands bare invocations back to JS; standalone `rs/src/cli.rs:168` re-execs `ay help` (exit 127 when missing)."
 
 [[feature]]
 name = "-h / --help"
 status = "partial"
 ts = "ts/cli.ts:74; ts/subcommands.ts:1362 cmdHelp; ts/parseCliArgs.ts:24 yargs usage"
-rs = "rs/src/cli.rs:325 clap Args; rs/src/front_door.rs:796"
-note = "TS: `ay -h` / `--help` as the only argument prints management help; `--help` with other arguments prints the yargs page. In Command role `front_door::decide:796` hands bare `-h`/`--help` and `acts_anywhere` `--help` back to JS; standalone Rust prints clap's own help (`Meta-harness for driving and coordinating agent harnesses`) for `-h`/`--help`, while delegating the word `help` to `ay help`."
+rs = "rs/src/cli.rs:325 clap Args; rs/src/front_door.rs:852"
+note = "TS: `ay -h` / `--help` as the only argument prints management help; `--help` with other arguments prints the yargs page. In Command role `front_door::decide:852` hands bare `-h`/`--help` and `acts_anywhere` `--help` back to JS; standalone Rust prints clap's own help (`Meta-harness for driving and coordinating agent harnesses`) for `-h`/`--help`, while delegating the word `help` to `ay help`."
 
 [[feature]]
 name = "subcommand word recognition (manager entry vs cli-bound alias)"
 status = "partial"
 ts = "ts/cli.ts:68; ts/subcommands.ts:704 SUBCOMMANDS; ts/subcommands.ts:765 MANAGER_SUBCOMMANDS; ts/subcommands.ts:1046 isSubcommand; ts/subcommands.ts:1058 isUnknownManagerToken; ts/invokedCli.ts:20 invokedCliName"
-rs = "rs/src/cli.rs:22 SUBCOMMANDS; rs/src/cli.rs:76 MANAGER_SUBCOMMANDS; rs/src/cli.rs:96 is_subcommand; rs/src/cli.rs:105 invoked_cli_name; rs/src/cli.rs:127 is_manager_invocation; rs/src/cli.rs:159 maybe_delegate_subcommand; rs/src/cli.rs:194 delegate_to_js; rs/src/front_door.rs:679 is_native_subcommand; rs/src/front_door.rs:802,808; rs/src/main.rs:191,226-256"
-note = "Same two word lists (`fleet`, `worktree`, `usage`, `setup`, `ws`, `schedules`, `sched`, `cron`, `read`, `share`, `connect`, `kill` on manager entry only); `rs/src/cli.rs:105 invoked_cli_name` maps `cy` -> `claude` like `ts/invokedCli.ts`. Rust now executes `usage`, `reap`, `whoami`, plus eligible local Tier 1 read invocations (`ls`/`list`, `ps`, `status`, `cat`/`tail`/`head`, `result` != `set`, `note`, and manager-only `read` gated on `cli::is_manager_invocation`) natively in-process (`front_door.rs:679`, `main.rs:191,226-248`) while handing/delegating `CliOutcome::HandBack` cases, bare manager `help`, `--worktree`, and all other subcommands to JS (`delegate_target` guards against self-re-exec, exiting 127 when missing). Standalone `current_exe()` resolves Linux symlinks, and Rust lacks `isUnknownManagerToken` typo rejection. ts/subcommandMirror.spec.ts compares source text only."
+rs = "rs/src/cli.rs:22 SUBCOMMANDS; rs/src/cli.rs:76 MANAGER_SUBCOMMANDS; rs/src/cli.rs:96 is_subcommand; rs/src/cli.rs:105 invoked_cli_name; rs/src/cli.rs:127 is_manager_invocation; rs/src/cli.rs:159 maybe_delegate_subcommand; rs/src/cli.rs:194 delegate_to_js; rs/src/front_door.rs:702 is_native_subcommand; rs/src/front_door.rs:858,864; rs/src/main.rs:192,229-258"
+note = "Same two word lists (`fleet`, `worktree`, `usage`, `setup`, `ws`, `schedules`, `sched`, `cron`, `read`, `share`, `connect`, `kill` on manager entry only); `rs/src/cli.rs:105 invoked_cli_name` maps `cy` -> `claude` like `ts/invokedCli.ts`. Rust now executes `usage`, `reap`, `whoami`, `kill`, plus eligible local Tier 1 read (`ls`/`list`, `ps`, `status`, `cat`/`tail`/`head`, `result` != `set`, `note`, manager-only `read`) and Tier 1 control (`stop`, `exit`, `restart` != `--scheduled`, `msgs`, `key`, `--help`/arg validation for `submit` and `send`) invocations natively in-process (`front_door.rs:702`, `main.rs:192,229-250`) while handing/delegating `CliOutcome::HandBack` cases, bare manager `help`, `--worktree`, and all other subcommands to JS (`delegate_target` guards against self-re-exec, exiting 127 when missing). Standalone `current_exe()` resolves Linux symlinks, and Rust lacks `isUnknownManagerToken` typo rejection. ts/subcommandMirror.spec.ts compares source text only."
 
 [[feature]]
 name = "unknown first word on the manager entry is an error"
@@ -159,7 +167,7 @@ note = "TS picks the entry name, then --cli, then the first positional word (a `
 name = "--cwd is forwarded to the CLI, with a `cd <dir> &&` hint"
 status = "partial"
 ts = "ts/cli.ts:114; ts/cwdPassthroughHint.ts:62 detectCwdPassthrough"
-rs = "rs/src/main.rs:98 build_cwd_migration; rs/src/main.rs:158 warn_cwd_passthrough; rs/src/front_door.rs:815"
+rs = "rs/src/main.rs:98 build_cwd_migration; rs/src/main.rs:158 warn_cwd_passthrough; rs/src/front_door.rs:871"
 note = "Same detection (only before `--`; `--cwd DIR` and `--cwd=DIR`; `<dir>` placeholder when missing), same text/quoting, and `AGENT_YES_SUPPRESS_CWD_WARN` prevents duplicate prints; `rs/tests/integration_tests.rs` checks forwarding and hint. In `Command` role, `front_door::decide` hands `--cwd` before `--` back to JS. Difference in standalone runner: suggested command names Rust's argv[0] basename as-is (`agent-yes.exe` on Windows), TS strips .js/.ts/.mjs/.cjs."
 
 [[feature]]
@@ -577,9 +585,9 @@ note = "Matches `^▸[^\\r\\n]*\\(alt\\+m to send immediately\\)$` on rendered s
 [[feature]]
 name = "agy subagent approval card shortcut (Ctrl+K)"
 status = "ported"
-ts = "ts/subagentApproval.ts:16 SubagentApproval; ts/index.ts:1017; ts/index.ts:1021"
-rs = "rs/src/subagent_approval.rs:26 SubagentApproval; rs/src/context.rs:2019"
-note = "Detects a visible `┃ … needs approval for …` + `ctrl+k approve` card (within 16 lines) for `agy`, sends raw `\\x0b` once per distinct card, and respects `--auto=no` and `needsInput` menus. `ts/subagentApproval.pty.spec.ts` covers TS (`--no-rust`) only."
+ts = "ts/subagentApproval.ts:20 SubagentApproval; ts/index.ts:1017; ts/index.ts:1021"
+rs = "rs/src/subagent_approval.rs:29 SubagentApproval; rs/src/context.rs:2019"
+note = "Detects a visible `┃ … needs approval for …` + `ctrl+k approve` card (any height; pairs each heading with its own footer, stopping before a second heading) for `agy`, sends raw `\\x0b` once per distinct card, and respects `--auto=no` and `needsInput` menus. `ts/subagentApproval.pty.spec.ts` covers TS (`--no-rust`) only."
 
 [[feature]]
 name = "fatal patterns"
@@ -935,8 +943,8 @@ note = "Tier 1 CLI commands merge global `pids.jsonl`, `./.agent-yes/pid-records
 name = "agent live state (stopped / unreachable / stuck / needs_input / idle / active / quota-wait)"
 status = "partial"
 ts = "ts/subcommands.ts deriveLiveState; ts/subcommands.ts deriveLiveStatus; ts/subcommands.ts quotaWaitLabel"
-rs = "rs/src/cli_read.rs:893 derive_live_state; rs/src/whoami.rs:181 derive_live_state"
-note = "Used by `ls`, `ls --json`, `status`, `result`, `ps`, and `whoami`. Both `cli_read` and `whoami` derive `stopped`, `idle` (log silent >60s), `active`, `quota-wait`, `stuck` (`unresponsive`), and `needs_input` (`classify_needs_input`). Missing vs TS: no `unreachable` FIFO writer reachability probe (`ENXIO`/`ENOENT`), no screen-stuck timeout (`AGENT_YES_STUCK_MS` with `isWorkingScreen`), and `mode == \"stream\"` sessions skip screen inspection; daemon `ayrs serve` (`rs/src/serve/api.rs`) still derives states separately (`exited` instead of `stopped`, no `quota-wait` label/state mapping)."
+rs = "rs/src/cli_read.rs:896 derive_live_state; rs/src/whoami.rs:181 derive_live_state"
+note = "Used by `ls`, `ls --json`, `status`, `result`, `ps`, and `whoami`. Both `cli_read` and `whoami` derive `stopped`, `idle` (log silent >60s), `active`, `quota-wait`, `stuck` (`unresponsive`), and `needs_input` (`classify_needs_input`). Missing vs TS: `cli_control::confirm_stdin_unreachable` (`rs/src/cli_control.rs:179`) now implements the Unix FIFO reachability probe for `ay stop`, but `cli_read::derive_live_state`, `whoami`, and daemon `/api/*` still omit `unreachable`, no screen-stuck timeout (`AGENT_YES_STUCK_MS` with `isWorkingScreen`), and `mode == \"stream\"` sessions skip screen inspection; daemon `ayrs serve` (`rs/src/serve/api.rs`) still derives states separately (`exited` instead of `stopped`, no `quota-wait` label/state mapping)."
 
 # ───────────── Listing and inspection ─────────────
 
@@ -944,20 +952,20 @@ note = "Used by `ls`, `ls --json`, `status`, `result`, `ps`, and `whoami`. Both 
 name = "ls / list"
 status = "partial"
 ts = "ts/subcommands.ts:3428 cmdLs; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:1182 run_ls; rs/src/front_door.rs:686; rs/src/main.rs:196,242"
-note = "Local `ay ls` / `ay list [keyword...] [--all] [--active] [--latest] [--cwd] [--local] [--json] [-h]` now runs natively in Rust with table columns (`PID`, `CLI`, `STATUS`, `AGE`, `COST`, `CWD` prefixed `↪` on observed workdir, `NOTE/PROMPT`), forest order, badges & task progress, git tag, `quota-wait` countdown label, and stderr hints. Still `partial`: `COST` always emits `\"-\"` (does not read stream `cost_usd`), `--hosts`/`--versions`/`--watch`/`--all-remotes`/`--all-hosts`/`--waitFor`/`--remote`/`--interval`/`--timeout`/`--grace`, remote keywords/aliases, and non-`--local` invocations with configured remotes hand back to JS (`front_door.rs:686`, `run_ls:1257`), omits `recoverWindowsAgent` and terminal-width column shrinking / render disk cache, and lacks comparative CI tests."
+rs = "rs/src/cli_read.rs:1185 run_ls; rs/src/front_door.rs:709; rs/src/main.rs:197,244"
+note = "Local `ay ls` / `ay list [keyword...] [--all] [--active] [--latest] [--cwd] [--local] [--json] [-h]` now runs natively in Rust with table columns (`PID`, `CLI`, `STATUS`, `AGE`, `COST`, `CWD` prefixed `↪` on observed workdir, `NOTE/PROMPT`), forest order, badges & task progress, git tag, `quota-wait` countdown label, and stderr hints. Still `partial`: `COST` always emits `\"-\"` (does not read stream `cost_usd`), `--hosts`/`--versions`/`--watch`/`--all-remotes`/`--all-hosts`/`--waitFor`/`--remote`/`--interval`/`--timeout`/`--grace`, remote keywords/aliases, and non-`--local` invocations with configured remotes hand back to JS (`front_door.rs:709`, `run_ls`), omits `recoverWindowsAgent` and terminal-width column shrinking / render disk cache, and lacks comparative CI tests."
 
 [[feature]]
 name = "ls --hosts (human/JSON multi-host fleet health table)"
 status = "missing"
 ts = "ts/subcommands.ts:3428 cmdLs; ts/lsHosts.ts:395 formatHostsTable; ts/lsHosts.ts:426 formatHostsJson; ts/lsHosts.ts:509 collectHostRows"
-note = "Probes configured HTTP and WebRTC remote hosts (`PROBE_HTTP` / `webrtcRows` + remembered members cached 7 d), marks hosts older than local version (`markOlder`), scrubs secrets from error/note text, and prints a summary table or JSON. TS-only (`--hosts` hands back to JS in `front_door.rs:690` / `cli_read.rs:1217`)."
+note = "Probes configured HTTP and WebRTC remote hosts (`PROBE_HTTP` / `webrtcRows` + remembered members cached 7 d), marks hosts older than local version (`markOlder`), scrubs secrets from error/note text, and prints a summary table or JSON. TS-only (`--hosts` hands back to JS in `front_door.rs:713` / `cli_read.rs:run_ls`)."
 
 [[feature]]
 name = "ls --versions (wrapper and CLI version column)"
 status = "missing"
 ts = "ts/subcommands.ts:3776; ts/subcommands.ts:3857; ts/agentVersions.ts:26 wrapperVersionFromPath; ts/agentVersions.ts:31 cliVersionFromLog; ts/agentVersions.ts:97 addVersions"
-note = "Adds a `VER` column to `ay ls` (and version metadata in JSON) showing wrapper binary version and detected wrapped CLI version parsed from the log head. TS-only (`--versions` hands back to JS in `front_door.rs:696` / `cli_read.rs:1218`)."
+note = "Adds a `VER` column to `ay ls` (and version metadata in JSON) showing wrapper binary version and detected wrapped CLI version parsed from the log head. TS-only (`--versions` hands back to JS in `front_door.rs:719` / `cli_read.rs:run_ls`)."
 
 [[feature]]
 name = "Windows unknown-CLI recovery in ls (recoverWindowsAgent)"
@@ -969,20 +977,20 @@ note = "On Windows, infers `cli` for recovered orphan records tagged `cli: \"unk
 name = "ls --json"
 status = "partial"
 ts = "ts/subcommands.ts:3451"
-rs = "rs/src/cli_read.rs:1274 run_ls"
+rs = "rs/src/cli_read.rs:1185 run_ls"
 note = "Local `ay ls --json` emits the pretty JSON array of `PidRecord` merged with `workdir`, `workdir_source`, `workdir_at`, `state`, and `question`. Still `partial`: no `cost_usd` enrichment for stream sessions or `VER` version fields, hands back to JS on remote flags (`--all-remotes`/`--waitFor`/`--remote`) or remote keywords/aliases, and unproven against TS in CI."
 
 [[feature]]
 name = "ls --watch (state-change stream)"
 status = "missing"
 ts = "ts/subcommands.ts:3306; ts/lsWatch.ts:60 diffLsStates"
-note = "NDJSON, one event {ts, pid, cli, cwd, state, question, prev_state} per state transition across every matched agent (keyword and --cwd honoured). Follows the pid indexes and each log with `tail -f`, rescans for replaced files every 15 x --interval s (at least 15s, so 30s by default); on Windows polls every --interval s (default 2). Runs until Ctrl-C, exit 0. `-w`/`--watch` hands back to JS (`front_door.rs:689`); the Rust daemon `GET /api/ls/subscribe` streams listing rows as SSE upsert/remove diffs, not these events."
+note = "NDJSON, one event {ts, pid, cli, cwd, state, question, prev_state} per state transition across every matched agent (keyword and --cwd honoured). Follows the pid indexes and each log with `tail -f`, rescans for replaced files every 15 x --interval s (at least 15s, so 30s by default); on Windows polls every --interval s (default 2). Runs until Ctrl-C, exit 0. `-w`/`--watch` hands back to JS (`front_door.rs:712`); the Rust daemon `GET /api/ls/subscribe` streams listing rows as SSE upsert/remove diffs, not these events."
 
 [[feature]]
 name = "ls across remotes (cached-first fleet view)"
 status = "missing"
 ts = "ts/subcommands.ts:2569 runAllRemotesLs; ts/remoteCache.ts:158 parseWaitFor; ts/remoteCache.ts:176 jsonRemote"
-note = "Default when remotes are configured: one status line per remote, then rows grouped by host, remote rows from their last snapshot (`*` = from cache); stale remotes are refreshed by a detached `ay ls-refresh`. `--local` skips remotes (and runs in Rust); `--waitFor all|local|<alias>,...` blocks for fresh rows with `--timeout` s per remote (default 30). `run_ls:1257` hands back dynamically when configured remotes exist without `--local`/`--latest`/`--json` (or on `--all-remotes`/`--waitFor`)."
+note = "Default when remotes are configured: one status line per remote, then rows grouped by host, remote rows from their last snapshot (`*` = from cache); stale remotes are refreshed by a detached `ay ls-refresh`. `--local` skips remotes (and runs in Rust); `--waitFor all|local|<alias>,...` blocks for fresh rows with `--timeout` s per remote (default 30). `cli_read::run_ls` hands back dynamically when configured remotes exist without `--local`/`--latest`/`--json` (or on `--all-remotes`/`--waitFor`)."
 
 [[feature]]
 name = "ls-refresh (hidden background remote refresh)"
@@ -994,75 +1002,75 @@ note = "ay ls-refresh <alias...> [--all] [--active] [--keyword K]: probes each a
 name = "ls agent forest (sub-agents nested under their parent)"
 status = "ported"
 ts = "ts/agentTree.ts:27 buildAgentForest; ts/agentTree.ts:72 flattenForest"
-rs = "rs/src/cli_read.rs:975 flatten_forest; rs/src/cli_read.rs:1303; rs/src/cli_read.rs:1768; rs/src/serve/graph.rs"
+rs = "rs/src/cli_read.rs:978 flatten_forest; rs/src/cli_read.rs:1185; rs/src/cli_read.rs:1655; rs/src/serve/graph.rs"
 note = "Links records by `parent_pid == wrapper_pid`, preserves input (newest-first) sibling order, indents children with box-drawing rails, and breaks cycles; used by both `ay ls` and `ay ps --tree`. `foldLayers` (`ts/agentTree.ts:121`) is the web-console layered view / `serve/graph.rs`. No comparative test against TS."
 
 [[feature]]
 name = "ls status chips (badges and task progress)"
 status = "ported"
 ts = "ts/badges.ts:31 BADGE_DEFS; ts/badges.ts:100 matchBadges; ts/badges.ts:135 badgeLabel; ts/subcommands.ts extractBadges; ts/subcommands.ts extractTaskCounts"
-rs = "rs/src/cli_read.rs:1100 badge_label; rs/src/cli_read.rs:1342; rs/src/cli_read.rs:806 is_user_typing; rs/src/serve/meta.rs:50,93,120"
+rs = "rs/src/cli_read.rs:1103 badge_label; rs/src/cli_read.rs:1185; rs/src/cli_read.rs:809 is_user_typing; rs/src/serve/meta.rs:50,93,120"
 note = "`ay ls` prints task progress `done/total` and chips (`goal`, `limit`, `retry`, `typing`, dynamic footer counts) before `NOTE/PROMPT` for live agents (`match_badges`, `parse_task_counts`, `is_user_typing` 3s stdin activity window, and `badge_label`), skipping stopped agents; daemon `/api/ls` exposes `badges`/`tasks` IDs. Rust skips TS's `mayHoldTaskBlock` disk-cache optimization, and lacks a comparative test against TS."
 
 [[feature]]
 name = "ls git and branch tag"
 status = "partial"
 ts = "ts/subcommands.ts:3349 parseGitStatus; ts/subcommands.ts:3409 gitStatusOnce"
-rs = "rs/src/cli_read.rs:1067 git_status_once; rs/src/cli_read.rs:1113 git_label; rs/src/serve/meta.rs:233 parse_porcelain_v2"
-note = "`ay ls` caches repo roots and `git status --porcelain=v2 --branch` once per root and prints `⎇branch` + `±changed ⑂pins ⊙subDirty ↑ahead ↓behind` (reusing `parse_porcelain_v2` also used by daemon `/api/ls`). `partial` because `cli_read.rs:1075,1089` invokes `git` synchronously without TS's 2s subprocess timeout, and lacks comparative CI proof."
+rs = "rs/src/cli_read.rs:1070 git_status_once; rs/src/cli_read.rs:1116 git_label; rs/src/serve/meta.rs:233 parse_porcelain_v2"
+note = "`ay ls` caches repo roots and `git status --porcelain=v2 --branch` once per root and prints `⎇branch` + `±changed ⑂pins ⊙subDirty ↑ahead ↓behind` (reusing `parse_porcelain_v2` also used by daemon `/api/ls`). `partial` because `git_status_once` invokes `git` synchronously without TS's 2s subprocess timeout, and lacks comparative CI proof."
 
 [[feature]]
 name = "ls activity line (what the agent is doing)"
 status = "partial"
 ts = "ts/subcommands.ts:5134 extractActivity"
-rs = "rs/src/cli_read.rs:850 parse_status_text; rs/src/cli_read.rs:920 derive_live_state; rs/src/cli_read.rs:1405 run_ls; rs/src/serve/api.rs:244"
+rs = "rs/src/cli_read.rs:853 parse_status_text; rs/src/cli_read.rs:896 derive_live_state; rs/src/cli_read.rs:1185 run_ls; rs/src/serve/api.rs:244"
 note = "Renders the last 32 KiB (40 lines) and emits an active spinner line (capped at 220 chars) for `ls` and `status` (`run_ls` falls back to `→ prompt` or `quota-wait` countdown). Still `partial`: Rust emits spinner lines only (no just-finished-spinner or last-meaningful-line fallbacks cut to 80 chars like TS `extractActivity`) and skips stream-mode sessions."
 
 [[feature]]
 name = "needs_input detection (menu question)"
 status = "partial"
 ts = "ts/needsInput.ts:43 classifyNeedsInput; ts/subcommands.ts extractNeedsInput"
-rs = "rs/src/serve/meta.rs:171 classify_needs_input; rs/src/cli_read.rs:942 derive_live_state; rs/src/whoami.rs:208"
+rs = "rs/src/serve/meta.rs:171 classify_needs_input; rs/src/cli_read.rs:896 derive_live_state; rs/src/whoami.rs:208"
 note = "Detects a menu cursor on a numbered option with no working marker on screen and joins up to 6 lines either side with ` • ` into `question`. Now wired into CLI commands via `cli_read::derive_live_state` (`ls`, `ls --json`, `status`, `ps`) and `whoami` as well as daemon `serve::meta` (truncated by chars vs UTF-16 units); `parseMenu` (used by `select`) and `isWorkingScreen` (used for `stuck`) still have no Rust counterpart."
 
 [[feature]]
 name = "ps"
 status = "partial"
 ts = "ts/cmdPs.ts:281 cmdPs; ts/procStats.ts:425 sampleTrees"
-rs = "rs/src/cli_read.rs:1488 run_ps; rs/src/cli_read.rs:1547 rollup_members; rs/src/cli_read.rs:1616 collect_system_snapshot; rs/src/front_door.rs:708; rs/src/main.rs:196,242"
-note = "Local `ay ps [keyword] [--all] [--json] [--sort rss|cpu|procs|pid] [--tree] [--interval] [--cwd] [-h]` runs natively in Rust with live CPU% delta, RSS/proc-tree rollup, forest `├─` rails + `ΣCPU%`/`ΣRSS`/`ΣPROCS`, unattributed row, and box-vitals header. Still `partial`: `--procs`, `--remote`, and unknown flags hand back to JS (`front_door.rs:708`, `run_ps:1707`), JSON `self` is hardcoded `false` (`cli_read.rs:1883`, no `isSelfTree`), and `SystemSnapshot` leaves `swapTotalBytes`/`swapFreeBytes` `None` and `zombies: 0` (`load` `None` on non-Unix)."
+rs = "rs/src/cli_read.rs:1655 run_ps; rs/src/cli_read.rs:1550 rollup_members; rs/src/cli_read.rs:1619 collect_system_snapshot; rs/src/front_door.rs:731; rs/src/main.rs:197,244"
+note = "Local `ay ps [keyword] [--all] [--json] [--sort rss|cpu|procs|pid] [--tree] [--interval] [--cwd] [-h]` runs natively in Rust with live CPU% delta, RSS/proc-tree rollup, forest `├─` rails + `ΣCPU%`/`ΣRSS`/`ΣPROCS`, unattributed row, and box-vitals header. Still `partial`: `--procs`, `--remote`, and unknown flags hand back to JS (`front_door.rs:731`, `run_ps`), JSON `self` is hardcoded `false` (no `isSelfTree`), and `SystemSnapshot` leaves `swapTotalBytes`/`swapFreeBytes` `None` and `zombies: 0` (`load` `None` on non-Unix)."
 
 [[feature]]
 name = "status"
 status = "partial"
-ts = "ts/subcommands.ts:8939 cmdStatus; ts/subcommands.ts snapshotStatus"
-rs = "rs/src/cli_read.rs:2050 build_status_snapshot; rs/src/cli_read.rs:2073 run_status; rs/src/front_door.rs:711; rs/src/main.rs:196,242"
+ts = "ts/subcommands.ts:8973 cmdStatus; ts/subcommands.ts snapshotStatus"
+rs = "rs/src/cli_read.rs:2053 build_status_snapshot; rs/src/cli_read.rs:2076 run_status; rs/src/front_door.rs:734; rs/src/main.rs:197,244"
 note = "One-shot `ay status <keyword...> [--json] [--all] [--latest] [--cwd] [-h]` runs natively in Rust and prints the same 15 JSON fields (`pid`, `cli`, `cwd`, `workdir`, `workdir_source`, `state`, `activity`, `question`, `note`, `log_mtime_ms`, `started_at`, `age_ms`, `exit_code`, `exit_reason`, `log_file`). Still `partial`: `-w`/`--watch`/`--wait`/`--wait-idle`/`--timeout`/`--interval`/`--remote`, remote keywords/aliases, unknown flags, and Unix TTY ambiguity hand back to JS, and `derive_live_state` lacks `unreachable` FIFO probes, screen-stuck timeout, non-spinner `activity` fallback, and stream-mode session parsing."
 
 [[feature]]
 name = "status --watch / --wait / --wait-idle"
 status = "missing"
-ts = "ts/subcommands.ts:8939 cmdStatus"
-note = "Polls every --interval s (default 2, minimum 0.5). --watch: a JSON line with `ts` whenever state, activity, question or exit_code changes, until Ctrl-C. --wait: returns on needs_input, idle, stuck, unreachable or stopped (exit 0), exit 2 at --timeout (e.g. 30s, 5m). --wait-idle: exit 0 on idle, stuck or unreachable, 1 on stopped, 2 on timeout. Handed back to JS in `front_door.rs:714` and `cli_read.rs:2102`."
+ts = "ts/subcommands.ts:8973 cmdStatus"
+note = "Polls every --interval s (default 2, minimum 0.5). --watch: a JSON line with `ts` whenever state, activity, question or exit_code changes, until Ctrl-C. --wait: returns on needs_input, idle, stuck, unreachable or stopped (exit 0), exit 2 at --timeout (e.g. 30s, 5m). --wait-idle: exit 0 on idle, stuck or unreachable, 1 on stopped, 2 on timeout. Handed back to JS in `front_door.rs:737` and `cli_read.rs:2076`."
 
 [[feature]]
 name = "whoami"
 status = "partial"
 ts = "ts/subcommands.ts:567 cmdWhoami"
-rs = "rs/src/whoami.rs:181 derive_live_state; rs/src/whoami.rs:247 run_whoami_with_env; rs/src/whoami.rs:370 run_whoami; rs/src/front_door.rs:685; rs/src/main.rs:195,236"
+rs = "rs/src/whoami.rs:181 derive_live_state; rs/src/whoami.rs:247 run_whoami_with_env; rs/src/whoami.rs:370 run_whoami; rs/src/front_door.rs:708; rs/src/main.rs:196,239"
 note = "Both `Command` and `Standalone` Rust roles now run `ay whoami [--json] [-h|--help]` natively: resolves `AGENT_YES_PID`, `AGENT_YES_ID`/`AGENT_YES_AGENT_ID`, and Unix `ps -eo pid=,ppid=,etime=` ancestry with 5 s PID-reuse guard, derives `stopped`/`quota-wait`/`stuck`/`needs_input`/`active`/`idle`, and formats the same 11 lines or JSON (`{agent: null, reason: unregistered | no-agent-context}` on failure, exit 1). Differences remain: Rust `derive_live_state` has no `unreachable` FIFO reachability probe, reads global `pids.jsonl` only (not per-cwd `.agent-yes/pid-records.jsonl`), `read_process_table` returns `None` on non-Unix (`whoami.rs:102`), `format_identity` takes username from env vs OS account, and unknown flags exit 1 directly via `parse_whoami_args`. Unrelated to daemon `GET /api/whoami`."
 
 [[feature]]
 name = "result"
 status = "partial"
-ts = "ts/subcommands.ts:9151 cmdResult"
-rs = "rs/src/cli_read.rs:2599 load_stored_result; rs/src/cli_read.rs:2605 run_result; rs/src/front_door.rs:744; rs/src/main.rs:196,242"
-note = "Local one-shot `ay result <keyword...> [--all] [--latest] [--cwd] [--json] [-h]` reads `~/.agent-yes/results/<pid>.json` natively and emits `{pid, cli, cwd, found: true, written_at, result}` (exit 0) or `{found: false, state}` (exit 1 when `stopped`/`unreachable`, exit 2 while alive). Still `partial`: `result set`, `--wait`, `--timeout`, `--interval`, `--remote`, remote keywords/aliases, unknown flags, and Unix TTY picker hand back to JS (`front_door.rs:744`, `run_result:2606,2638`), and `derive_live_state` lacks `unreachable` FIFO reachability checks."
+ts = "ts/subcommands.ts:9185 cmdResult"
+rs = "rs/src/cli_read.rs:2602 load_stored_result; rs/src/cli_read.rs:2608 run_result; rs/src/front_door.rs:767; rs/src/main.rs:197,244"
+note = "Local one-shot `ay result <keyword...> [--all] [--latest] [--cwd] [--json] [-h]` reads `~/.agent-yes/results/<pid>.json` natively and emits `{pid, cli, cwd, found: true, written_at, result}` (exit 0) or `{found: false, state}` (exit 1 when `stopped`/`unreachable`, exit 2 while alive). Still `partial`: `result set`, `--wait`, `--timeout`, `--interval`, `--remote`, remote keywords/aliases, unknown flags, and Unix TTY picker hand back to JS (`front_door.rs:767`, `run_result`), and `derive_live_state` lacks `unreachable` FIFO reachability checks."
 
 [[feature]]
 name = "result set"
 status = "missing"
-ts = "ts/subcommands.ts:9257 cmdResultSet; ts/resultEnvelope.ts:75 normalizeEnvelope"
+ts = "ts/subcommands.ts:9291 cmdResultSet; ts/resultEnvelope.ts:75 normalizeEnvelope"
 note = "ay result set [<json> | -] [--pid N]: run inside an agent (AGENT_YES_PID, else --pid) to deposit its result; valid JSON is stored as is, other text as {summary}; empty input is an error. Writes ~/.agent-yes/results/<pid>.json and prints `result envelope written for pid N`."
 
 # ───────────── Sub-agent notifications ─────────────
@@ -1115,48 +1123,48 @@ note = "Reads Claude Code and Codex transcripts on this machine backwards, print
 name = "read / cat"
 status = "partial"
 ts = "ts/subcommands.ts:3978 cmdRead; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:2263 run_read; rs/src/cli_read.rs:780 record_read; rs/src/cli.rs:127 is_manager_invocation; rs/src/front_door.rs:720; rs/src/main.rs:196,240"
-note = "Local static `ay read` (manager-entry only via `is_manager_invocation` / `front_door`, so `cy read ...` stays a prompt) and `ay cat` run natively in Rust: prints `[pid N  cwd  * note]` header on stderr, rendered lines on stdout (ignoring write/broken-pipe errors), page-up and follow/send hints on stderr, exits 1 when `log_file` is missing, and appends the read marker in `~/.agent-yes/reads.jsonl` (`record_read`). Still `partial`: `--plain` is a no-op, stream-mode sessions dump raw JSONL lines split on `\\n` (`cli_read.rs:2501`) instead of formatted transcript text, `-f`/`--follow`/`--until`/`--remote`/remote keywords/unknown flags/Unix TTY ambiguity hand back to JS, and no comparative parity test exists."
+rs = "rs/src/cli_read.rs:2266 run_read; rs/src/cli_read.rs:783 record_read; rs/src/cli.rs:127 is_manager_invocation; rs/src/front_door.rs:743; rs/src/main.rs:197,243"
+note = "Local static `ay read` (manager-entry only via `is_manager_invocation` / `front_door`, so `cy read ...` stays a prompt) and `ay cat` run natively in Rust: prints `[pid N  cwd  * note]` header on stderr, rendered lines on stdout (ignoring write/broken-pipe errors), page-up and follow/send hints on stderr, exits 1 when `log_file` is missing, and appends the read marker in `~/.agent-yes/reads.jsonl` (`record_read`). Still `partial`: `--plain` is a no-op, stream-mode sessions dump raw JSONL lines split on `\\n` instead of formatted transcript text, `-f`/`--follow`/`--until`/`--remote`/remote keywords/unknown flags/Unix TTY ambiguity hand back to JS, and no comparative parity test exists."
 
 [[feature]]
 name = "tail"
 status = "partial"
 ts = "ts/subcommands.ts:3978 cmdRead; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:2263 run_read; rs/src/front_door.rs:720; rs/src/main.rs:196,242"
+rs = "rs/src/cli_read.rs:2266 run_read; rs/src/front_door.rs:743; rs/src/main.rs:197,244"
 note = "Static local `ay tail [keyword...] [-n N]` (default 96) runs natively with the same header, stderr hints, pagination flags, read marker, and broken-pipe ignore (`--all`, `--latest`, `--cwd`); `--plain` is a no-op, stream-mode sessions dump raw JSONL lines, and `-f`/`--follow`/`--until`/`--remote`/remote keywords/Unix TTY ambiguity hand back to JS."
 
 [[feature]]
 name = "head"
 status = "partial"
 ts = "ts/subcommands.ts:3978 cmdRead; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:2263 run_read; rs/src/front_door.rs:720; rs/src/main.rs:196,242"
+rs = "rs/src/cli_read.rs:2266 run_read; rs/src/front_door.rs:743; rs/src/main.rs:197,244"
 note = "Static local `ay head [keyword...] [-n N]` (default 96) runs natively sharing `run_read`'s stream-mode raw JSONL diff, `--plain` no-op, and JS hand-back cases (`-f`/`--until`/`--remote`/unknown flags/Unix TTY picker)."
 
 [[feature]]
 name = "read pagination (--last / --head / --range / --before-line)"
 status = "ported"
 ts = "ts/subcommands.ts resolveReadWindow"
-rs = "rs/src/cli_read.rs:2206 resolve_read_window; rs/src/cli_read.rs:2548"
+rs = "rs/src/cli_read.rs:2209 resolve_read_window; rs/src/cli_read.rs:2266 run_read"
 note = "Precedence matches TS (`--range A:B` 1-indexed inclusive, `--before-line L [--limit N, default 96]`, `--head`, `--last`, then mode default 96), and stderr prints the exact `--before-line <line> --limit <n>` cursor for the page above. Unit-tested in `cli_read.rs` without comparative TS proof."
 
 [[feature]]
 name = "tail -f / --follow"
 status = "missing"
 ts = "ts/subcommands.ts:4276 followPlainLocal; ts/subcommands.ts:4190 followRawLocal; ts/subcommands.ts:4123 followTranscriptLocal"
-note = "Prints the context window, then streams: ANSI-stripped raw chunks on a TTY, finalized rendered lines (line-buffered) with --plain or when stdout is not a TTY, transcript lines for stream sessions. Refreshes the read marker every 30s; stops on SIGINT/SIGTERM/SIGHUP or a closed pipe. `-f`/`--follow` hands back to JS in `front_door.rs:723` and `cli_read.rs:2402`; the Rust daemon has `GET /api/tail/<kw>` as SSE (`rs/src/serve/api.rs:1670`)."
+note = "Prints the context window, then streams: ANSI-stripped raw chunks on a TTY, finalized rendered lines (line-buffered) with --plain or when stdout is not a TTY, transcript lines for stream sessions. Refreshes the read marker every 30s; stops on SIGINT/SIGTERM/SIGHUP or a closed pipe. `-f`/`--follow` hands back to JS in `front_door.rs:746` and `cli_read.rs:2266`; the Rust daemon has `GET /api/tail/<kw>` as SSE (`rs/src/serve/api.rs:1670`)."
 
 [[feature]]
 name = "tail --until (wait for output)"
 status = "missing"
 ts = "ts/subcommands.ts:3978 cmdRead; ts/untilMatch.ts:43 compileUntil; ts/subcommands.ts reportUntil"
-note = "--until TEXT implies -f and matches rendered lines that arrive from now on. Exit 0 matched, 1 agent exited first, 2 --timeout (e.g. 30s, 10m) or interrupted, 3 --fail-on TEXT seen first. --count N hits, --regex, -i, -q (print only the matching line), --match-backlog (also test the printed context). Any of these flags without --until is an error. Also works on remote targets over SSE. All `--until` / `--fail-on` flags hand back to JS (`front_door.rs:724`, `cli_read.rs:2402`)."
+note = "--until TEXT implies -f and matches rendered lines that arrive from now on. Exit 0 matched, 1 agent exited first, 2 --timeout (e.g. 30s, 10m) or interrupted, 3 --fail-on TEXT seen first. --count N hits, --regex, -i, -q (print only the matching line), --match-backlog (also test the printed context). Any of these flags without --until is an error. Also works on remote targets over SSE. All `--until` / `--fail-on` flags hand back to JS (`front_door.rs:747`, `cli_read.rs:2266`)."
 
 [[feature]]
 name = "raw log rendering for read / tail / head"
 status = "partial"
 ts = "ts/subcommands.ts renderRawLogLines; ts/subcommands.ts readLogForRender"
-rs = "rs/src/cli_read.rs:2484; rs/src/vterm.rs; rs/src/serve/api.rs:729"
-note = "`run_read` reads up to the last 64 MiB (`MAX_RENDER_BYTES`) of the raw PTY log at the recorded `ptysize/<pid>` (or wrapper pid, default `200x50`) and replays through Rust `vterm::render_text` (`cli_read.rs:2484-2511`). Unlike TS (headless xterm with 50000 scrollback lines + ANSI-strip fallback), uses custom Rust `vterm` (alternate screen yields just that screen; no comparative test against xterm). Daemon `/api/read` reads only the last 4 MiB."
+rs = "rs/src/cli_read.rs:2266 run_read; rs/src/vterm.rs; rs/src/serve/api.rs:729"
+note = "`run_read` reads up to the last 64 MiB (`MAX_RENDER_BYTES`) of the raw PTY log at the recorded `ptysize/<pid>` (or wrapper pid, default `200x50`) and replays through Rust `vterm::render_text`. Unlike TS (headless xterm with 50000 scrollback lines + ANSI-strip fallback), uses custom Rust `vterm` (alternate screen yields just that screen; no comparative test against xterm). Daemon `/api/read` reads only the last 4 MiB."
 
 # ───────────── Sending input to an agent ─────────────
 
@@ -1164,13 +1172,13 @@ note = "`run_read` reads up to the last 64 MiB (`MAX_RENDER_BYTES`) of the raw P
 name = "send"
 status = "missing"
 ts = "ts/subcommands.ts:6549 cmdSend"
-note = "ay send <keyword> <msg|-> [--code enter|alt-m|esc|ctrl-c|ctrl-y|tab|none] [--interrupt/-i] [--force] [--no-wait/--async] [--raw/--no-wrap] [--raw-keys] [--stdin] [--lines] [--all] [--latest] [--cwd]. Unknown flags are an error; an empty body is refused; `-` or `--stdin` reads stdin. Exit 0 sent, 1 error/unconfirmed, 3 unreachable, 4 QUEUED. Refuses non-agent interactive shells unless `--raw-keys`. Stream-mode sessions use a locked receipted path. The Rust daemon has POST /api/send (`rs/src/serve/api.rs`), which lacks guards, cap, envelope, `--stdin --lines`, and draft protection."
+note = "ay send <keyword> <msg|-> [--code enter|alt-m|esc|ctrl-c|ctrl-y|tab|none] [--interrupt/-i] [--force] [--no-wait/--async] [--raw/--no-wrap] [--raw-keys] [--stdin] [--lines] [--all] [--latest] [--cwd]. Unknown flags are an error; an empty body is refused; `-` or `--stdin` reads stdin. Exit 0 sent, 1 error/unconfirmed, 3 unreachable, 4 QUEUED. Refuses non-agent interactive shells unless `--raw-keys`. Stream-mode sessions use a locked receipted path. `front_door.rs:812` routes local `ay send` to `cli_control::run_send`, which handles `--help` and strict flag/combination errors natively (`cli_control.rs:2437 validate_send_args`) while handing every valid send (`CliOutcome::HandBack`) to JS `cmdSend`; daemon `POST /api/send` (`rs/src/serve/api.rs`) lacks guards, cap, envelope, `--stdin --lines`, and draft protection."
 
 [[feature]]
 name = "send --stdin --lines (line-by-line stdin streaming to an agent)"
 status = "missing"
 ts = "ts/subcommands.ts:6549 cmdSend; ts/sendStdin.ts:4 sendStdinLines"
-note = "Reads stdin line-by-line and sends each non-empty line to the target agent sequentially until EOF. TS-only (`ay send` is delegated from Rust)."
+note = "Reads stdin line-by-line and sends each non-empty line to the target agent sequentially until EOF. TS-only (`cli_control::validate_send_args` checks `--stdin`/`--lines` flag conflicts natively before handing valid sends to JS)."
 
 [[feature]]
 name = "send non-agent shell guard (--raw-keys)"
@@ -1186,9 +1194,10 @@ note = "A send from inside an agent is wrapped XML-style (`<ay-msg-<NONCE> from=
 
 [[feature]]
 name = "send guards (read-recently, self-send, typing backoff)"
-status = "missing"
-ts = "ts/subcommands.ts:5527 enforceSendGuards; ts/subcommands.ts:219 READ_WINDOW_MS"
-note = "An agent sender must have read (tail/cat/read/head) the resolved target within 60s or the send is refused; a human shell only gets a warning. Sending to your own pid is refused. Waits up to 10s while the user is typing at the target terminal. --force skips all three. The same guard covers key, select and submit."
+status = "partial"
+ts = "ts/subcommands.ts:5850 enforceSendGuards; ts/subcommands.ts:219 READ_WINDOW_MS"
+rs = "rs/src/cli_control.rs:653 enforce_send_guards; rs/src/cli_control.rs:629 last_read_at"
+note = "An agent sender must have read (tail/cat/read/head) the resolved target within 60s or the send is refused; a human shell gets a warning; sending to your own pid is refused; `--force` (`AGENT_YES_FORCE_SEND=1`) overrides. Rust `cli_control::enforce_send_guards` now enforces read-recency (against `~/.agent-yes/reads.jsonl`) and self-send checks for native `ay key`. Still `partial`: omits typing backoff (10s wait on `activity/<pid>.stdin`), and `ay send`, `select`, and `submit` still execute in JS."
 
 [[feature]]
 name = "send payload cap"
@@ -1216,9 +1225,10 @@ note = "claude, codex and agy only; local targets only (a remote target is an er
 
 [[feature]]
 name = "send sender identity"
-status = "missing"
-ts = "ts/subcommands.ts:401 resolveSender; ts/subcommands.ts:427 resolveSenderVia; ts/senderAncestry.ts:196 findAgentAncestor"
-note = "The sender is the agent named by AGENT_YES_PID, cross-checked against the process tree; without the env var, the nearest ancestor process that is a registered agent (marked via process-tree); when env and tree disagree the envelope says UNCORROBORATED-SENDER. Feeds the envelope, the guards and the message log."
+status = "partial"
+ts = "ts/subcommands.ts:417 resolveSender; ts/subcommands.ts:443 resolveSenderVia; ts/senderAncestry.ts:196 findAgentAncestor"
+rs = "rs/src/cli_control.rs:550 resolve_sender_context; rs/src/cli_control.rs:419 parse_process_table; rs/src/cli_control.rs:443 read_ancestry_table; rs/src/cli_control.rs:461 ancestor_pids_from_table"
+note = "Resolves `AGENT_YES_PID` against the process tree (`env`, `env-unverified`, `env-uncorroborated`), falls back to nearest agent ancestor (`ancestry` via `ps`), else `observed`; now implemented in `cli_control::resolve_sender_context` for `exit`, `msgs`, `key`, and `enforce_send_guards`. Still `partial`: Rust skips the PID-reuse age check (`ageMatchesRegistration`) on inherited ancestor PIDs, returns `None` on Windows (`read_ancestry_table`), and `ay send` `<ay-msg>` envelopes still run in JS."
 
 [[feature]]
 name = "send-drain (hidden parked-message drainer)"
@@ -1228,33 +1238,36 @@ note = "ay send-drain <pid>: one drainer per target (~/.agent-yes/pending/<pid>.
 
 [[feature]]
 name = "message log (inbox.jsonl / outbox.jsonl)"
-status = "missing"
+status = "partial"
 ts = "ts/messageLog.ts:288 recordMessage; ts/messageLog.ts:229 mailboxPath"
-note = "Every send, key and select is appended to the sender <cwd>/.agent-yes/outbox.jsonl and the recipient <cwd>/.agent-yes/inbox.jsonl (each kept to the last 2000 lines), with origin, sender provenance and confirmed/submission. The Rust runner appends its own auto-retry events to inbox.jsonl in this schema (rs/src/context.rs:1545) and the daemon reads outboxes for /api/edges (rs/src/serve/discover.rs); Rust records no sends."
+rs = "rs/src/cli_control.rs:698 MessageRecord; rs/src/cli_control.rs:800 read_mailbox; rs/src/cli_control.rs:817 append_capped; rs/src/cli_control.rs:871 record_key_event; rs/src/context.rs:1545"
+note = "Reads/appends `<cwd>/.agent-yes/{inbox,outbox}.jsonl` (kept to the last 2000 lines) with origin, `from_via` provenance, `sender_observed`, and status flags. Rust records `auto-retry` events (`context.rs`) and native `ay key` events (`cli_control::record_key_event`), and `ay msgs` reads both boxes; daemon reads outboxes for `/api/edges` (`rs/src/serve/discover.rs`), while `ay send` and `ay select` still record from JS."
 
 [[feature]]
 name = "msgs"
-status = "missing"
-ts = "ts/subcommands.ts:6831 cmdMsgs"
-note = "ay msgs [keyword] [--in|--out] [-n 50] [--json] [--all] [--latest] [--cwd]: the message log of one agent (default the calling agent, else this shell), oldest first. Line: local time, `→ cli #pid` or `← sender`, (via remote), (QUEUED) or (unconfirmed), [kind], body cut to 100 chars. --json prints records with `dir`. Nothing found: `no messages for ...` on stderr, exit 0."
+status = "partial"
+ts = "ts/subcommands.ts:7313 cmdMsgs"
+rs = "rs/src/cli_control.rs:1599 run_msgs; rs/src/cli_control.rs:772 sender_label; rs/src/cli_control.rs:800 read_mailbox; rs/src/front_door.rs:793; rs/src/main.rs:198,245"
+note = "Local `ay msgs [keyword] [--in|--out] [-n 50] [--json] [--all] [--latest] [--cwd] [-h]` runs natively in Rust (defaulting to calling agent or shell cwd, formatting oldest-first lines or JSON with `dir`). Still `partial`: hands `--remote`, remote keywords/aliases, unknown `--remote=*`, and Unix interactive TTY ambiguity back to JS (`front_door.rs:793`, `run_msgs`); on Windows calling-agent fallback lacks `ps` ancestry; unproven against TS in CI."
 
 [[feature]]
 name = "key"
-status = "missing"
-ts = "ts/subcommands.ts:7047 cmdKey"
-note = "ay key <keyword> <key...> [--pace 40]: named keys (up down left right enter esc tab space backspace delete home end pageup pagedown ctrl-c ctrl-d ctrl-y raw:0xNN) written raw to the FIFO, paced so the CLI does not read them as a paste; no envelope, no Enter. Same guards as send (--force). Logged as kind key."
+status = "partial"
+ts = "ts/subcommands.ts:7529 cmdKey"
+rs = "rs/src/cli_control.rs:1798 run_key; rs/src/cli_control.rs:89 control_code_from_name; rs/src/cli_control.rs:361 write_keys_paced; rs/src/front_door.rs:798; rs/src/main.rs:198,245"
+note = "Local Unix `ay key <keyword> <key...> [--pace 40] [--all] [--latest] [--cwd] [--force] [-h]` validates named keys/`raw:0xNN` up front, enforces read-recency & self-send guards, writes raw paced bytes under `with_ipc_lock` + `write_to_ipc`, and records `kind: key` in `outbox`/`inbox`. Still `partial`: hands `--remote`, remote keywords/aliases, Windows (`cfg!(windows)`), and Unix TTY ambiguity back to JS; omits typing backoff and live/unreachable (exit 3) pre-checks; unproven against TS in CI."
 
 [[feature]]
 name = "select"
 status = "missing"
-ts = "ts/subcommands.ts:7109 cmdSelect; ts/needsInput.ts:95 parseMenu"
-note = "ay select <keyword> <N> [--pace] [--wait [--timeout 10]]: reads the needs_input menu, moves the cursor with Up/Down to option N and presses Enter; no menu or an out-of-range N is an error. --wait: exit 0 once the menu clears, 1 when still needs_input after the timeout. Logged as kind select."
+ts = "ts/subcommands.ts:7591 cmdSelect; ts/needsInput.ts:95 parseMenu"
+note = "ay select <keyword> <N> [--pace] [--wait [--timeout 10]]: reads the needs_input menu, moves the cursor with Up/Down to option N and presses Enter; no menu or an out-of-range N is an error. --wait: exit 0 once the menu clears, 1 when still needs_input after the timeout. Logged as kind select. Neither `cmdSelect` nor `parseMenu` exists in Rust."
 
 [[feature]]
 name = "submit"
 status = "missing"
-ts = "ts/subcommands.ts:6981 cmdSubmit"
-note = "Presses Enter on text left in the input box, then polls up to 3s: exit 0 when the box empties or there was nothing to submit, 1 when it still holds text. Same guards as send; starts the drainer if messages are parked."
+ts = "ts/subcommands.ts:7463 cmdSubmit"
+note = "Presses Enter on text left in the input box, then polls up to 3s: exit 0 when the box empties or there was nothing to submit, 1 when it still holds text. Same guards as send; starts the drainer if messages are parked. `front_door.rs:808` routes local `ay submit` to `cli_control::run_submit`, which handles `--help` and missing-keyword usage (`exit 1`) natively and hands every valid `submit` invocation (`CliOutcome::HandBack`) back to JS for live composer inspection."
 
 # ───────────── Agent lifecycle ─────────────
 
@@ -1267,52 +1280,56 @@ note = "ay spawn <remote> [--cli claude] [--cwd DIR] [--from owner/repo@branch] 
 [[feature]]
 name = "attach"
 status = "missing"
-ts = "ts/subcommands.ts:7603 cmdAttach"
-note = "Interactive attach to a live agent: replays one screen rendered from the last 1 MiB of log, streams new output, forwards raw stdin to the FIFO; the --escape key (default ctrl-\\) detaches and leaves the agent running. Reports the terminal size through the daemon /api/resize when a daemon runs, else via ~/.agent-yes/winsize/<pid> plus SIGWINCH. Errors when the agent is not alive or has no FIFO or log; exit 0 on detach or agent exit."
+ts = "ts/subcommands.ts:8113 cmdAttach; ts/attachResize.ts:48 createAttachResizeController"
+note = "Interactive attach to a live agent: waits briefly for TTY dimensions, replays one screen rendered at attach `cols`×`rows` (`renderAttachReplay`), clears/homes TTY screen without an extra trailing newline (`formatAttachReplayOutput`), streams new output, forwards raw stdin to the FIFO, and nudges a `cols - 1 -> cols` redraw (`nudgeForRedraw` via `force: true` `/api/resize` or `~/.agent-yes/winsize/<pid>` + `SIGWINCH`); `--escape` (default `ctrl-\\`) detaches cleanly. Errors when not alive or missing FIFO/log; exit 0 on detach or agent exit. TS-only."
 
 [[feature]]
 name = "stop"
-status = "missing"
-ts = "ts/subcommands.ts:7377 cmdStop"
-note = "ay stop <keyword> [--method auto|graceful|double-ctrl-c]: auto types the CLI graceful command (/exit for claude and codex, exit for shells) plus Enter, else double Ctrl+C. A dead pid, or a live one whose FIFO takes no writer, is only marked exited in the registry (no signal sent), exit 0. An unknown method, or graceful on a CLI without one, is an error."
+status = "partial"
+ts = "ts/subcommands.ts:7859 cmdStop"
+rs = "rs/src/cli_control.rs:990 run_stop; rs/src/cli_control.rs:79 graceful_exit_command; rs/src/cli_control.rs:179 confirm_stdin_unreachable; rs/src/cli_control.rs:213 with_ipc_lock; rs/src/cli_control.rs:289 write_to_ipc; rs/src/front_door.rs:784; rs/src/main.rs:198,245"
+note = "Local Unix `ay stop <keyword> [--method auto|graceful|double-ctrl-c] [--all] [--latest] [--cwd] [-h]` runs natively in Rust: retires dead PIDs (`already-stopped`), runs 2s `confirm_stdin_unreachable` retiring `unreachable` rows without signalling, validates `--method`, and writes `/exit`/`exit` + Enter or double Ctrl+C under `with_ipc_lock`. Still `partial`: hands `--remote`, remote keywords/aliases, Windows (`cfg!(windows)`), and Unix TTY ambiguity back to JS, and lacks comparative CI proof."
 
 [[feature]]
 name = "exit"
-status = "missing"
-ts = "ts/subcommands.ts:7555 cmdExit; ts/subcommands.ts:7519 gracefulExitAgent"
-note = "ay exit <keyword> [reason]: graceful shutdown that records who asked and why (same path as sending a bare exit); an already-stopped agent is marked exited, exit 0."
+status = "partial"
+ts = "ts/subcommands.ts:8037 cmdExit; ts/subcommands.ts:8001 gracefulExitAgent"
+rs = "rs/src/cli_control.rs:1168 run_exit; rs/src/cli_control.rs:939 graceful_exit_agent; rs/src/front_door.rs:789; rs/src/main.rs:198,245"
+note = "Local Unix `ay exit <keyword> [reason] [--all] [--latest] [--cwd] [-h]` runs natively in Rust: retires dead PIDs, builds reason from `resolve_sender_context`, writes `↩ exit — <reason>` note, and runs `graceful_exit_agent` under `with_ipc_lock`. Still `partial`: hands `--remote`, remote keywords/aliases, Windows (`cfg!(windows)`), and Unix TTY ambiguity back to JS, and lacks comparative CI proof."
 
 [[feature]]
 name = "restart"
-status = "missing"
-ts = "ts/subcommands.ts:8601 cmdRestart"
-note = "Stops a live agent gracefully (30s, then SIGKILL, unless the pid was reused: exit 1), then launches `agent-yes --cli=<cli>` detached in its cwd, resuming the session with per-CLI resume args read from its log or replaying the prompt with --fresh; keeps AGENT_YES_AGENT_ID (`restartLaunchEnv`). Supports --foreground (in-place wrapper respawn, tracked separately), --scheduled (self-restart scheduling via `ay schedule`), --latest, --cwd. Rust daemon POST /api/restart (`rs/src/serve/control.rs`) launches `agent-yes restart <pid>`, which delegates back to TS."
+status = "partial"
+ts = "ts/subcommands.ts:8635 cmdRestart"
+rs = "rs/src/cli_control.rs:2038 run_restart; rs/src/cli_control.rs:1958 resolve_resume_args; rs/src/front_door.rs:803; rs/src/main.rs:198,245"
+note = "Local Unix `ay restart <keyword> [--fresh] [--foreground] [--latest] [--cwd] [-h]` runs natively: stops a live agent gracefully (30s, PID-reuse check `pid_ownership_verdict`, `SIGKILL` fallback + 5s wait), initiates `--foreground` when requested, and detachedly spawns `current_exe()` via `setsid` preserving `AGENT_YES_AGENT_ID` and live parent `AGENT_YES_PID`. Still `partial`: hands `--remote`, remote aliases, `--scheduled`, self-restart (`is_descendant`), Windows (`cfg!(windows)`), and Unix TTY picker back to JS; `resolve_resume_args` reads only config `restore_args` / `--fresh` prompt / `--continue` (does not scrape `resumeCommand` session IDs from the log); unproven by comparative CI tests."
 
 [[feature]]
 name = "restart --foreground (in-place wrapper respawn protocol)"
 status = "partial"
-ts = "ts/restartRequest.ts:39 restartRequestPath; ts/restartRequest.ts:74 supportsInPlaceRestart; ts/restartRequest.ts:96 waitForInPlaceRestart; ts/restartRequest.ts:156 restartLaunchEnv; ts/subcommands.ts:8601 cmdRestart"
-rs = "rs/src/restart_request.rs:65 request_path; rs/src/restart_request.rs:118 take_pending; rs/src/restart_request.rs:137 mark_ready; rs/src/main.rs:670"
-note = "Split across requester (TS) and wrapper (Rust). Requester (`ay restart --foreground`) writes `$AGENT_YES_HOME/restart/<wrapper pid>.json` (`state: requested`), sends graceful exit, handles self-restart scheduling (`--scheduled`), and polls `respawning` -> `ready`. Wrapper (`rs/src/restart_request.rs`, `rs/src/main.rs`) consumes non-expired `requested` markers on child exit, respawns the CLI inside the existing PTY wrapper without detached spawn, and stamps `ready`. Rust cannot initiate `restart --foreground`; TS `runAgent` wrapper has no respawn listener (`supportsInPlaceRestart` explicitly requires `wrapper_pid == pid`)."
+ts = "ts/restartRequest.ts:39 restartRequestPath; ts/restartRequest.ts:74 supportsInPlaceRestart; ts/restartRequest.ts:96 waitForInPlaceRestart; ts/restartRequest.ts:156 restartLaunchEnv; ts/subcommands.ts:8635 cmdRestart"
+rs = "rs/src/restart_request.rs:65 request_path; rs/src/restart_request.rs:118 take_pending; rs/src/restart_request.rs:137 mark_ready; rs/src/cli_control.rs:2120 run_restart; rs/src/main.rs:670"
+note = "Rust wrapper consumes non-expired `requested` markers on child exit (`rs/src/restart_request.rs`, `rs/src/main.rs:670`), respawns inside the existing PTY wrapper, and stamps `ready`; `cli_control::run_restart` now also initiates `--foreground` on Unix (atomic `<wpid>.json` write, 30s pgid `SIGKILL` fallback, 60s ready wait, detached fallback on wrapper exit). Still `partial`: Windows, `--scheduled`/self-restart, remotes, and TTY ambiguity hand back to JS; `mode == \"stream\"` falls through to detached and `cli_control` omits the `supportsInPlaceRestart` pre-check; TS `runAgent` wrapper still has no respawn listener."
 
 [[feature]]
 name = "kill"
-status = "missing"
+status = "partial"
 ts = "ts/cmdKill.ts:68 cmdKill; ts/cmdKill.ts:19 killRefusal; ts/forceKill.ts:31 forceKill"
-note = "ay kill <pid> [--dry-run] (manager entry only): exact registered pid, no keyword matching. SIGKILLs the recorded process group, then the pid and its wrapper, and marks the row exited. Refuses with exit 1: unknown or ambiguous pid, row already exited, reused pid, unreadable process table, a kill that would reach the caller, Windows. The Rust daemon POST /api/kill (rs/src/serve/control.rs:263) takes a keyword and has none of these refusals."
+rs = "rs/src/cli_control.rs:1392 run_kill; rs/src/cli_control.rs:1288 kill_refusal; rs/src/cli_control.rs:1318 force_kill; rs/src/front_door.rs:708; rs/src/main.rs:198,245"
+note = "Local `ay kill <pid> [--dry-run] [-h]` runs natively in Rust with strict unknown-arg rejection (`format_unknown_args`), exact-pid check, Windows refusal, exited-row guard, `ps` process-table readability & PID/wrapper reuse guards (`pid_ownership_verdict`), `kill_refusal` caller/ancestor/pgid safety, `force_kill` (`-pgid`, `pid`, `wrapper`), and exited status update. Still `partial`: `run_kill:1463` keeps last-per-pid in `HashMap` instead of refusing ambiguous duplicate PID rows (`ts/cmdKill.ts:101`), reads `own_pgid` via `libc::getpgid(0)` instead of `ps`, and lacks comparative CI tests against TS `cmdKill`."
 
 [[feature]]
 name = "note"
 status = "partial"
-ts = "ts/subcommands.ts:8793 cmdNote"
-rs = "rs/src/cli_read.rs:2761 run_note; rs/src/cli_read.rs:718 read_notes; rs/src/cli_read.rs:742 write_note; rs/src/cli_read.rs:756 compact_notes; rs/src/front_door.rs:756; rs/src/main.rs:196,242"
+ts = "ts/subcommands.ts:8827 cmdNote"
+rs = "rs/src/cli_read.rs:2764 run_note; rs/src/cli_read.rs:718 read_notes; rs/src/cli_read.rs:745 write_note; rs/src/cli_read.rs:759 compact_notes; rs/src/front_door.rs:779; rs/src/main.rs:197,244"
 note = "Local `ay note <keyword> [text...]` sets/clears/compacts `~/.agent-yes/notes.jsonl` natively in Rust (with `--clear`, `--json`, `--latest`, `--cwd`, `-h`). Still `partial`: hands `--remote`, remote keywords/aliases, unknown flags, and Unix interactive TTY ambiguity back to JS, and lacks comparative proof against TS."
 
 [[feature]]
 name = "reap"
 status = "partial"
 ts = "ts/subcommands.ts:1303 dispatch; ts/reaper.ts:62 sweep"
-rs = "rs/src/reaper.rs:96 sweep_with_options; rs/src/reaper.rs:173 run_reap_with_writers; rs/src/reaper.rs:216 run_reap; rs/src/fifo.rs:97 prune_stale_activity_markers_with_options; rs/src/front_door.rs:685; rs/src/main.rs:194,232; rs/src/bin/ayrs.rs:153"
+rs = "rs/src/reaper.rs:96 sweep_with_options; rs/src/reaper.rs:173 run_reap_with_writers; rs/src/reaper.rs:216 run_reap; rs/src/fifo.rs:97 prune_stale_activity_markers_with_options; rs/src/front_door.rs:708; rs/src/main.rs:195,235; rs/src/bin/ayrs.rs:153"
 note = "Both `Command` and `Standalone` Rust roles now run `ay reap` natively: on Unix, sweeps `reaper.jsonl` (SIGKILLing recorded groups of dead wrappers) and prunes stale typing-activity markers, silent with exit 0 by default like TS; Rust also supports `--dry-run`, `--json`, and `-h|--help` (TS ignores flags). Still `partial` because `reaper::is_alive` (`rs/src/reaper.rs:62`) returns `true` unconditionally on non-Unix, so `ay reap` is a no-op on Windows unlike TS `ts/reaper.ts:14 isAlive`."
 
 [[feature]]
@@ -1690,7 +1707,7 @@ note = "Manager entry only (`MANAGER_SUBCOMMANDS` in `rs/src/cli.rs:79`). Remove
 name = "usage / usage pace / usage ingest / usage wait / usage show (workspace quota pacing CLI)"
 status = "ported"
 ts = "ts/usageCli.ts:42 cmdUsage; ts/usageStore.ts; ts/usagePace.ts; ts/subcommands.ts:1145"
-rs = "rs/src/usage/mod.rs; rs/src/usage/cli.rs:243 run_usage; rs/src/usage/store.rs:885 collect_usage; rs/src/usage/store.rs:1089 ingest_usage; rs/src/usage/pace.rs:178 publish_usage_pace; rs/src/usage/pace.rs:264 wait_for_usage_pace; rs/src/front_door.rs:685; rs/src/main.rs:193,228"
+rs = "rs/src/usage/mod.rs; rs/src/usage/cli.rs:243 run_usage; rs/src/usage/store.rs:885 collect_usage; rs/src/usage/store.rs:1089 ingest_usage; rs/src/usage/pace.rs:178 publish_usage_pace; rs/src/usage/pace.rs:264 wait_for_usage_pace; rs/src/front_door.rs:708; rs/src/main.rs:194,231"
 note = "Both `Command` and `Standalone` Rust roles now execute all five `ay usage` actions (`show`, `watch`, `ingest <provider>`, `pace [adaptive|manual|off]`, `wait <provider>`) natively in Rust with JSON schema parity under `<cwd>/.agent-yes/usage/`, cross-platform `FileLock` (`flock` / exclusive lockfile), `CollectorCache` (`collector-index.json`), cached Codex rollout cwd indexing, and incremental byte-offset tailing; TS `startUsageMonitor` (`ts/usageCli.ts:14`) also prefers invoking native `agent-yes usage watch`. Differences: Rust adds `--refresh` and `--interval <ms>` and uses manual arg parsing (`Unknown argument` exit 1 vs yargs), and on non-Unix `parent_alive` returns `true` (`rs/src/usage/cli.rs:183`). Unproven by comparative CI test."
 
 # ───────────── Multi-agent fleet orchestration (ay fleet) ───────────────────
