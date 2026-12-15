@@ -444,6 +444,58 @@ test("v3: upgrade waits for a background install that holds the lock", { skip: w
   assert.equal(existsSync(log), false);
 });
 
+test("upgrade skips an install that finished while its registry check was in flight", { skip: win && "a fake bun.cmd is not worth it", timeout: 10_000 }, async () => {
+  const base = tmp();
+  const bin = path.join(base, "bin");
+  const log = path.join(base, "bun-args");
+  mkdirSync(bin);
+  writeFileSync(path.join(bin, "bun"), `#!/bin/sh
+echo "$@" >> "${log}"
+`);
+  chmodSync(path.join(bin, "bun"), 0o755);
+  const bun = pkgAt(path.join(base, ".bun", "install", "global", "node_modules", "t"));
+  const env = envWith(path.join(base, "cache"), { PATH: bin });
+  const lock = `${u.stateFile("t", env, process.platform, bun)}.install-lock`;
+  mkdirSync(path.dirname(lock), { recursive: true });
+  writeFileSync(lock, "");
+
+  const server = createServer((req, res) => {
+    res.setHeader("content-type", "application/json");
+    if (req.url === "/t/latest") {
+      // The background install finishes before the foreground gets the registry
+      // response, so the foreground can acquire the lock on its first attempt.
+      pkgAt(bun, "t", "2.0.0");
+      unlinkSync(lock);
+      res.end(JSON.stringify({ version: "2.0.0" }));
+    } else {
+      res.end(JSON.stringify({ version: "1.0.0" }));
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  try {
+    env.npm_config_registry = `http://127.0.0.1:${server.address().port}`;
+    const child = spawn(process.execPath, [script, "upgrade", "--package", "t", "--tool", "t", "--current", "1.0.0", "--root", bun], { env });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (chunk) => { out += chunk; });
+    child.stderr.on("data", (chunk) => { err += chunk; });
+    const code = await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", resolve);
+    });
+    assert.equal(code, 0, err);
+    assert.equal(existsSync(log), false, "no second install");
+    assert.equal(existsSync(lock), false, "the foreground releases its lock");
+    assert.equal(out, "t 2.0.0 is installed; it runs from the next start.\n");
+    assert.equal(err, "");
+  } finally {
+    server.close();
+  }
+});
+
 test("v4: on Windows a short (8.3) name and its long form are one copy", { skip: !win && "Windows only" }, () => {
   const dir = path.join(tmp(), "a-long-directory-name-for-the-short-form");
   mkdirSync(dir);
