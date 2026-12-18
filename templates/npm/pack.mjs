@@ -73,7 +73,10 @@
 //                // then the commands stay JavaScript, the binaries in "extra"
 //                // ride along in the platform packages, and the JavaScript
 //                // finds them with templates/npm/native-binary.mjs
-//     "mode":    "native" | "hybrid",   // hybrid keeps the package's JS files
+//     "mode":    "native" | "hybrid",   // hybrid keeps the package's JS files;
+//                // native keeps no command of JavaScript, but ships the files
+//                // its own `files` list names (a library, data the binary
+//                // reads, updates.mjs) with `exports` and the like
 //     "runtime": "bun" | "node",        // shebang of the launcher; default bun,
 //                // with a postinstall that switches it to node where no bun is
 //     "extra":   ["<cargo bin shipped beside the others, without a command>"],
@@ -238,6 +241,9 @@ const LAUNCHER_DIR = "rustify";
 const POSTINSTALL = RUSTIFY_POSTINSTALL;
 
 const SHARED_FIELDS = ["description", "license", "author", "homepage", "repository", "bugs", "keywords"];
+// What a native package with a `files` list keeps besides: how its files are
+// imported and what they need.
+const NATIVE_LIBRARY_FIELDS = ["type", "main", "module", "types", "exports", "engines", "dependencies", "peerDependencies", "peerDependenciesMeta"];
 
 // The files the package manager would put in the tarball of the package in
 // `dir`, by asking it. npm is what CI has; bun is enough on a bun-only machine.
@@ -508,6 +514,36 @@ function pack(opts) {
     manifest.files = [LAUNCHER_DIR];
     manifest.optionalDependencies = optionalDependencies;
     copyIfExists(path.join(projectDir, "README.md"), path.join(main, "README.md"));
+    // A `files` list of the project's own: what it ships besides its
+    // commands (a library under `exports`, data the binary reads at run
+    // time, updates.mjs). Those files go along, and the fields that describe
+    // them. No command is JavaScript: a file that `bin` names stays out, so
+    // nothing is left to hand back to.
+    if (Array.isArray(project.files)) {
+      const ownBins = typeof project.bin === "string" ? [project.bin] : Object.values(project.bin || {});
+      const binFiles = new Set(ownBins.map(jsEntryOf).filter(Boolean));
+      const own = [out, artifacts, ...[".rustify", ".rustify-native", ".rustify-downloaded", ".rustify-bin"].map((d) => path.join(projectDir, d))]
+        .map((dir) => inside(projectDir, dir))
+        .filter(Boolean);
+      crate = opts.manifest ? inside(projectDir, path.dirname(path.resolve(opts.manifest))) : "";
+      const under = (file, rel) => file === rel || file.startsWith(`${rel}/`);
+      const shipped = [];
+      for (const listed of packedFiles(projectDir)) {
+        const file = listed.split(path.sep).join("/");
+        if (file === "package.json" || binFiles.has(file) || own.some((rel) => under(file, rel))) continue;
+        if (crate && under(file, crate)) {
+          crateFiles++;
+          continue;
+        }
+        const to = path.join(main, file);
+        fs.mkdirSync(path.dirname(to), { recursive: true });
+        fs.copyFileSync(path.join(projectDir, file), to);
+        shipped.push(file);
+      }
+      manifest.files = [...new Set([LAUNCHER_DIR, ...project.files.filter((f) => !binFiles.has(jsEntryOf(f)))])];
+      for (const f of NATIVE_LIBRARY_FIELDS) if (project[f] !== undefined) manifest[f] = project[f];
+      if (binFiles.size) console.log(`  not shipped (named by "bin", now the binary's): ${[...binFiles].join(", ")}`);
+    }
   } else {
     fail(`unknown rustify.mode "${mode}" (use "native" or "hybrid")`);
   }

@@ -864,6 +864,17 @@ process start.)
 For comparison, on the development machine a launcher that stays in the path
 costs 23 ms per start with bun and 145 ms with node 20.
 
+### When every command is native
+
+`"mode": "native"` packs the launcher and no JavaScript command. A project
+that also ships files of its own besides its commands (a library under
+`exports`, data its binary reads at run time, `updates.mjs`) keeps a `files`
+list in package.json: a native package then ships what that list names, with
+`type`, `main`, `module`, `types`, `exports`, `engines`, `dependencies` and
+`peerDependencies`, and leaves out the crate and every file `bin` names (that
+command is the binary's now; the packer says which it left out). Without a
+`files` list a native package holds the launcher, README and license only.
+
 ### While a project still has TypeScript
 
 A command can only become native once the Rust binary can answer every
@@ -975,7 +986,7 @@ cannot build one platform would have broken that platform by going native.
 - Nothing shows, unless `RUSTIFY_HANDBACK_TRACE` is set: then the launcher
   writes why there is no binary and the helper's own line, `rustify: handed
   back to the JavaScript`, and the JavaScript starts without the variable.
-- A `native` package keeps the error: it has no JavaScript. So does a command
+- A `native` package keeps the error: it has no JavaScript command. So does a command
   that only the binary ever was (a new command, or a second name for one).
   A project that does not want the JavaScript started for a command takes
   that command out of its `bin`; the launcher is written from
