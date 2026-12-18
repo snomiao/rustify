@@ -221,6 +221,31 @@ test("a native package says so, and two commands of one binary share its helper"
   assert.doesNotMatch(native.log, /note: under bun on Windows/, "a native package's binary without the helper goes to the commands directory");
 });
 
+test("a native package with a `files` list ships those files and their fields, and no command of JavaScript", () => {
+  const { manifest, list, log } = packed({
+    fields: {
+      bin: { toy: "src/cli.js" },
+      files: ["src/", "lib/", "data/", "updates.mjs"],
+      type: "module",
+      exports: { "./lib": "./lib/index.js" },
+      peerDependencies: { x: "^1" },
+      rustify: { mode: "native", bins: { toy: "toy" } },
+    },
+    extraFiles: { "lib/index.js": "export {};\n", "data/en.json": "{}\n", "updates.mjs": "// updates\n", "notes.txt": "not listed\n" },
+  });
+  assert.ok(list.includes("lib/index.js") && list.includes("data/en.json") && list.includes("updates.mjs"));
+  assert.ok(!list.includes("src/cli.js"), "the file `bin` named is the binary's command now");
+  assert.ok(!list.includes("notes.txt") && !list.includes("rs/src/main.rs"));
+  assert.deepEqual(manifest.bin, { toy: "rustify/toy" });
+  assert.equal(manifest.rustify.js, undefined);
+  assert.deepEqual([manifest.type, manifest.exports, manifest.peerDependencies], ["module", { "./lib": "./lib/index.js" }, { x: "^1" }]);
+  assert.ok(manifest.files.includes("rustify") && manifest.files.includes("lib/"));
+  assert.match(log, /not shipped \(named by "bin", now the binary's\): src\/cli\.js/);
+  // Without a `files` list, only the launcher, as before.
+  const bare = packed({ fields: { bin: undefined, rustify: { bins: { toy: "toy" } } } });
+  assert.ok(!bare.list.includes("src/cli.js") && !bare.list.includes("rs-notes/readme.txt"));
+});
+
 // ───────────────── the JavaScript a command was until now ────────────────────
 
 // Launcher v5 starts it where no native binary is installed. The packer
