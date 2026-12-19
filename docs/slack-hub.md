@@ -1,192 +1,167 @@
 # slack-hub
 
-State at slack-hub main `7623e19` (2026-12-13), where PR #153 brought
-the machine's own zone to every system and the parity suites to Windows.
-Every `slack` command has a native Rust path, proven against the TypeScript
-case by case on Linux, macOS and Windows. How the port went, package by package,
-and the survey it started from: [slack-hub-port-plan.md](slack-hub-port-plan.md).
-Feature by feature: [parity/slack-hub.toml](../parity/slack-hub.toml).
+State at slack-hub `7ecd47f` (2026-12-20), the head of PR #172
+(`feat/rust-only-switch`, not yet merged to main). PR #172 makes `slack` run
+on the Rust binary alone: nothing hands an invocation back to the
+TypeScript any more. It merges PRs #162 to #171, each of which made one
+part of the binary answer natively. The last state on main is `7623e19`
+(2026-12-13, PR #153), where the binary still handed some situations back.
+How the port went, package by package, and the survey it started from:
+[slack-hub-port-plan.md](slack-hub-port-plan.md). Feature by feature:
+[parity/slack-hub.toml](../parity/slack-hub.toml).
 
 ## What ships
 
-The npm package `slack-hub` is a rustify hybrid package (`"rustify": {
-"mode": "hybrid" }` in package.json):
+With PR #172 the npm package `slack-hub` is a rustify native package
+(`"rustify": { "mode": "native" }` in package.json):
 
 - `slack` is the launcher `rustify/slack`. The binary for the machine comes
   as an optional dependency, one of six (`slack-hub@<version>-linux-x64` and
   so on). Where it can, the first run puts the binary in the launcher's
   place, so later runs start no JavaScript runtime
-  ([npm-distribution.md](npm-distribution.md)).
-- The TypeScript CLI ships beside it, as before (`ts/`, `locales/`, and the
-  unused bundle `dist/cli.js`). When the binary cannot prove that it would
-  answer exactly as the TypeScript does, it hands the invocation to
-  `bun <package>/ts/cli.ts` before it prints or sends anything: the same
-  arguments, stdin and environment, so the user sees the TypeScript's
-  answer. A hand-back needs bun; without it the binary says so and exits
-  127.
-- `SLACK_HUB_NO_NATIVE=1` hands every invocation back: the user's way out if
-  a native command misbehaves. `RUSTIFY_HANDBACK_TRACE=1` makes the binary
-  say on stderr when it hands back. `SLACK_HUB_PACKAGE_ROOT` names the
-  package the JavaScript is taken from.
-- `slack-term`, the old name, is still published with each release as a
-  JavaScript-only mirror (release.yml); it carries no binary.
+  ([npm-distribution.md](npm-distribution.md)). `bin` and
+  `publishConfig.bin` are gone from package.json, since the commands are the
+  launcher's; `bins` and `rootEnv` stay.
+- No TypeScript CLI ships: `ts/` is out of `files`, and `build` no longer
+  bundles `dist/cli.js`. `ts/` stays in the repository as the reference the
+  parity suites compare against, and `yargs` moves to devDependencies.
+- What does ship besides the launcher is what the SDK exports and the
+  binary reads at run time: `dist/sdk/`, `dist/worker/`, `sdk/`,
+  `worker/src/` (the `./client`, `./worker` and `./worker/cloudflare`
+  exports), `locales/` (the language packs `ask` and `poll` post with; en
+  and ja are also built into the binary), `updates.mjs` (the update check
+  and `slack upgrade`), README.md, SKILL.md and LICENSE.
+- `SLACK_HUB_PACKAGE_ROOT` (rs/src/package.rs, the launcher's `rootEnv`)
+  names the installed package the binary reads package.json, `locales/`
+  and `updates.mjs` from. It has no TypeScript counterpart.
+  `SLACK_HUB_NO_NATIVE` and `RUSTIFY_HANDBACK_TRACE` are gone.
 - `worker/` (the Cloudflare relay Worker, exported as `slack-hub/worker`)
   stays TypeScript (`keep_ts` in projects.toml).
+- `slack-term`, the old name, is still published with each release from
+  release.yml as a JavaScript-only mirror built from `ts/`; it carries no
+  binary. PR #172 leaves it as it is, but with `bin` gone from package.json
+  and `ts/` out of `files` the mirror needs its own `bin`, `files` and
+  `yargs` dependency before it publishes a working package again.
 
-Releases: 1.58.0 (2026-12-03, from main at `c2c578f`) was the first with the
-binary and carried the port up to `a050c81` (the core, the middleware, auth
-without prompts, relay setup, search, news, thread, channel and user reads).
-1.58.1 (2026-12-03, from main at `1e0a142`, run 47098233571) is the first
-with every command native. The registry served the main package about 16
-minutes after the six platform builds (12:02 against 12:18 UTC; 1.58.0 took
-as long), so the run's verify jobs, which ran a minute after publishing,
-found no such version; rerun once it was served, they passed on all six
-systems. `npm i -g slack-hub` and `bun i -g slack-hub` both make `slack` the
-native binary (`slack-hub/rustify/slack`), checked with
-`RUSTIFY_HANDBACK_TRACE=1`. The verify step should wait for the main version
-for longer than a minute (rustify's pipeline, a follow-up).
-2.6.0 (2026-12-13, from main at `7623e19`, run 49067322239) is the first
-whose parity run covers Windows, and the first that names and reads the
-machine's own zone natively on macOS and Windows. The parity suites passed
-on Linux, macOS and Windows before the tag. The registry served the main
-package 1,055 seconds after publishing, and the verify jobs, which wait up
-to 30 minutes, passed on all six systems. On windows-latest, `bun i -g` and
-`npm i -g` both start the binary directly (26.7 ms installed, under bun).
-Under bun on Windows the native copy stays beside the launcher inside the
-package, because the crate carries hand-back helper v6. Copying
-`templates/rust/js_fallback.rs` v7 or later into it would move the copy to
-the commands directory ([npm-distribution.md](npm-distribution.md)).
+Packaging depends on rustify#119. Until that change, `"mode": "native"`
+packed only the launcher; with it, a native package also ships what its
+`files` list names. slack-hub's pipeline is pinned to `@releases/v1`, so
+#119 has to be released there before slack-hub can publish the native
+package: without it the package would hold the launcher, README and
+license only, with no SDK, language packs or `updates.mjs`.
+
+Releases so far: 1.58.0 (2026-12-03, from main at `c2c578f`) was the first
+with the binary and carried the port up to `a050c81` (the core, the
+middleware, auth without prompts, relay setup, search, news, thread,
+channel and user reads). 1.58.1 (2026-12-03, from main at `1e0a142`, run
+47098233571) is the first with every command native. The registry served
+the main package about 16 minutes after the six platform builds (12:02
+against 12:18 UTC; 1.58.0 took as long), so the run's verify jobs, which
+ran a minute after publishing, found no such version; rerun once it was
+served, they passed on all six systems. `npm i -g slack-hub` and `bun i -g
+slack-hub` both make `slack` the native binary
+(`slack-hub/rustify/slack`). 2.6.0 (2026-12-13, from main at `7623e19`, run
+49067322239) is the first whose parity run covers Windows, and the first
+that names and reads the machine's own zone natively on macOS and Windows.
+The registry served the main package 1,055 seconds after publishing, and
+the verify jobs, which wait up to 30 minutes, passed on all six systems.
+On windows-latest, `bun i -g` and `npm i -g` both start the binary
+directly (26.7 ms installed, under bun). All of these were hybrid
+packages that still shipped the TypeScript CLI for the hand-back. No
+native-only release has been made; publishing is the owner's call.
 
 ## What is native
 
-On Linux, macOS and Windows, every command:
+Everything, on Linux, macOS and Windows. The binary answers every
+invocation itself: a command with no native handler is an internal error,
+and a unit test (`every_command_has_a_handler`) checks that every command
+in the generated table has one. `parity: without bun` checks that it
+answers the same with neither bun nor node on PATH.
 
-- reading: `read`/`msgs`, `thread` (every target and format), `dump`,
-  `search`, `news`, `channel ls/get`, `user ls/get`, `files ls`, `download`,
-  `lists <ref>`;
-- writing: `send`, `reply`, `edit`, `tick`, `delete`, `react`,
-  `schedule send/ls/rm`, `upload`, `channel invite/create/rename`, `doctor`;
-- `ask` in every mode (posting, `--wait`, `--waitFor`/`collect`, `--void`,
-  `--reask`, `--edit`, `--explain`, `--ls`, `--pending`, `--push`,
-  `--watch`), `poll`/`vote`;
-- the `.slack-hub/` scope: `init`, `alias ls/set/unset/who/import`,
-  `inbox ls/nudge/listen`, `done`, `outbox add/ls/flush` (with the gitleaks
-  redaction), `sent`;
-- `pinlog *`, `todo *`, `mytodo ls`, `todos *`, `drafts *`, `lists *`;
-- `auth` (all of it, the browser and desktop imports and every prompt on a
-  terminal among them), `login`, `relay init/health`;
-- `stream` (polling, the relay client over WebSocket and SSE, and
-  `--threads-file`), `tail` (polling and RTM), `watch`, `agent status/run`;
-- `upgrade`, and the update check every command starts in the background;
-- what every command goes through: the dotenv files, `settings.yml`,
-  `slack @<who>`, the global middleware and its refusals, `--async` and
-  `jobs`, every `--help`, `--version` and every usage error, the lookup
-  cache, `SLACK_HUB_TIMING`;
-- the machine's own zone when TZ is not set (the /etc/localtime link on
-  Linux and macOS, the Windows zone on Windows), named and read as bun
-  does, for `user ls/get`, `schedule send`, `todos --due` and every time a
-  command prints.
+That covers every command (the reads, the writes, `ask` and `poll` in
+every mode, the `.slack-hub/` scope, `pinlog`, `todo`, `todos`, `drafts`,
+`lists`, `auth` and `login` with the browser and desktop imports and every
+prompt, `relay init/health`, `stream`, `tail`, `watch`, `agent`,
+`upgrade`), and what every command goes through: the dotenv files and
+bun's own `.env` files in the working directory (a port of bun's parser),
+the proxy and certificate variables, `settings.yml` (a port of bun's YAML
+parser), `slack @<who>`, the global middleware and its refusals, `--async`
+and `jobs`, every `--help`, `--version` and usage error in every language
+yargs ships and at any terminal width, the lookup cache,
+`SLACK_HUB_TIMING`, the local zone and clock with or without TZ, dates as
+JavaScript's `Date` reads them, lower case as bun's Unicode has it, and
+RegExps as JavaScriptCore reads them (`stream -i` past ASCII included).
 
-On Windows, all but what the Windows group below lists: there the browser
-and desktop imports, the prompts, a token or a message read from stdin, and
-`relay init` hand back.
+What bun itself reads before the script runs (a `bunfig.toml` in the
+working directory, `BUN_OPTIONS`, `YARGS_MIN_NODE_VERSION`) is not read:
+it configures bun and yargs-parser, which no longer run. A preload a
+bunfig.toml names therefore does not run. The ledger records this as
+`ported` and as a candidate for `dropped`, which only the owner can
+decide.
 
-## What hands back, and why
+## Where the binary answers differently
 
-The binary hands an invocation to the TypeScript, before it prints or
-sends anything, whenever it cannot show that its answer would be the same.
-Each such shape has a hand-back route in the suites. The hand-backs fall
-into these groups. The ledger gives each one users plausibly meet an entry
-of its own.
+Where the TypeScript's answer is its runtime's own failure, or a bug of
+bun's, the binary gives an answer of its own. Each of these is a
+`native()` case in the suites (the binary alone, from a package laid out as
+npm ships it, against an answer written in the test) or, where marked in
+the ledger, an answer no case reaches. They are Rust-only, for the owner to
+bless or remove; PR #172 lists them all, and each ledger entry names its
+own. The main groups:
 
-- **What bun reads before the script runs.** This covers a bunfig.toml in
-  the working directory, `BUN_OPTIONS`, the proxy and CA variables
-  (`HTTPS_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`, …) and
-  `YARGS_MIN_NODE_VERSION`. It also covers lines in the working directory's
-  `.env` files that the binary has not been shown to read as bun does:
-  `${VAR:-x}`, a `$VAR` that names a key the files define, multi-line
-  values, backticks, and keys bun's runtime reads itself (`NODE_OPTIONS`,
-  `LANG`, `TZ`, …). Each of these sends every command back. In a bun
-  project with a bunfig.toml, or behind a proxy, `slack` is therefore still
-  the JavaScript.
-- **Words only the JavaScript runtime would print.** This covers an answer
-  that only `JSON.parse` reads, a lone surrogate, a `null` answer, a file
-  error in node's words (a lockfile that is a directory, say), and bun's
-  YAML error messages. It also covers a `settings.yml` that uses YAML the
-  binary has not been shown to read as Bun.YAML does: anchors, tags,
-  several documents, hexadecimal numbers, flow collections over several
-  lines.
-- **Dates and text beyond the recorded tables.** This covers dates that
-  only `Date.parse` reads (`schedule send --at "Dec 25 2026"`, `todos
-  --due`, `ask --since`) and a character whose lower case the binary
-  cannot be sure of (a capital Σ). It also covers code points bun does not
-  assign (NFKC) and `stream -i` with a pattern outside ASCII. Then come the
-  time zones: a TZ that bun reads as UTC, a TZ set in a dotenv file,
-  `TZDIR` and `ICU_TIMEZONE_FILES_DIR`. A local zone with two short names
-  for one offset (Istanbul, Minsk, …) goes back for the schedule gate, and
-  any zone at a moment where bun's ICU data and the binary's tz database
-  read its clock differently. With bun's own ICU (Linux and Windows) that
-  is Casablanca and El_Aaiun from 2026-09, the Western Canada zones
-  (Vancouver, Edmonton, Winnipeg) from 2026-11-01 and Havana in the winter
-  of 2026. With Apple's (macOS), it is Havana in that winter and the
-  POSIX-style US zones (rs/src/tz.rs READ_DIFFERENTLY_ICU and _MACOS,
-  checked against bun for every zone and moment by a unit test on Linux and
-  macOS). Without TZ, an /etc/localtime
-  that is not a link, and on macOS an edition of Apple's zone data no one
-  has compared (2026e and 2026f have been), go back too.
-- **yargs' text in another language or width.** `--help`, the usage
-  errors and bare `auth` go back when the locale has a yargs translation
-  (`LANG=ja_JP.UTF-8`, `de`, `zh_CN`, …), when stdout is a terminal under
-  80 columns, and on a Windows console. Only that text goes back: the
-  commands themselves are native under any locale.
-- **Command lines the handlers do not take.** These are mostly an option
-  given twice, which yargs turns into an array, a number option that yargs
-  makes NaN, and names that are members of `Object.prototype`.
-- **Paths no case has walked.** These include `download` answered with a
-  redirect, `relay health` against a relay that cannot be reached, and
-  `ask --pending --push --watch` with a relay configured.
-- **Windows.** The browser and desktop imports, every prompt and a token
-  piped to `auth token`/`login` go back. So does a message read from stdin
-  (`send -`, `reply -`, `outbox add -`): there bun 1.4's `await
-  Bun.stdin.text()` ends the TypeScript at once, exit 0 and nothing said,
-  and only the JavaScript can answer that way. `relay init` goes back, as
-  does a folder bun's `mkdirSync` takes its own way there (`.` or `..`
-  among other names, a trailing separator), and `sent --cwd` where the real
-  path is spelled otherwise than typed (bun 1.4.0's `realpathSync` keeps
-  8.3 short names). Everything else is native there and compared by the
-  suites.
+- **An option given twice.** Most commands refuse it before anything is
+  sent: `Error: --<name> was given more than once`, exit 1. The TypeScript
+  carries yargs' array on, into bun's TypeError or into the request.
+- **Words only bun has.** A lone surrogate written by `--json` as U+FFFD,
+  not `\ud800`; a number past f64 as `null`; a pack entry that is not a
+  string, a job file slack-hub did not write, a sent-log blob, a cyclic
+  YAML alias, reactions that are not a list, each in plain words; a failed
+  `stream --inbox` delivery in the binary's words; the pid in bun's timeout
+  warnings.
+- **Data editions.** Where bun's ICU zone data and jiff's tzdb 2026f read a
+  clock differently (Casablanca and El_Aaiun from 2026-09-20, the Western
+  Canada zones from 2026-11-01, Havana in the winter of 2026/27, two
+  moments in the past), the binary prints jiff's reading. Short zone names
+  before 2000 are those recorded for 2000-2040.
+- **bun bugs not copied.** On Windows bun 1.4 ends `send -`, `reply -` and
+  `outbox add -` at `Bun.stdin.text()`, exit 0 and nothing said; the
+  binary reads the message. On Windows the TypeScript's `auth firefox`
+  ends at EBUSY; the binary saves the cookie. `--watch --interval` past
+  setTimeout's range waits the interval asked for, where bun waits 1 ms
+  again and again. A proxy set only in `~/.config/slack-cli/.env` is used,
+  as newer bun uses it (bun 1.4.0 reads proxies only at startup).
+- **The rest.** `relay health` against a relay it cannot reach says
+  `cannot reach <url>/health: <why>` in its own words for all but the two
+  commonest causes; `--version` with a package.json that has no version
+  prints the binary's own; `slack upgrade --to` with no value leaves
+  slack-hub's cache directory in HOME; WebSocket connections (RTM, the
+  relay) do not go through a proxy yet.
 
-Once a write has been sent or a line printed, the binary does not hand back,
-because the JavaScript would send or print it again. Instead it ends with
-its own message naming `SLACK_HUB_NO_NATIVE=1`, and exit 1. That message is
-behaviour only the binary has, and the owner has to bless or remove it
-together with the variables above. Two more differences are known, neither
-of them a hand-back. First, a registered `settings.yml` that the binary
-cannot read ends `stream --inbox` with exit 1, where the TypeScript says
-"inbox delivery failed" and goes on. Second, when the TypeScript would wait
-out several lookups at once (`Promise.all`), the binary waits for each in
-turn.
+Two differences are known without a case: where the TypeScript waits out
+several lookups at once (`Promise.all`), the binary waits for each in turn;
+and some nested-quantifier patterns (`((a|)+)+?b`) run far slower than in
+bun.
 
 ## How parity is proven
 
 The parity suites are tests/parity.test.ts (search, news, thread, the
-hand-back, terminals and pipes) and one file per command group in
-tests/parity/, 19 files sharing the runner tests/parity/runner.ts. A case
-runs the TypeScript (`bun ts/cli.ts`) and the binary, each in a fresh HOME
-against a fresh mock Slack (tests/mock.ts, which also takes WebSocket and
-SSE connections). The two runs must agree on stdout and stderr byte for
-byte, the exit code, every request the mock got (method, query, body,
-`Authorization`, `Cookie`, `Content-Type`; requests sent side by side are
-compared as a set), the sockets, every file left under HOME with its mode,
-and the rows of the SQLite files. Every case must first pass with the
-TypeScript run against itself (`PARITY_SELF=1`), so that it compares nothing
-that varies by itself. The values that differ from run to run by design (a
-pid, a random token, the clock) are masked the same way on both sides. Cases
-on a terminal run both under the same pty (python3's), with the keys a user
-would type. Long-running commands are ended by a signal at a set point. The
-`handedBack` routes check that each shape the binary does not answer
-reaches ts/cli.ts unchanged, and the `nativeWithRoot` cases run from a
-package laid out as npm installs it.
+environment, terminals and pipes) and one file per command group in
+tests/parity/, sharing the runner tests/parity/runner.ts. A `parity` case
+runs the TypeScript kept in the repository (`bun ts/cli.ts`) and the
+binary, each in a fresh HOME against a fresh mock Slack (tests/mock.ts,
+which also takes WebSocket and SSE connections). The two runs must agree on
+stdout and stderr byte for byte, the exit code, every request the mock got
+(method, query, body, `Authorization`, `Cookie`, `Content-Type`; requests
+sent side by side are compared as a set), the sockets, every file left
+under HOME with its mode, and the rows of the SQLite files. Every case must
+first pass with the TypeScript run against itself (`PARITY_SELF=1`), so
+that it compares nothing that varies by itself. The values that differ from
+run to run by design (a pid, a random token, the clock) are masked the same
+way on both sides. Cases on a terminal run both under the same pty
+(python3's), with the keys a user would type. Long-running commands are
+ended by a signal at a set point. The `nativeWithRoot` cases compare too,
+from a package laid out as npm installs it. The `native()` cases check the
+binary's own answers (above) and prove nothing about parity.
 
 The suites run against the binary just built, in rustify's parity job:
 rust-npm-release.yml on every pull request that touches rs/, ts/ or the
@@ -195,21 +170,26 @@ linux-x64, darwin-arm64 and win32-x64 (`parity-platforms`; 75 minutes
 allowed). Each system also runs the clock cases without TZ in its own zone,
 the runner put in nine zones in turn (tests/parity/system-zone.test.ts):
 `/etc/localtime` relinked on Linux and macOS (and removed, on Linux),
-`tzutil` on Windows. At `5ba582c` (run 49065593414, the tree `7623e19`
-merged) 3,274 cases passed on
-Linux, 3,229 on macOS and 3,112 on Windows, none failed. The lists differ
+`tzutil` on Windows. At `7ecd47f`, the head of PR #172 (run
+50505334094), 3,547 cases passed on Linux, 3,500 on macOS and 3,339 on
+Windows, none failed; each of PRs #162 to #171 had passed its own parity
+run on the three systems before. The lists differ
 by the cases only some systems can run. Linux runs the browser imports from
 Linux's cookie stores (the `peanuts` key, secret-tool, the snap and flatpak
 profiles); macOS the Keychain cases. Windows skips, each with its reason,
 the cases ended by a signal (the harness cannot send a console program
 one), on a terminal (no pty), with a POSIX shell script standing in for a
-tool, or with an argument past its 32,767-character command line, and
-checks the cases it hands back reach the JavaScript (`handback: { win32 }`).
-The Rust unit tests run on Linux, macOS and Windows; on Linux and macOS one
-of them asks bun for every zone's local time at every moment the binary may
-print one (598 zones, 22 million local times), and on Windows another
-compares the machine's zone and its clock with bun's under six pairs of a
-Windows zone and a home region (tzutil, Set-WinHomeLocation).
+tool, or with an argument past its 32,767-character command line. The Rust
+unit tests run on Linux, macOS and Windows; on Linux and macOS one of them
+asks bun for every zone's local time at every moment the binary may print
+one (598 zones, 22 million local times), and on Windows another compares
+the machine's zone and its clock with bun's under six pairs of a Windows
+zone and a home region (tzutil, Set-WinHomeLocation). Corpora recorded from
+bun hold the Rust to bun where the inputs can be generated: bun's `.env`
+loading (tests/parity/dotenv.json), `--at` (post-at.json), YAML read and
+written (settings-yaml.json, yaml-stringify.json), the write text, the
+redaction, the ask model, `path.win32`, and 1,819 yargs help pages
+(rs/src/cli_help_corpus.json).
 
 ## bun: the pin and the tables recorded from it
 
@@ -220,8 +200,7 @@ that bun, and bun's answers change between releases: Bun.YAML 1.4.5 writes
 comma. Moving to a newer bun therefore means re-recording the corpora
 (tests/parity/settings-yaml.json, yaml-stringify.json, write-text.json,
 redact.json, ask-model.json) and the tables below, together. Users' own bun
-is not pinned. A hand-back runs whatever bun they have, as `slack` always
-did.
+no longer matters: the binary runs without it.
 
 Where only bun knows the answer, the binary answers from tables that
 generators record from bun: rs/tz.gen.mjs (the name Intl gives the local
@@ -236,8 +215,10 @@ a build carries its own system's tables. The Linux tables are checked by the
 parity suite on Linux. `.github/workflows/bun-tables.yml` runs on a Mac
 whenever `.bun-version`, a generator or a table changes: it checks the
 committed macOS tables against that bun and uploads freshly written ones as
-the artifact `bun-tables-macos`. A zone or character the tables do not hold
-is handed back.
+the artifact `bun-tables-macos`. Where bun's zone data and the binary's
+disagree, the binary answers from its own (see above). rs/icase.gen.mjs
+records the case groups bun's RegExp folds by (`stream -i`), and its
+`--check` runs in the parity suite.
 
 ## TypeScript bugs the port copied
 
@@ -349,39 +330,41 @@ Windows (bun 1.4, found by the Windows parity run):
 - `await Bun.stdin.text()` ends the command there, exit 0 and nothing
   printed, whether stdin is a pipe or NUL: `slack send #general -`,
   `reply … -` and `outbox add … -` with a piped message do nothing and say
-  nothing. The binary hands these back, so they do the same.
+  nothing. The binary reads the message instead: a difference for the
+  owner to bless, not a copy.
 - `mkdirSync(".", { recursive: true })` throws EEXIST, so `stream --state
   s.json` (a state file in the working directory) and `SLACK_HUB_HOME=""`
   fail there with `EEXIST: file already exists, mkdir '.'`; `relay init`'s
   report names the folder by its whole path (`0. cd C:\…`), its test for
   `${cwd}/` never true with `\`.
+- `chromeUserDataDir` is `""` on Windows, so `auth cookie` and `auth login
+  chrome` never find a session there (B4). The binary copies it; its port
+  of the elevated cookie helper (rs/src/browser/win.rs) waits for the fix.
 
 Found, but not copied:
 
 - The middleware's "No profiles configured → login wizard" branch is dead
-  code, because nothing throws that text any more (B1). The binary hands
-  it back.
-- On Windows `chromeUserDataDir` is `""`, so `auth cookie` and `auth login
-  chrome` never find a session there (B4). The binary hands these commands
-  back on Windows.
-- The bundle `dist/cli.js` starts with `// @bun`, so bun reads it as
-  Latin-1 and prints its non-ASCII text as mojibake. Nothing runs the
-  bundle (`bin` is ts/cli.ts), so users do not see it. This was found on
-  2026-11-26 and has not been checked again.
+  code, because nothing throws that text any more (B1). The binary has no
+  such branch.
+- The bundle `dist/cli.js` started with `// @bun`, so bun read it as
+  Latin-1 and printed its non-ASCII text as mojibake. Nothing ran it, and
+  since PR #172 it is no longer built.
 
 ## For the owner besides
 
-- A quiet-hours clock met after a write has gone out cannot hand back: in
-  the stretches where bun's zone data and the binary's read a zone's clock
-  differently (above), it prints the binary's reading, an hour off bun's.
-  No case meets it; the alternative is to refuse natively there.
-- Rust-only on Windows: without bun, a hand-back says `…; bun was not
-  found in PATH` and exits 1, as the command prompt's shim does (127
-  elsewhere).
-- rs/src/legacy.rs, the first Rust read, thread, news, send and dump, is
-  dead code.
-- Undecided: whether `worker/` moves to Rust, and whether the slack-term
-  rename notice, which only the JavaScript-only mirror ever shows, counts
-  as dropped.
-- The parity cases prove behaviour under bun 1.4.0. Users' own bun is not
-  pinned, and any hand-back runs it, as `slack` always did.
+- PR #172 is not merged, and its native package cannot publish until
+  rustify#119 is released to `@releases/v1` (see What ships). Publishing is
+  the owner's call.
+- The Rust-only answers above, listed in PR #172 and in the ledger, are
+  for the owner to bless or remove.
+- On a terminal, stderr is still coloured only when bun is on PATH, a copy
+  of the TypeScript, which ran under node, without colour, when bun was
+  missing. The binary could colour it whenever stderr is a terminal.
+- `tokio`, `clap` and `dotenvy` are still in Cargo.toml, though nothing in
+  `rs/src` names them.
+- Undecided: whether `worker/` moves to Rust; whether the slack-term rename
+  notice, which only the JavaScript-only mirror ever shows, counts as
+  dropped; whether a bunfig.toml or `BUN_OPTIONS`, which the binary does
+  not read, counts as dropped.
+- The parity cases prove behaviour under bun 1.4.0, the bun pinned in
+  `.bun-version`.
