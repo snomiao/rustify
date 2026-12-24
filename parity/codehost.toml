@@ -79,8 +79,9 @@
 # the end. The legacy web terminal, which no command starts, has six entries.
 # Repository tooling has no entries: the package.json scripts (cli, dev,
 # dev:server, dev:signal, build, build:lib, deploy:signal, deploy:pages, start,
-# test, typecheck), the release workflow (semantic-release publishes to npm on
-# every push to main with no build, typecheck or test step) and the deploy
+# test, typecheck), the release workflow (since 0.41: semantic-release decides
+# the version, rustify's pipeline builds the binaries for six platforms, runs
+# the parity proof, install-tests, then publishes) and the deploy
 # workflow (page and Worker to Cloudflare on every push to main), the vite
 # configs, portless.json and the three tsconfigs. What they mean for the
 # published package is in the `npm package contents` entry.
@@ -125,7 +126,8 @@
 #     src/cli/index.ts: the daemon command line (`<execPath> <argv[1]> serve
 #     ...`), the supervisor command, the Scheduled Task .cmd, pm2, oxmgr
 #     (`<execPath> node_modules/oxmgr/bin/oxmgr.js`), prebuild-install, oxmgr's
-#     installer and the self-update (`<execPath> add -g codehost@<v>`). Those
+#     installer and the background update check (`<execPath> updates.mjs
+#     check …`; the install itself is `bun|npm|pnpm …` by name). Those
 #     command lines are already stored on users' machines (oxmgr's table,
 #     ~/.codehost/daemons.json, tasks/*.cmd, pm2's dump) and keep starting bun
 #     and the TypeScript entry until each daemon is launched again; a release
@@ -167,12 +169,12 @@
 #     (commands/serve.ts:138, :151)
 #   - the daemon label splits the dir on `/` only: a Windows path becomes the
 #     whole label, `/` gives codehost-server, the hostname fallback cannot be
-#     reached (daemonize.ts:50); `expose -d` is named after the current
+#     reached (daemonize.ts:51); `expose -d` is named after the current
 #     directory, not the port (commands/expose.ts:66)
-#   - self-update accepts an npm global install but upgrades with
-#     `<bun> add -g`, and compares versions as strings (self-update.ts:34, :37, :73)
+#   - (repaired in 0.41: self-update no longer upgrades an npm install with
+#     `<bun> add -g` nor compares versions as strings; see its entry)
 #   - `list` can print the fallback daemons and then `No codehost daemons
-#     running.` (commands/list.ts:22, oxmgr.ts:180)
+#     running.` (commands/list.ts:22, oxmgr.ts:190)
 #   - an approval prompt whose client has left stays on screen, and the next
 #     line typed answers the next client in the queue (approver.ts:98, :142)
 #   - comments promise `logon resurrect` for the pm2 backend; the code only
@@ -192,7 +194,7 @@
 #     configured.`) right after installing, although README says the
 #     installer starts a server (public/install.sh:80, commands/setup.ts:71)
 #   - the Ctrl-C / SIGTERM handlers exist only once VS Code has answered
-#     (run-server.ts:87, :236), and a VS Code that exits after that goes
+#     (run-server.ts:90, :258), and a VS Code that exits after that goes
 #     unnoticed while the daemon stays in the room (vscode.ts:60)
 #   - `codehost open git@github.com:o/r` is taken for a `<user>@<machine>/`
 #     path, not a repository (commands/open.ts:75)
@@ -200,14 +202,14 @@
 #     gzip` and probably relay bodies that bun has already inflated under a
 #     `content-encoding: gzip` header (tunnel/host.ts:176, plugins/preview.ts:34)
 #   - a signal sent while the signaling socket is reconnecting either vanishes
-#     or, during CONNECTING, probably throws uncaught (signaling-client.ts:273)
-#   - README.md is behind the code: its CLI section lists five of the ten
+#     or, during CONNECTING, probably throws uncaught (signaling-client.ts:285)
+#   - README.md is behind the code: its CLI section lists six of the eleven
 #     commands, says serve defaults to the current directory and that daemon
 #     mode needs `npm i -g oxmgr`, and gives the frame limit as 16 KiB (64 KiB
 #     in src/tunnel/protocol.ts:42). docs/provisioning.md calls the
 #     .codehost/setup.sh hook future work and places setup-repo.sh in
 #     src/provision/. README's development command `serve . -t test` is
-#     refused by the token policy (README.md:118); the token it gives as an
+#     refused by the token policy (README.md:198); the token it gives as an
 #     example of what is rejected, `Str0ng-Token-99`, passes the policy and is
 #     the tests' valid token (README.md:59); it says only setup self-heals the
 #     native module that a bare bunx cannot fetch, but every command does
@@ -223,7 +225,9 @@
 # Linux and macOS: `open --print`, `init`, the token check of `serve`, `dev`
 # and `expose`, and `dev` registering with a live host daemon. Everything
 # else, and everything on Windows, is handed back to src/cli/index.ts
-# before anything is printed or changed. The entries below whose status is
+# before anything is printed or changed. (Since 2026-12-24 Windows too, and
+# beside .env files, and `open` without --print on Linux and macOS: see the
+# paragraph of that date below.) The entries below whose status is
 # not `missing` were set by that port; the hand-back situations it found are
 # grouped at the end. A `verified` below holds for Linux and macOS, the two
 # systems on which the parity job compares the binary's own answers; on
@@ -335,8 +339,54 @@
 # one failure was the test's own (a PATH without git held a bun that only
 # Git Bash could start).
 #
+# Reconciled 2026-12-13 from cfba919 to 669671e (v0.41.2), read in a clean
+# read-only checkout; nothing was run but git, grep and the audit. Read: the
+# diffs of every changed TypeScript file (src/cli/index.ts, commands/upgrade.ts,
+# self-update.ts and its test, version.ts, daemonize.ts, oxmgr.ts,
+# run-server.ts, src/shared/signaling.ts, signaling-client.ts, version.ts and
+# its test, src/web/discovery.tsx, build.ts, vite.config.ts, worker/room.ts and
+# its test, worker/index.ts, wrangler.jsonc, package.json), updates.mjs whole,
+# and of the Rust rs/src/main.rs, update_check.rs, rs/tests/updates.rs and the
+# `upgrade` cases of rs/parity.gen.mjs. Seven entries added (`codehost
+# upgrade`, the background update check, its state file, the daemon's update
+# watch, the daemon's version in its metadata, the room refusing old daemons,
+# the page showing versions); self-update before -d rewritten; the signaling,
+# daemon-launch, log-line, npm-package and entry-point notes brought up to the
+# new code; every line number in a changed file moved. The entries on the
+# hand-back situations, Windows, `open` without --print, --help and --version
+# were left as they were except for facts the TypeScript changed. No new
+# `verified`: no test compares the binary's update check or `upgrade` with the
+# TypeScript (rs/tests/updates.rs runs the binary alone, and the parity cases
+# of `upgrade` it answers are updates.mjs refusing a --to on both sides).
+#
 
-reconciled = "cfba919"
+# 2026-12-24, the second port round (codehost PR #18, "feat(rs): load .env
+# files as bun does, answer on Windows, open the browser", on 669671e, merged
+# as b784395, released as 0.42.0):
+#   - .env: rs/src/dotenv.rs is bun 1.4's loader (src/dotenv/env_loader.rs,
+#     identical in 1.4.0 to 1.4.5) carried over; the binary puts into its own
+#     environment what bun would add, so git, the opener and the update check
+#     inherit what they inherit under the TypeScript, and takes it out again
+#     before a hand-back. compare.rs compares it with bun on ~1,400 generated
+#     sets of the eight files, every variable exactly.
+#   - Windows: the ported commands are compiled and answer there (path.win32
+#     compared with bun, git found as bun's `which` finds it, os.hostname and
+#     process.kill through the same Win32 calls). Still handed back there:
+#     drive-relative, UNC and device paths; names that end in a blank or a
+#     dot or hold a character Windows refuses; a git that is not a plain
+#     git.exe; TEMP or TMP with a `%`; a terminal or any character device as
+#     stdout or stderr when stderr would be written.
+#   - `open` without --print starts xdg-open (open on macOS) as openBrowser
+#     does, on Linux and macOS, with the runner's stand-in openers.
+#   - The update check starts once the environment is the JavaScript's.
+#   Cases: 487 (Linux 348 native, 139 back; macOS 348, 138, 1 skipped;
+#   Windows 333, 133, 21 skipped). CI of that PR: all the same on every
+#   platform (Linux 487 on pipes and on a terminal, macOS 486, Windows 466 on
+#   pipes), the hand-back check as the cases say, cargo test 47 + 4 passed on
+#   Linux and macOS (43 unit tests on Windows, where compare.rs is not built).
+#   Timing on Linux beside a .env: 19 ms native, 184 ms through bun.
+#
+reconciled = "669671e"
 
 # ═════ The program ═══════════════════════════════════════════════════════════
 
@@ -345,48 +395,48 @@ reconciled = "cfba919"
 [[feature]]
 name = "codehost (CLI entry point, run by bun)"
 status = "partial"
-ts = "src/cli/index.ts:17; package.json:12 bin"
+ts = "src/cli/index.ts:30; package.json:12 bin"
 rs = "rs/src/main.rs; rs/src/js_fallback.rs; rs/src/runtime.rs"
-note = "The bin `codehost` is ./src/cli/index.ts itself, a TypeScript file starting with `#!/usr/bin/env bun`: no build step, bun must be on PATH, node cannot run it. yargs with the script name fixed to `codehost` and the usage line `codehost <command> [options]` registers setup, init, serve, dev, expose, open, list, stop, update and the hidden __supervise, in that order. Its first import repairs TEMP/TMP; its imports then load the native WebRTC addon before any argument is parsed (see the header), for every command. Bun-only APIs are used throughout (Bun.which, Bun.spawn, Bun.sleep, Bun.listen, Bun.write, Bun.CryptoHasher, import.meta.dir). Port: package.json's `rustify` block (mode hybrid, both bins on the one cargo bin, rootEnv CODEHOST_PACKAGE_ROOT) makes the Rust binary the installed command. On Linux and macOS, the systems on which the parity job compares it, it answers natively `open --print`, `init`, the token check of serve, dev and expose, and dev's registration with a live host daemon; it hands every other invocation, and every invocation on Windows, to src/cli/index.ts, before printing or changing anything: on Linux and macOS started as the system starts it, `/usr/bin/env bun`, and on Windows with bun found in PATH with PATHEXT (bun.exe, or the bun.cmd that `npm i -g bun` writes), never node (js_fallback v6). A panic before that is a hand-back too (js_fallback v6 `attempt`). With RUSTIFY_HANDBACK_TRACE set it says on stderr that it handed back, which the workflow's smoke lines use to show who answered on each platform. src/cli/index.ts stays where it is. Rust-only, for the owner to bless or remove: CODEHOST_NO_NATIVE=1 hands everything back; CODEHOST_PACKAGE_ROOT tells a binary run from the platform package where the JavaScript is, and is taken out of the JavaScript's environment when it names the package, while a value of the user's own naming another directory stays (without a package, a command it does not answer prints `this command is not available in the standalone binary yet; install the npm package to use it` and exits 1); and a native init or dev whose write fails after its first change ends with `[codehost] could not write <path>: <error>. Nothing more was done; run the command again with CODEHOST_NO_NATIVE=1 for the JavaScript's own report.` and exit 1, where the TypeScript ends with bun's error report (unreachable short of a full disk or a change under its feet). Also Rust-only: without bun on PATH the TypeScript cannot start at all (`#!/usr/bin/env bun`: env's `No such file or directory`, exit 127), while the binary still answers its native commands. The others end as the TypeScript does on Linux and macOS, in env's report with exit 127 (since helper v6; v5 printed `cannot run …: it needs bun, which could not be started (…)`); on Windows the binary prints `cannot run <package>\\src\\cli\\index.ts: its #! line names bun; bun was not found in PATH. See https://bun.sh` and exits 1, where npm's codehost.cmd lets cmd.exe say `'\"bun\"' is not recognized as an internal or external command, operable program or batch file.` and also exits 1 (see the header). What the binary checks before answering: the `hand-back:` entries."
+note = "The bin `codehost` is ./src/cli/index.ts itself, a TypeScript file starting with `#!/usr/bin/env bun`: no build step, bun must be on PATH, node cannot run it. yargs with the script name fixed to `codehost` and the usage line `codehost <command> [options]` registers setup, init, serve, dev, expose, open, list, stop, update, upgrade (since 0.41) and the hidden __supervise, in that order. Its first import repairs TEMP/TMP; its imports then load the native WebRTC addon before any argument is parsed (see the header), for every command. Then, before yargs and for every invocation but `upgrade`, --help, --version and usage errors included, it calls updates.mjs's onStart (see `background update check`). Bun-only APIs are used throughout (Bun.which, Bun.spawn, Bun.sleep, Bun.listen, Bun.write, Bun.CryptoHasher, import.meta.dir). Port: package.json's `rustify` block (mode hybrid, both bins on the one cargo bin, rootEnv CODEHOST_PACKAGE_ROOT) makes the Rust binary the installed command. On Linux, macOS and Windows, the systems on which the parity job compares it, it answers natively `open --print`, `init`, the token check of serve, dev and expose, and dev's registration with a live host daemon, on Linux and macOS also `open` starting the browser, and runs updates.mjs itself for a plain `upgrade` (see that entry); once it knows it can answer, with the .env files applied, it makes the update check's own decision (see `background update check`); it hands every other invocation to src/cli/index.ts, before printing or changing anything: on Linux and macOS started as the system starts it, `/usr/bin/env bun`, and on Windows with bun found in PATH with PATHEXT (bun.exe, or the bun.cmd that `npm i -g bun` writes), never node (js_fallback v6). A panic before that is a hand-back too (js_fallback v6 `attempt`). With RUSTIFY_HANDBACK_TRACE set it says on stderr that it handed back, which the workflow's smoke lines use to show who answered on each platform. src/cli/index.ts stays where it is. Rust-only, for the owner to bless or remove: CODEHOST_NO_NATIVE=1 hands everything back; CODEHOST_PACKAGE_ROOT tells a binary run from the platform package where the JavaScript is, and is taken out of the JavaScript's environment when it names the package, while a value of the user's own naming another directory stays (without a package, a command it does not answer prints `this command is not available in the standalone binary yet; install the npm package to use it` and exits 1); and a native init or dev whose write fails after its first change ends with `[codehost] could not write <path>: <error>. Nothing more was done; run the command again with CODEHOST_NO_NATIVE=1 for the JavaScript's own report.` and exit 1, where the TypeScript ends with bun's error report (unreachable short of a full disk or a change under its feet). Also Rust-only: without bun on PATH the TypeScript cannot start at all (`#!/usr/bin/env bun`: env's `No such file or directory`, exit 127), while the binary still answers its native commands. The others end as the TypeScript does on Linux and macOS, in env's report with exit 127 (since helper v6; v5 printed `cannot run …: it needs bun, which could not be started (…)`); on Windows the binary prints `cannot run <package>\\src\\cli\\index.ts: its #! line names bun; bun was not found in PATH. See https://bun.sh` and exits 1, where npm's codehost.cmd lets cmd.exe say `'\"bun\"' is not recognized as an internal or external command, operable program or batch file.` and also exits 1 (see the header). What the binary checks before answering: the `hand-back:` entries."
 
 [[feature]]
 name = "ch (second command name)"
 status = "partial"
 ts = "package.json:13"
 rs = "rs/src/main.rs"
-note = "A second bin name for the same ./src/cli/index.ts. Help and usage still say `codehost`, because the script name is fixed. Port: rustify.bins maps `ch` to the same cargo bin, which behaves the same under either name (nothing it prints names the command). The parity cases run it as `codehost`; one smoke line of the workflow runs `ch open --print …` after installing on every platform, marked `[native:linux,darwin] [handback:win32]`, so that CI shows the binary answered it under that name on Linux and macOS and handed it back on Windows (these markers have not run in CI yet: the change is not pushed)."
+note = "A second bin name for the same ./src/cli/index.ts. Help and usage still say `codehost`, because the script name is fixed. Port: rustify.bins maps `ch` to the same cargo bin, which behaves the same under either name (nothing it prints names the command). The parity cases run it as `codehost`; one smoke line of the workflow runs `ch open --print …` after installing on every platform, marked `[native]` (since 2026-12-24; before, `[native:linux,darwin] [handback:win32]`), so that CI shows the binary answered it under that name on every platform. The line is in rust-npm-release.yml's smoke test and release.yaml's verify on main since 0.41; no run of it was seen here."
 
 [[feature]]
 name = "no command, unknown command, unknown option, missing required option (exit 1)"
 status = "missing"
-ts = "src/cli/index.ts:30 demandCommand; src/cli/index.ts:31 strict"
+ts = "src/cli/index.ts:44 demandCommand; src/cli/index.ts:45 strict"
 note = "A bare `codehost` (`Specify a command, e.g. `codehost serve``), an unknown command or option, a missing required option (`Missing required argument: token`) or a value outside --approve's choices makes yargs print the help and the message on stderr and exit 1. yargs translates its own messages (`Missing required argument`, `Unknown argument`, `Invalid values`) by the locale (see --help), not codehost's demandCommand text. An error thrown inside a command's handler has its own entry. A failed native load is not one of them: it happens while the modules load, before yargs exists, and bun reports it without help (see `node-datachannel native module self-heal`). The wording and layout are yargs 17's; not verified by running."
 
 [[feature]]
 name = "error thrown inside a command: the command's help, a blank line, the error with its stack (exit 1)"
 status = "missing"
-ts = "src/cli/index.ts:35; src/cli/vscode.ts:84; src/cli/vscode.ts:99; src/cli/vscode-install.ts:47"
+ts = "src/cli/index.ts:49; src/cli/vscode.ts:84; src/cli/vscode.ts:99; src/cli/vscode-install.ts:47"
 note = "Every handler is async. When its promise rejects, yargs 17.7.2 (read in bun's cache: build/lib/command.js:214-222, build/lib/usage.js:27-71) writes the failing command's full help to stderr, an empty line, then console.error of the Error object, which bun prints with its stack, and exits 1. Reached by: VS Code not ready in time or exited before it was ready, CODEHOST_CODE_BIN naming a missing file, no VS Code manifest and nothing cached, a failed archive download or checksum, a served directory that does not exist (see serve and dev), and `update` when its download fails. Under a daemon this help text lands in the log at every failed start, and the exit 1 is what oxmgr's on-failure, pm2 and the supervisor restart on. Read, not run."
 
 [[feature]]
 name = "--help / -h (help language: LC_ALL, LC_MESSAGES, LANG, LANGUAGE)"
 status = "missing"
-ts = "src/cli/index.ts:32; src/cli/index.ts:17"
+ts = "src/cli/index.ts:46; src/cli/index.ts:30"
 note = "yargs-generated help, global and per command (`codehost serve --help`): each command's describe line, positionals, options, defaults, choices and the `ls` alias; `__supervise` is hidden. Exit 0. yargs translates its built-in headings and its own error messages into the language of the first of LC_ALL, LC_MESSAGES, LANG and LANGUAGE that is set, cut at the first `.` or `:`, default en_US (yargs-factory.js:1072-1080 in bun's cache), so the TypeScript's own output differs between machines and environments. Candidate to stay JavaScript."
 
 [[feature]]
 name = "--version"
 status = "missing"
-ts = "src/cli/index.ts:34"
-note = "Prints the version yargs finds, exit 0. yargs 17.7.2 does not look in codehost's own directory: it starts from the directory above the last `node_modules` in its own path (lib/platform-shims/esm.mjs:24) and reads the first package.json found walking up from there, printing `unknown` when that has no version (yargs-factory.js:1082-1117; both read in bun's cache). That is codehost's package.json (0.40.0 at this commit) in a development checkout and wherever yargs sits in codehost's own node_modules. After `bun add -g codehost` with yargs 17 hoisted to ~/.bun/install/global/node_modules it is ~/.bun/install/global/package.json, which has no version, so it would print `unknown`, and probably likewise under bunx; on the reading machine another global package hoists yargs 18, so codehost's yargs 17 is nested and the version comes out right. Read, not run. A release stamps package.json (semantic-release), so a compiled-in version has to be kept equal to it, and exact parity would include the `unknown`."
+ts = "src/cli/index.ts:48"
+note = "Prints the version yargs finds, exit 0. yargs 17.7.2 does not look in codehost's own directory: it starts from the directory above the last `node_modules` in its own path (lib/platform-shims/esm.mjs:24) and reads the first package.json found walking up from there, printing `unknown` when that has no version (yargs-factory.js:1082-1117; both read in bun's cache). That is codehost's package.json (0.41.2 at 669671e) in a development checkout and wherever yargs sits in codehost's own node_modules. After `bun add -g codehost` with yargs 17 hoisted to ~/.bun/install/global/node_modules it is ~/.bun/install/global/package.json, which has no version, so it would print `unknown`, and probably likewise under bunx; on the reading machine another global package hoists yargs 18, so codehost's yargs 17 is nested and the version comes out right. Read, not run. A release stamps package.json (semantic-release), so a compiled-in version has to be kept equal to it, and exact parity would include the `unknown`."
 
 [[feature]]
 name = "option syntax accepted on every command (yargs parsing rules)"
 status = "partial"
-ts = "src/cli/index.ts:17; src/cli/daemonize.ts:86"
+ts = "src/cli/index.ts:30; src/cli/daemonize.ts:90"
 rs = "rs/src/args.rs"
 proof = "rs/parity.json (the cases named after their command line, and those marked handback \"yargs's to answer\"); rs/src/compare.rs (20,000 generated command lines parsed by the yargs chain of src/cli/index.ts with recording handlers: every one the binary takes, yargs takes alike)"
-note = "yargs 17 parses `--flag value` and `--flag=value`, the short forms -t, -d, -f, -h, `--no-daemon`, camel-case spellings (`--newToken`), a repeatable and greedy `--allow` (it takes the bare words that follow it, a positional dir included), and `--port` as a number. A value that starts with `-` has to be given with `=`, which is why the daemon command line always uses `--flag=value`. Port: the binary answers only `--name value`, `--name=value` and `-x value` for an option with a value, a bare `--flag`/`-x` for a flag, each option once, positionals up to the command's count, the command as the first word; for the options of open (-t/--token, --anon, --page, --print), init (-f/--force), serve (-t, --name, --signal, --port as digits, --approve auto|confirm), dev (the same plus --standalone) and expose (a port of digits, -t, --name, --signal). Everything else goes back: `--flag=…`, `--no-flag`, `-xvalue`, `-x=value`, grouped flags, a separate value or an inline value starting with `-`, `--`, a repeated option, an unknown option or command, -d/--daemon, --allow, and any word `help`, `true` or `false` (yargs prints help for a last word `help`; it takes `true`/`false` as the value of a flag before them, so `open --print false` opens the browser). Compared: the accepted spellings against the TypeScript in the cases of open, init, serve, dev and expose; the rejected ones by the hand-back check."
+note = "yargs 17 parses `--flag value` and `--flag=value`, the short forms -t, -d, -f, -h, `--no-daemon`, camel-case spellings (`--newToken`), a repeatable and greedy `--allow` (it takes the bare words that follow it, a positional dir included), and `--port` as a number. A value that starts with `-` has to be given with `=`, which is why the daemon command line always uses `--flag=value`. Port: the binary answers only `--name value`, `--name=value` and `-x value` for an option with a value, a bare `--flag`/`-x` for a flag, each option once, positionals up to the command's count, the command as the first word; for the options of open (-t/--token, --anon, --page, --print), init (-f/--force), serve (-t, --name, --signal, --port as digits, --approve auto|confirm), dev (the same plus --standalone) and expose (a port of digits, -t, --name, --signal); and for upgrade, `--check`, `--to <v>` (a value not starting with `-`) and `--to=<v>`, each once (rs/src/main.rs:178 plain_upgrade). Everything else goes back: `--flag=…`, `--no-flag`, `-xvalue`, `-x=value`, grouped flags, a separate value or an inline value starting with `-`, `--`, a repeated option, an unknown option or command, -d/--daemon, --allow, and any word `help`, `true` or `false` (yargs prints help for a last word `help`; it takes `true`/`false` as the value of a flag before them, so `open --print false` opens the browser). Compared: the accepted spellings against the TypeScript in the cases of open, init, serve, dev and expose; the rejected ones by the hand-back check."
 
 
 # ───────────── Commands ─────────────
@@ -414,7 +464,7 @@ status = "verified"
 ts = "src/shared/token.ts:42 validateToken; src/shared/token.ts:16 TOKEN_REQUIREMENTS; src/cli/commands/serve.ts:124"
 rs = "rs/src/token.rs; rs/src/js.rs; rs/src/commands/server.rs"
 proof = "rs/parity.json (cases `serve -t …`, `dev -t …`, `expose 8080 -t …` and the other bad-token cases; `verify: serve -t … (accepted)`, two tokens the policy accepts, handed back); rs/src/compare.rs (validateToken on 4,000 generated tokens and 48 around the 256-unit limit, every verdict reached)"
-note = "serve, dev, expose and `setup -t` trim the token and reject it unless it is 12 to 256 characters (JavaScript string length), has no whitespace (JavaScript's \\s), mixes at least 3 of lowercase, uppercase, digits and other characters, and is not one of changeme1234, password1234, codehost1234, letmein12345 ignoring case. On rejection two stderr lines and exit 1: `[codehost] <reason>` and `[codehost] room token requires: at least 12 characters, no spaces, mixing at least 3 of: lowercase, uppercase, digits, symbols`. The reasons: `token must be at least 12 characters`, `token must be at most 256 characters`, `token must not contain whitespace`, `token must mix at least 3 of: lowercase, uppercase, digits, symbols`, `token is too common; choose a unique secret` (reachable only through a case variant such as Changeme1234, since the listed strings have two character classes). The page and the Worker enforce the same function; `open` does not validate. No test file. Port: native for serve, dev and expose on Linux and macOS: length in UTF-16 units, JavaScript's trim and \\s (U+FEFF and U+3000 count, U+0085 does not), ASCII classes with anything else a symbol, the weak list for ASCII tokens only (no other string lowers to one of them). A token the policy accepts goes back (the server is not ported), except dev with a live host daemon. Handed back: `setup -t`; console.error in red (a terminal, FORCE_COLOR); and the spellings under `option syntax`."
+note = "serve, dev, expose and `setup -t` trim the token and reject it unless it is 12 to 256 characters (JavaScript string length), has no whitespace (JavaScript's \\s), mixes at least 3 of lowercase, uppercase, digits and other characters, and is not one of changeme1234, password1234, codehost1234, letmein12345 ignoring case. On rejection two stderr lines and exit 1: `[codehost] <reason>` and `[codehost] room token requires: at least 12 characters, no spaces, mixing at least 3 of: lowercase, uppercase, digits, symbols`. The reasons: `token must be at least 12 characters`, `token must be at most 256 characters`, `token must not contain whitespace`, `token must mix at least 3 of: lowercase, uppercase, digits, symbols`, `token is too common; choose a unique secret` (reachable only through a case variant such as Changeme1234, since the listed strings have two character classes). The page and the Worker enforce the same function; `open` does not validate. No test file. Port: native for serve, dev and expose on Linux, macOS and Windows: length in UTF-16 units, JavaScript's trim and \\s (U+FEFF and U+3000 count, U+0085 does not), ASCII classes with anything else a symbol, the weak list for ASCII tokens only (no other string lowers to one of them). A token the policy accepts goes back (the server is not ported), except dev with a live host daemon. Handed back: `setup -t`; console.error in red (a terminal, FORCE_COLOR); and the spellings under `option syntax`."
 
 [[feature]]
 name = "setup: GitHub auth readiness report"
@@ -428,7 +478,7 @@ status = "verified"
 ts = "src/cli/commands/init.ts:10; src/cli/init.ts:98 scaffoldCodehost"
 rs = "rs/src/commands/init.rs; rs/src/templates/config.yaml; rs/src/templates/setup.sh; rs/src/templates/setup.ps1"
 proof = "rs/parity.json (cases `init …`: the files left behind, names, modes and contents, are compared)"
-note = "Writes <dir>/.codehost/config.yaml, setup.sh (mode 0755) and setup.ps1; dir defaults to `.`. Existing files are kept unless -f/--force. Prints `scaffolded:` with the written paths and `edit .codehost/setup.sh, then run: codehost serve <dir>`, or `.codehost/ already set up in <dir> (use --force to overwrite)` when nothing was written. Exit 0. init.test.ts: three files, valid YAML with the default layout, shell variables kept literal, a second run writes nothing. Port: native on Linux and macOS (handed back on Windows); the three texts are the TypeScript constants as bun evaluates them (rs/src/templates/ was written from them); dir resolved as path.resolve does (by the text, links not followed); a new file 0666 less the umask, setup.sh then 0755, an overwritten file keeps its mode. Everything that could fail is found before the first change, and goes back: .codehost or a component of the path being a file or a dangling link, a link among the three files, something other than a writable regular file where --force would overwrite, a directory that cannot be written into, an empty dir argument, and the spellings under `option syntax`."
+note = "Writes <dir>/.codehost/config.yaml, setup.sh (mode 0755) and setup.ps1; dir defaults to `.`. Existing files are kept unless -f/--force. Prints `scaffolded:` with the written paths and `edit .codehost/setup.sh, then run: codehost serve <dir>`, or `.codehost/ already set up in <dir> (use --force to overwrite)` when nothing was written. Exit 0. init.test.ts: three files, valid YAML with the default layout, shell variables kept literal, a second run writes nothing. Port: native on Linux, macOS and Windows (there path.win32's resolve, compared with bun, and names Windows would change or refuse hand back); the three texts are the TypeScript constants as bun evaluates them (rs/src/templates/ was written from them); dir resolved as path.resolve does (by the text, links not followed); a new file 0666 less the umask, setup.sh then 0755, an overwritten file keeps its mode. Everything that could fail is found before the first change, and goes back: .codehost or a component of the path being a file or a dangling link, a link among the three files, something other than a writable regular file where --force would overwrite, a directory that cannot be written into, an empty dir argument, and the spellings under `option syntax`."
 
 [[feature]]
 name = "codehost serve [dir]"
@@ -464,7 +514,7 @@ status = "verified"
 ts = "src/cli/commands/dev.ts:98; src/cli/registry.ts:48 liveDaemon; src/cli/registry.ts:60 registerWorkspace"
 rs = "rs/src/commands/server.rs"
 proof = "rs/parity.json (cases `dev registers …`, `dev with the daemon's own token`, `dev with a daemon serving an odd root`: output, workspaces.json and the git commands compared; the daemon.json of these cases names the parity runner's own pid, which is alive)"
-note = "When ~/.codehost/daemon.json names a live serve, dev (with -d too) only appends its dir to workspaces.json and prints `host daemon already serving \"<root>\" (pid N)`, `registered <dir> with it — no second daemon needed`, `open: https://codehost.dev<deep link>#t=<the daemon's token>`, a note when that token differs from -t, and `(use --standalone to force an own daemon instead)`; exit 0. The link's host is always codehost.dev here and its token is the daemon's, read from daemon.json. Apart from the native-addon load that every command does at startup (see the header), which may download, it makes no network request. Port: native on Linux and macOS without -d, when daemon.json is a JSON object whose pid is a plain positive integer of a process that answers signal 0 and whose root and token are non-empty strings, and workspaces.json is absent or an array of objects of exactly `path` (a string) and `addedAt` (a plain integer up to 2^53-1). The file is rewritten as JSON.stringify(all, null, 2) does, keys in their order, or left alone when the directory is registered already; a directory with a backslash in its name has it turned into `/` in the link, as toPosixPath does. Handed back: -d, any other shape of either file, a pid that is not alive (dev would serve), a hostname that is not UTF-8, git output over 1 MiB (see `hand-back: git output over 1 MiB`), and the `hand-back:` situations. The `addedAt` of the entry being added is the one value normalised in the cases."
+note = "When ~/.codehost/daemon.json names a live serve, dev (with -d too) only appends its dir to workspaces.json and prints `host daemon already serving \"<root>\" (pid N)`, `registered <dir> with it — no second daemon needed`, `open: https://codehost.dev<deep link>#t=<the daemon's token>`, a note when that token differs from -t, and `(use --standalone to force an own daemon instead)`; exit 0. The link's host is always codehost.dev here and its token is the daemon's, read from daemon.json. Apart from the native-addon load that every command does at startup (see the header), which may download, it makes no network request. Port: native on Linux, macOS and Windows (os.hostname through GetHostNameW, process.kill(pid, 0) through OpenProcess as libuv does) without -d, when daemon.json is a JSON object whose pid is a plain positive integer of a process that answers signal 0 and whose root and token are non-empty strings, and workspaces.json is absent or an array of objects of exactly `path` (a string) and `addedAt` (a plain integer up to 2^53-1). The file is rewritten as JSON.stringify(all, null, 2) does, keys in their order, or left alone when the directory is registered already; a directory with a backslash in its name has it turned into `/` in the link, as toPosixPath does. Handed back: -d, any other shape of either file, a pid that is not alive (dev would serve), a hostname that is not UTF-8, git output over 1 MiB (see `hand-back: git output over 1 MiB`), and the `hand-back:` situations. The `addedAt` of the entry being added is the one value normalised in the cases."
 
 [[feature]]
 name = "codehost expose <port>"
@@ -476,11 +526,11 @@ note = "Tunnels an existing local HTTP/WebSocket server, reachable at codehost.d
 
 [[feature]]
 name = "codehost open [target]"
-status = "partial"
+status = "verified"
 ts = "src/cli/commands/open.ts:16; src/cli/commands/open.ts:57 buildUrl; src/cli/commands/open.ts:72 pathFromTarget"
 rs = "rs/src/commands/open.rs"
-proof = "rs/parity.json (cases `open …`)"
-note = "Builds a codehost URL, prints `[codehost] <url>` and opens the default browser unless --print. The target may be a full URL that is not a repository (opened as it is, without a token), an existing deep-link path (gh/, git/, host/, dev/ or `<user>@<machine>/…`), a git URL with a scheme or an scp-style remote without a user (`github.com:o/r`), `owner/repo[/tree/branch]` (github.com), or anything else (it becomes `/dev/<target>`). The deep-link test comes first and takes anything with an `@` before its first `/`, so the usual remote `git@github.com:o/r.git` is opened as the path `/git@github.com:o/r.git`, not as a repository link (checked by evaluating both patterns; a parity case shows it). With no target it uses the git repository of the current directory, or the home page with `no git repo found here; opening the codehost home page` on stderr. Options: -t/--token (default the saved token), --anon, --page (default https://codehost.dev, trailing slashes removed), --print. The token is appended as `#t=<url-encoded token>`. Needs no daemon. Apart from the native-addon load that every command does at startup (see the header), which may download, it makes no network request; it reads ~/.codehost/config.json and asks git about the current directory. Port: with --print it is native and verified (see `open --print`); without --print, the default, it opens the browser and goes back to the JavaScript, so a plain `codehost open` is no faster yet."
+proof = "rs/parity.json (cases `open …`, and `open …, starting the opener` without --print)"
+note = "Builds a codehost URL, prints `[codehost] <url>` and opens the default browser unless --print. The target may be a full URL that is not a repository (opened as it is, without a token), an existing deep-link path (gh/, git/, host/, dev/ or `<user>@<machine>/…`), a git URL with a scheme or an scp-style remote without a user (`github.com:o/r`), `owner/repo[/tree/branch]` (github.com), or anything else (it becomes `/dev/<target>`). The deep-link test comes first and takes anything with an `@` before its first `/`, so the usual remote `git@github.com:o/r.git` is opened as the path `/git@github.com:o/r.git`, not as a repository link (checked by evaluating both patterns; a parity case shows it). With no target it uses the git repository of the current directory, or the home page with `no git repo found here; opening the codehost home page` on stderr. Options: -t/--token (default the saved token), --anon, --page (default https://codehost.dev, trailing slashes removed), --print. The token is appended as `#t=<url-encoded token>`. Needs no daemon. Apart from the native-addon load that every command does at startup (see the header), which may download, it makes no network request; it reads ~/.codehost/config.json and asks git about the current directory. Port: with --print it is native and verified (see `open --print`); without --print, the default, the binary also starts the opener as openBrowser does: `xdg-open` (`open` on macOS) found on PATH as bun finds a program (the first executable regular file of that name, one that starts with `#!` or an ELF or Mach-O header), with the URL as its one argument, in a session of its own, input and output on /dev/null, not waited for; it starts it before printing the URL, and hands back when there is no such program or it cannot be started (bun then prints the URL and dies of an uncaught `Executable not found in $PATH` or spawn error, exit 1). Compared on Linux and macOS with rs/parity/run.sh's stand-in openers, which log what they were asked (cases `open …, starting the opener`; `open with no opener on PATH` goes back). On Windows (`cmd /c start \"\" <url>`) it goes back. The opener inherits the environment with the .env files applied, as under bun; the URL, which may hold the token, goes to the opener as in the TypeScript and nowhere else."
 
 [[feature]]
 name = "codehost list (alias ls)"
@@ -501,6 +551,13 @@ ts = "src/cli/commands/update.ts:4"
 note = "Forces a refresh of the managed VS Code CLI, ignoring the 24-hour throttle, and prints `up to date: <bin>`. It only prints a message when CODEHOST_CODE_BIN is set (`CODEHOST_CODE_BIN is set; nothing to update (<path>)`) or when any `code` is on PATH (`using system `code` on PATH; update it with your package manager.`), even a `code` that serve would reject. It does not update codehost itself."
 
 [[feature]]
+name = "codehost upgrade [--check] [--to <version>]"
+status = "missing"
+ts = "src/cli/commands/upgrade.ts:12; src/cli/self-update.ts:68 upgradeCodehost; updates.mjs:688 upgrade; src/cli/index.ts:26"
+rs = "rs/src/main.rs:162 upgrade; rs/src/main.rs:177 plain_upgrade; rs/src/update_check.rs:168 upgrade"
+note = "New in 0.41 (rustify's updates template v4, level U3). Updates codehost itself with the package manager that installed this copy, told apart by where the package lies: bun's global directory (or BUN_INSTALL_GLOBAL_DIR), a pnpm global (PNPM_HOME's shims or the global store path), npm's <prefix>/lib/node_modules with the command linked from <prefix>/bin (on Windows the .cmd shim). yargs options --check (boolean) and --to (string; given twice, the last counts); the handler passes them to updates.mjs's upgrade, whose own rules then apply: --to must match `[0-9A-Za-z][0-9A-Za-z.+-]*` (else `codehost upgrade: --to takes a version or a dist-tag, e.g. --to 1.2.3`, exit 2). It asks the registry (15-second limit, recorded in the update state file); --check prints `codehost <latest> is available (this is <v>).` and `Update: <command>` (or `Update it where it was installed (<bun|npm|pnpm|a checkout|npx|bunx|pnpm dlx|yarn|a project's dependency>).`), or `codehost <v> is the latest version.`, plus a deprecation line, exit 0, and exit 1 with `could not reach the registry; this is <v>.`. Without --check: a copy that is not a global install is left alone with three stderr lines and the bun, npm and pnpm commands (exit 1); up to date ends with `is the latest version.` (exit 0); an unwritable install gives `<dir> is not writable by you. Run: <command>` (exit 1); a background install holding the copy's lock is waited for up to five minutes; then `Running: <command>` on stderr, the package manager with inherited output, in the state directory and with only the variables updates.mjs passes, and its exit code. `upgrade` gets no background check of its own. `codehost update` is a different command (the VS Code CLI). self-update.test.ts: --help, an unknown option, an npm install, `--check` against a stand-in registry, a .env kept from npm. Port: the binary takes a plain line (`upgrade`, `--check`, `--to <v>` not starting with `-`, `--to=<v>`, each once, on a machine where `runtime::startup` would answer natively, with the .env files applied as bun applies them) and starts the package's updates.mjs itself, with node, else bun, from PATH (the TypeScript runs it inside bun), with `--current` the version compiled into the binary (stamped from the release version by the build; 0.0.0 in a build of the checkout) where the TypeScript reads package.json; without node or bun it prints its own `codehost upgrade needs node or bun on PATH. …` and exits 1. All of the work is that JavaScript, so this is `missing`. Handed back to src/cli/index.ts: --help and -h, any other spelling or option, a word after it, `--` before it, the `hand-back:` situations and CODEHOST_NO_NATIVE=1. Compared: the 13 `upgrade …` cases of rs/parity.json, of which the four the binary takes are --to values updates.mjs refuses (exit 2 before the registry; the same updates.mjs answers on both sides) and nine are handed back; rs/tests/updates.rs runs the binary alone (`upgrade --check` against a stand-in registry, --help and -h handed back with nothing installed), not against the TypeScript."
+
+[[feature]]
 name = "codehost __supervise --name=<daemon> (hidden supervisor loop)"
 status = "missing"
 ts = "src/cli/commands/supervise.ts:12; src/cli/fallback-daemon.ts:187 runSupervisor"
@@ -518,7 +575,7 @@ note = "On serve, dev, expose and setup. Chooses the signaling WebSocket base UR
 name = "connect URL announcement and browser opening (#t=<token>)"
 status = "missing"
 ts = "src/cli/open-url.ts:40 announceConnect; src/cli/open-url.ts:13 connectUrl; src/cli/open-url.ts:18 openBrowser"
-note = "Prints `[codehost] connect: https://codehost.dev/#t=<encodeURIComponent(token)>`; the token is in the fragment so that it never reaches a server. Only when stdout is a terminal it also prints `opening your browser…` and opens the URL detached (`cmd /c start \"\" <url>` on Windows, `open` on macOS, `xdg-open` elsewhere), so a daemon restart opens nothing. Used by serve, dev and setup, not by expose. The page reads the fragment, joins that room and connects by itself when the room has one server."
+note = "Prints `[codehost] connect: https://codehost.dev/#t=<encodeURIComponent(token)>`; the token is in the fragment so that it never reaches a server. Only when stdout is a terminal it also prints `opening your browser…` and opens the URL detached (`cmd /c start \"\" <url>` on Windows, `open` on macOS, `xdg-open` elsewhere), so a daemon restart opens nothing. Used by serve, dev and setup, not by expose (`codehost open` calls openBrowser alone: see that entry). The page reads the fragment, joins that room and connects by itself when the room has one server."
 
 [[feature]]
 name = "deep-link paths printed by dev and open"
@@ -539,8 +596,30 @@ note = "Accepts a scheme, a `user@` prefix, scp-style `host:owner/repo`, a trail
 [[feature]]
 name = "startup and connection log lines ([codehost] and [rtc] prefixes)"
 status = "missing"
-ts = "src/cli/run-server.ts:83; src/cli/run-server.ts:113; src/cli/run-server.ts:118; src/cli/run-server.ts:187; src/cli/rtc-daemon.ts:154; src/cli/rtc-daemon.ts:161; src/cli/vscode.ts:52"
-note = "On stdout: `[codehost] <label>` (`serving workspace root <dir>`, `serving <dir>`, `exposing localhost:<port>`), `[codehost] room token: <token>` (in clear), `[codehost] signaling:  <url>`, `[codehost] launching: <code> serve-web …`, `[codehost] VS Code ready at <url>`, `[codehost] registered as \"<name>\" (<first 8 characters of the peer id>)`, `[codehost] disconnected from signaling (code N \"reason\", up Nms), reconnecting…` (the quoted reason is left out when empty), `[codehost] <client label> (<id8>) connected; bridging to :<port>`, `[rtc] <id8> state: <state>`, `[rtc] <id8> channel \"<label>\" open`. On stderr: `[rtc] addRemoteCandidate failed for <id8>:` and `[rtc] setRemoteDescription failed for <id8>:` with the library's error. Under a process manager these lines are the daemon's log."
+ts = "src/cli/run-server.ts:86; src/cli/run-server.ts:123; src/cli/run-server.ts:132; src/cli/run-server.ts:201; src/cli/rtc-daemon.ts:154; src/cli/rtc-daemon.ts:161; src/cli/vscode.ts:52"
+note = "On stdout: `[codehost] <label>` (`serving workspace root <dir>`, `serving <dir>`, `exposing localhost:<port>`), `[codehost] room token: <token>` (in clear), `[codehost] signaling:  <url>`, `[codehost] launching: <code> serve-web …`, `[codehost] VS Code ready at <url>`, `[codehost] registered as \"<name>\" (<first 8 characters of the peer id>)`, `[codehost] disconnected from signaling (code N \"reason\", up Nms), reconnecting…` (the quoted reason is left out when empty), `[codehost] <client label> (<id8>) connected; bridging to :<port>`, `[rtc] <id8> state: <state>`, `[rtc] <id8> channel \"<label>\" open`, and since 0.41 each line of an update notice as `[codehost] <line>` (see `update watch in a running daemon`). On stderr: `[codehost] the room refused this daemon: <reason>` (run-server.ts:124, once per distinct reason; see the refusal entry); `[rtc] addRemoteCandidate failed for <id8>:` and `[rtc] setRemoteDescription failed for <id8>:` with the library's error. Under a process manager these lines are the daemon's log."
+
+
+# ───────────── Updates of codehost itself ─────────────
+[[feature]]
+name = "background update check at most daily, auto-install and the notice on stderr (CODEHOST_UPDATES, CODEHOST_NO_SELF_UPDATE, CODEHOST_NO_UPDATE_NOTIFIER, NO_UPDATE_NOTIFIER, CI, NODE_ENV, SUDO_USER)"
+status = "partial"
+ts = "src/cli/index.ts:26; src/cli/self-update.ts:40 LEVEL; src/cli/self-update.ts:43 updatesEnv; updates.mjs:610 onStart; updates.mjs:97 level; updates.mjs:89 inCI; updates.mjs:461 check; updates.mjs:570 noticeFor; updates.mjs:592 spawnCheck; updates.mjs:137 childEnv"
+rs = "rs/src/main.rs:112 main; rs/src/main.rs:108 updates_off; rs/src/update_check.rs:79 start; rs/src/update_check.rs:105 finish; rs/src/update_check.rs:483 notice_for; rs/src/update_check.rs:527 spawn_check"
+note = "New in 0.41 (rustify's updates template v4, level U4). Every invocation except `upgrade` (as bun reads it, a leading `--` dropped), --help, --version and usage errors included, first works out the level: off in CI (CI set and not 0 or false, or CONTINUOUS_INTEGRATION, GITHUB_ACTIONS, GITLAB_CI, BUILDKITE, TF_BUILD, JENKINS_URL set), with NODE_ENV=test, with NO_UPDATE_NOTIFIER or CODEHOST_NO_UPDATE_NOTIFIER set, under sudo (SUDO_USER), with CODEHOST_NO_SELF_UPDATE=1; else CODEHOST_UPDATES=off|notify|auto (any case, trimmed), else auto. For an installed copy (inside some node_modules; a checkout never) with a readable version, when no check began in the last 24 hours (or the clock went back), it records the attempt and starts `<bun> updates.mjs check --package codehost --tool codehost --current <v> --root <dir> [--auto]` detached, silent, in the state directory, with only the variables updates.mjs lets through (the switches, HOME and the cache, PATH, npm/bun/pnpm settings, proxies, version managers; a .env's keys and tokens do not pass). That child asks the registry (npm_config_registry or NPM_CONFIG_REGISTRY) for `latest` and whether this version is deprecated, records both, and at auto installs a newer release into a global install the user can write to (bun add -g, npm install -g or pnpm add -g, 5-minute limit, under an install lock). Only when stderr is a terminal, at exit, after the command's output, it prints once per successful check: `codehost <v> is deprecated: <message>`, then `codehost <new> is installed; it runs from the next start (this is <v>).` or `codehost <latest> is available (this is <v>). Update: <command>` (or `Update: <command>` after a deprecation alone), and `(CODEHOST_UPDATES=off turns these notices off.)`; never for a copy that is not a global install. self-update.test.ts (`the CLI entry`): an installed copy checks in the background, nothing in CI or under sudo. Port: the binary makes the same decision itself once it knows it answers (the command is one it ports and `runtime::startup` would answer, the .env files applied as bun applies them), rustify updates template v4, as updates.mjs, starts the same updates.mjs check with node, else bun, from PATH (the TypeScript uses the bun that runs it), in its own process group, and prints the notice after a native answer only (`notice_for` is noticeFor line for line); a command handed back before that gets its check and notice from the JavaScript's own onStart alone; one handed back after it (a ported command that declines on what it finds) from the JavaScript, which then finds the check already begun. The binary's `--current` and the version in the notice are the version compiled in (stamped at release; 0.0.0 in a build of the checkout), the TypeScript's are package.json's. A .env in the current directory that sets CI, NODE_ENV, NO_UPDATE_NOTIFIER or a CODEHOST_* switch now switches the binary's check as it switches the TypeScript's (since 2026-12-24; before, the binary decided before it looked for a .env), and with CODEHOST_NO_NATIVE=1 only the JavaScript checks. Windows: the same, since 2026-12-24. rs/tests/updates.rs runs the binary alone against a stand-in registry (the check starts from a native command and records latest=9.9.9; nothing under CI, CODEHOST_NO_SELF_UPDATE=1, CODEHOST_UPDATES=off or SUDO_USER; no project variable reaches the check); no test compares it with the TypeScript, and no notice is compared (only a terminal shows one)."
+
+[[feature]]
+name = "update state file <cache>/codehost/update-check-<copy id>.txt (XDG_CACHE_HOME, LOCALAPPDATA)"
+status = "partial"
+ts = "updates.mjs:169 stateFile; updates.mjs:156 copyId; updates.mjs:177 readState; updates.mjs:193 writeState; updates.mjs:207 due"
+rs = "rs/src/update_check.rs:322 state_file; rs/src/update_check.rs:313 copy_id; rs/src/update_check.rs:338 read_state; rs/src/update_check.rs:354 write_state; rs/src/update_check.rs:392 due"
+note = "New in 0.41. One file per copy of codehost, the copy id being an 8-hex-digit hash of the package directory's real path (on Windows its long form): under $XDG_CACHE_HOME, else ~/.cache, on POSIX and %LOCALAPPDATA% (else <USERPROFILE>\\AppData\\Local) on Windows. key=value lines, written through a temporary file and a rename: attempted, checked, latest, deprecated, deprecatedVersion, command (the update command, empty for a copy that is not a global install), installed, failed, notified. Beside it `<file>.install-lock` while an install runs (stale after ten minutes). Read and written by every codehost run that checks, by `upgrade`, by selfUpdate and by the daemons' watch, TypeScript and binary alike. Port: the binary reads and writes the same file in the same format (its own unit tests, Rust only; rs/tests/updates.rs sees one file per copy written); not compared with the TypeScript."
+
+[[feature]]
+name = "update watch in a running daemon (daily check, notice in the daemon's log)"
+status = "missing"
+ts = "src/cli/self-update.ts:193 watchUpdates; src/cli/run-server.ts:218; updates.mjs:650 watch"
+note = "New in 0.41 (level U2). serve, dev and expose, once in the room's loop, look at the update state every hour (at start, then on an unref'd timer): when a check is due by the shared daily schedule they start the same detached `updates.mjs check [--auto]` as onStart, and each new notice, worked out for the version this process runs (once the package on disk is newer: `codehost <v> is installed; it runs from the next start (this is <old>).`), is logged once as `[codehost] <line>` per line, terminal or not. The daemon is never restarted for an update; an installed one runs from its next launch. Shutdown stops it. Off as the background check is. self-update.test.ts: installs in a child process and logs once; nothing when off. Rust: update_check.rs has `poll` for this, unused (the daemon is the JavaScript's)."
 
 
 # ═════ Machine state and identity ════════════════════════════════════════════
@@ -586,7 +665,7 @@ note = "A JSON array of `{path, addedAt}` to which `codehost dev` appends when a
 name = "TEMP/TMP repair at startup (Windows)"
 status = "missing"
 ts = "src/cli/tempenv.ts:9"
-note = "Imported first by the entry point. On Windows a TEMP or TMP that still holds a literal `%VAR%` (for example `%USERPROFILE%\\AppData\\Local\\Temp`) is expanded from the environment before any native module or child process reads it; if a variable stays unresolved or the directory cannot be created, `<home>\\AppData\\Local\\Temp` is used, and the directory is created. Nothing happens on other platforms. The code is @snomiao/daemon-kit's (read in bun's cache, not in the checkout); tempenv.test.ts covers the %VAR% expansion."
+note = "Imported first by the entry point. On Windows a TEMP or TMP that still holds a literal `%VAR%` (for example `%USERPROFILE%\\AppData\\Local\\Temp`) is expanded from the environment before any native module or child process reads it; if a variable stays unresolved or the directory cannot be created, `<home>\\AppData\\Local\\Temp` is used, and the directory is created. Nothing happens on other platforms. The code is @snomiao/daemon-kit's (read in bun's cache, not in the checkout); tempenv.test.ts covers the %VAR% expansion. Port: not ported; on Windows the binary hands back when TEMP or TMP, after the .env files, holds a `%` (cases `open with TEMP holding a %`, `open beside a .env setting TEMP with a %`)."
 
 [[feature]]
 name = "HOME / USERPROFILE and TMPDIR / TEMP / TMP (where machine state and temp files go)"
@@ -602,7 +681,7 @@ status = "verified"
 ts = "src/cli/git.ts:22 repoIdentity; src/cli/git.ts:17 isGitRepo; src/cli/git.ts:70 git; src/cli/git.ts:44 parseGitRemote; src/shared/repo.ts:158 repoKey"
 rs = "rs/src/git.rs; rs/src/repo.rs"
 proof = "rs/parity.json (cases `open in …`, `open with GIT_DIR …`, `open with no git on PATH`, `dev registers a repository …`, `verify: open in a repository whose origin URL is 600 KB`, `repair: open in a repository whose origin URL makes git print exactly 1 MiB`, `repair: open with a git whose #! names a missing interpreter first on PATH`, `repair: open with a git first on PATH that may not be executed`, `verify: open with a git script without #! first on PATH`: the git commands each side ran are compared through a logging git); rs/src/compare.rs (parseGitRemote on 10,000 generated remotes)"
-note = "Every call is `git -C <dir> …` through spawnSync, and a non-zero exit counts as empty output. So does output past spawnSync's maxBuffer, 1 MiB of standard output or of standard error (bun 1.4.0 kills the child and reports status null: never up to 1,048,576 bytes, sometimes from one byte more, always from 2 MB), so an origin URL of 9 MB reads as no remote. `rev-parse --is-inside-work-tree` must print `true`. The origin URL comes from `remote get-url origin`, falling back to `config --get remote.origin.url` (only the first applies url.<base>.insteadOf); the branch from `rev-parse --abbrev-ref HEAD`, falling back to `symbolic-ref --short HEAD`, so a repository without commits still reports its branch, while a detached HEAD prints `HEAD` and gives none. Without git on PATH every directory counts as not a repository: setup scaffolds .codehost into a real repository and starts it as a root `serve` instead of `dev`, dev advertises no repo, and open falls back to the home page. The remote becomes the repo key `<lower-cased host>/<owner>/<repo>`: https, scp-like, ssh:// with user and port, git://; `.git` removed; only the first two path segments kept, so a GitLab subgroup collapses. The key is what PeerMeta.repo, WorkspaceInfo.repo, the provisioning allowlist and deep links carry. Used by dev, open, setup and serve's registered workspaces. parseGitRemote is pinned by src/shared/repo.test.ts. Port: verified as far as open --print and dev's registration use it, on Linux and macOS (the same commands in the same order, output trimmed as JavaScript trims, up to exactly 1 MiB compared); setup and serve are handed back. git is the one bun starts: the first `git` on PATH that is a file the user may execute, started with exec. The binary looks it up the same way and starts that file. One that starts with neither `#!` nor an ELF or Mach-O header goes back: macOS's posix_spawnp runs such a script through /bin/sh, where bun fails with ENOEXEC and the TypeScript reports no repository (found when the cases first ran on a Mac). One whose `#!` names a missing interpreter reads as no git, as in bun; until this was repaired the binary let posix_spawnp pass over it for the next git on PATH, on Linux too. Handed back: a host that is not ASCII, git output that is not UTF-8 (bun would decode it with replacement characters), either stream of a git call over 1,048,576 bytes (see `hand-back: git output over 1 MiB`), a git that exists but cannot be started, a PATH with an empty or relative entry, a .env that defines a variable git would inherit (see `hand-back: bun's .env files in the current directory`), and any variable whose name or value is not UTF-8 (bun hands git U+FFFD in place of its bytes, or leaves it out; see `hand-back: variables for the runtime …`)."
+note = "Every call is `git -C <dir> …` through spawnSync, and a non-zero exit counts as empty output. So does output past spawnSync's maxBuffer, 1 MiB of standard output or of standard error (bun 1.4.0 kills the child and reports status null: never up to 1,048,576 bytes, sometimes from one byte more, always from 2 MB), so an origin URL of 9 MB reads as no remote. `rev-parse --is-inside-work-tree` must print `true`. The origin URL comes from `remote get-url origin`, falling back to `config --get remote.origin.url` (only the first applies url.<base>.insteadOf); the branch from `rev-parse --abbrev-ref HEAD`, falling back to `symbolic-ref --short HEAD`, so a repository without commits still reports its branch, while a detached HEAD prints `HEAD` and gives none. Without git on PATH every directory counts as not a repository: setup scaffolds .codehost into a real repository and starts it as a root `serve` instead of `dev`, dev advertises no repo, and open falls back to the home page. The remote becomes the repo key `<lower-cased host>/<owner>/<repo>`: https, scp-like, ssh:// with user and port, git://; `.git` removed; only the first two path segments kept, so a GitLab subgroup collapses. The key is what PeerMeta.repo, WorkspaceInfo.repo, the provisioning allowlist and deep links carry. Used by dev, open, setup and serve's registered workspaces. parseGitRemote is pinned by src/shared/repo.test.ts. Port: verified as far as open and dev's registration use it, on Linux and macOS (the same commands in the same order, output trimmed as JavaScript trims, up to exactly 1 MiB compared); setup and serve are handed back. git is the one bun starts: the first `git` on PATH that is a file the user may execute, started with exec. The binary looks it up the same way and starts that file. One that starts with neither `#!` nor an ELF or Mach-O header goes back: macOS's posix_spawnp runs such a script through /bin/sh, where bun fails with ENOEXEC and the TypeScript reports no repository (found when the cases first ran on a Mac). On Windows git is found as bun's `which` finds it (git.exe, git.cmd or git.bat in the current directory, then in each PATH directory, then git.com), and only a git.exe that starts with `MZ`, in the first directory that has any of them, is started; anything else hands back, and the commands git was asked are not compared there (the stand-in is a shell script). One whose `#!` names a missing interpreter reads as no git, as in bun; until this was repaired the binary let posix_spawnp pass over it for the next git on PATH, on Linux too. Handed back: a host that is not ASCII, git output that is not UTF-8 (bun would decode it with replacement characters), either stream of a git call over 1,048,576 bytes (see `hand-back: git output over 1 MiB`), a git that exists but cannot be started, a PATH with an empty or relative entry, a .env that defines a variable git would inherit (see `hand-back: bun's .env files in the current directory`), and any variable whose name or value is not UTF-8 (bun hands git U+FFFD in place of its bytes, or leaves it out; see `hand-back: variables for the runtime …`)."
 
 [[feature]]
 name = "?folder= path form (toPosixPath / fromPosixPath)"
@@ -642,7 +721,7 @@ status = "partial"
 ts = "src/cli/init.ts:68 SETUP_PS1"
 rs = "rs/src/templates/setup.ps1; rs/src/commands/init.rs"
 proof = "rs/parity.json (cases `init …`)"
-note = "The PowerShell counterpart: skips when `.git` exists, clones, detaches, then `git worktree add $ws $env:CODEHOST_BRANCH` (no fallback that creates the branch). On Windows the daemon prefers .codehost/setup.bat, which nothing scaffolds, then setup.ps1, then setup.sh. Port: written natively by init on Linux and macOS, byte for byte (compared); on Windows init is handed back, and the daemon's choice of script is not ported."
+note = "The PowerShell counterpart: skips when `.git` exists, clones, detaches, then `git worktree add $ws $env:CODEHOST_BRANCH` (no fallback that creates the branch). On Windows the daemon prefers .codehost/setup.bat, which nothing scaffolds, then setup.ps1, then setup.sh. Port: written natively by init, byte for byte (compared), on Windows too; the daemon's choice of script is not ported."
 
 
 # ═════ Background daemons ════════════════════════════════════════════════════
@@ -651,45 +730,45 @@ note = "The PowerShell counterpart: skips when `.git` exists, clones, detaches, 
 [[feature]]
 name = "-d / --daemon (background daemon launch; CODEHOST_NO_OXMGR)"
 status = "missing"
-ts = "src/cli/daemonize.ts:44 launchServeDaemon; src/cli/daemonize.ts:55"
-note = "Shared by `serve -d`, `dev -d`, `expose -d` and setup. Runs the self-update, derives the daemon name, then re-launches the same command in its foreground form under oxmgr (`starting daemon \"<name>\" via oxmgr`, `daemon started. View: codehost list · Stop: codehost stop <name>`). On Windows, when CODEHOST_NO_OXMGR=1, or when oxmgr is unusable (`oxmgr unavailable — falling back to a managed daemon.`) it uses the fallback manager instead (`starting daemon \"<name>\"…`, `daemon \"<name>\" started. View: … · Stop: …`). `failed to start a detached daemon.` makes the command exit 1. A daemon of the same name is replaced."
+ts = "src/cli/daemonize.ts:44 launchServeDaemon; src/cli/daemonize.ts:56"
+note = "Shared by `serve -d`, `dev -d`, `expose -d` and setup. Runs the self-update, derives the daemon name, then re-launches the same command in its foreground form under oxmgr, handing it the update switches (see `daemon start under oxmgr`) (`starting daemon \"<name>\" via oxmgr`, `daemon started. View: codehost list · Stop: codehost stop <name>`). On Windows, when CODEHOST_NO_OXMGR=1, or when oxmgr is unusable (`oxmgr unavailable — falling back to a managed daemon.`) it uses the fallback manager instead (`starting daemon \"<name>\"…`, `daemon \"<name>\" started. View: … · Stop: …`). `failed to start a detached daemon.` makes the command exit 1. A daemon of the same name is replaced."
 
 [[feature]]
 name = "environment a background daemon runs with (per backend)"
 status = "missing"
-ts = "src/cli/fallback-daemon.ts:117; src/cli/fallback-daemon.ts:211; src/cli/fallback-daemon.ts:134; src/cli/oxmgr.ts:101; src/cli/daemonize.ts:44"
-note = "No backend passes an environment of its own. The POSIX supervisor, and every server it respawns, inherit the environment of the `setup`, `serve -d`, `dev -d` or `expose -d` that started it, so variables set on that command line (CODEHOST_CODE_BIN, CODEHOST_VSCODE_READY_TIMEOUT_MS, CODEHOST_PROVISION_TIMEOUT_MS, CODEHOST_AY_PORT, the OXMGR_* pair, and the secret-named ones that feed the provision log's redaction list) last until it is launched again. A Scheduled Task runs with Task Scheduler's environment for the user, not the shell's. Under oxmgr and pm2 the managed process gets what those managers give it (not visible in this checkout; oxmgr 0.4.0's README says nothing), and after a login auto-start it is the init system's, HOME included (see HOME / USERPROFILE). So `CODEHOST_CODE_BIN=/x codehost setup` checks /x and prints `using VS Code: /x` while the daemon it starts may not see the variable and use or download another VS Code. Read, not run."
+ts = "src/cli/fallback-daemon.ts:117; src/cli/fallback-daemon.ts:211; src/cli/fallback-daemon.ts:134; src/cli/oxmgr.ts:104; src/cli/daemonize.ts:44; src/cli/daemonize.ts:63; src/cli/self-update.ts:50 updateSwitches"
+note = "No backend passes an environment of its own, except that since 0.41 oxmgr is given the update switches CODEHOST_UPDATES, CODEHOST_NO_SELF_UPDATE, CODEHOST_NO_UPDATE_NOTIFIER and NO_UPDATE_NOTIFIER, those of them set and non-empty in the launching command, as `--env=` (see `daemon start under oxmgr`); CI and SUDO_USER, which also turn updates off, are not among them. The POSIX supervisor, and every server it respawns, inherit the environment of the `setup`, `serve -d`, `dev -d` or `expose -d` that started it, so variables set on that command line (CODEHOST_CODE_BIN, CODEHOST_VSCODE_READY_TIMEOUT_MS, CODEHOST_PROVISION_TIMEOUT_MS, CODEHOST_AY_PORT, the OXMGR_* pair, and the secret-named ones that feed the provision log's redaction list) last until it is launched again. A Scheduled Task runs with Task Scheduler's environment for the user, not the shell's. Under oxmgr and pm2 the managed process gets what those managers give it (not visible in this checkout; oxmgr 0.4.0's README says nothing), and after a login auto-start it is the init system's, HOME included (see HOME / USERPROFILE). So `CODEHOST_CODE_BIN=/x codehost setup` checks /x and prints `using VS Code: /x` while the daemon it starts may not see the variable and use or download another VS Code. Read, not run."
 
 [[feature]]
 name = "daemon name codehost-<slug>"
 status = "missing"
-ts = "src/cli/oxmgr.ts:76 daemonName; src/cli/daemonize.ts:50"
+ts = "src/cli/oxmgr.ts:76 daemonName; src/cli/daemonize.ts:51"
 note = "The label is --name, else the text after the last `/` of the dir. Runs of characters outside A-Z, a-z, 0-9, `_` and `-` become `-`, leading and trailing `-` are removed, the result is lower-cased and prefixed with `codehost-`; an empty slug gives `codehost-server`. The same name is the oxmgr process, the pm2 process, the scheduled task, the registry key and the log file name, and is what list shows and stop takes. Existing daemons are found by this name, so the quirks have to be kept (see the header for the Windows path and expose cases)."
 
 [[feature]]
 name = "foreground command line rebuilt for the daemon"
 status = "missing"
-ts = "src/cli/daemonize.ts:85 buildForegroundArgv; src/cli/daemonize.ts:105 quote"
+ts = "src/cli/daemonize.ts:89 buildForegroundArgv; src/cli/daemonize.ts:109 quote"
 note = "`<runtime> <script> <serve|dev|expose> <dir or port> --token=<t> --signal=<url>`, then `--name=`, `--port=`, `--standalone` (always for dev), `--approve=` (only when not auto) and one `--allow=` per pattern; always the `=` form, so that values starting with `-` survive. For oxmgr the parts are single-quoted where they hold anything outside A-Z, a-z, 0-9 and `_/:=.-`, and joined into one shell string; the fallback stores the array. Today the first two elements are bun and the path of src/cli/index.ts, and they are stored on users' machines with the token in clear. daemonize.test.ts: the `=` form, subcommand and positional carried, dev always standalone."
 
 [[feature]]
-name = "self-update before launching a daemon (CODEHOST_NO_SELF_UPDATE)"
+name = "self-update before launching a daemon (CODEHOST_UPDATES, CODEHOST_NO_SELF_UPDATE)"
 status = "missing"
-ts = "src/cli/self-update.ts:25 selfUpdate; src/cli/self-update.ts:69 isGlobalInstall"
-note = "Every setup, `serve -d`, `dev -d` and `expose -d` first asks https://registry.npmjs.org/codehost/latest (5-second limit). If the version string differs from its own package.json's and the script lies in a recognised global install (a path containing `/.bun/install/global/node_modules/codehost/` or `/lib/node_modules/codehost/`), it runs `<runtime> add -g codehost@<latest>` (120-second limit) and prints `updating codehost <old> → <new>…` and `updated to <new>; the new daemon will run it.`, or `self-update to <new> failed; continuing on <old>.`. Every failure is non-fatal (`self-update skipped: <message>`); a development checkout and a bunx run are left alone. CODEHOST_NO_SELF_UPDATE=1 skips all of it. It relies on the process being bun and on replacing source files in place."
+ts = "src/cli/self-update.ts:105 selfUpdate; src/cli/self-update.ts:152 installSettled; src/cli/daemonize.ts:49; updates.mjs:323 findGlobalInstall; updates.mjs:461 check"
+note = "Rewritten in 0.41 (rustify's updates template v4). Every setup, `serve -d`, `dev -d` and `expose -d` first, only at level auto (the default; off with CODEHOST_UPDATES=off or notify, CODEHOST_NO_SELF_UPDATE=1, CODEHOST_NO_UPDATE_NOTIFIER or NO_UPDATE_NOTIFIER set, CI, NODE_ENV=test or SUDO_USER, as for the background check) and only for a copy that is a global install of bun, npm or pnpm (told apart by where the package lies, not by what runs it; a checkout, npx, bunx and a project's copy are not even asked about), asks the registry (npm_config_registry or NPM_CONFIG_REGISTRY, default https://registry.npmjs.org/; 5-second limit) for `latest` and records it in the update state file. When `latest` is newer by semver order than this copy's package.json version (a newer prerelease is never taken down), it prints `[codehost] updating codehost <old> → <new>: <bun add -g|npm install -g|pnpm add -g> codehost@<new>`, installs through the same check with --auto (the package manager by name from PATH, in the state directory, with only the variables updates.mjs passes, 5-minute limit, under the copy's install lock), waits up to five minutes for another process's install lock (`waiting for another codehost update to finish…` after a second), then prints `updated codehost to <v>; the new daemon runs it.`, or for pnpm, which installs beside the running copy, `installed codehost <v>; run this command again to start the daemon on it (this is <old>).`, or `could not update codehost to <v> (<why>); continuing on <old>. Update: <command>`. A directory the user cannot write gives `codehost <v> is available, but <dir> is not writable by you. Update: <command>` and nothing is run. A check that did not reach the registry ends it silently; any throw prints `self-update skipped: <message>`; nothing is fatal. self-update.test.ts covers npm and bun installs, a prerelease, up to date, the lock, a failed install, an unwritable install, a checkout, and the switches. Rust: nothing (the daemon launch is the JavaScript's)."
 
 
 # ───────────── oxmgr ─────────────
 [[feature]]
 name = "daemon start under oxmgr"
 status = "missing"
-ts = "src/cli/oxmgr.ts:88 startDaemon; src/cli/oxmgr.ts:121 oxCapture"
-note = "Through bun and oxmgr's JavaScript entry in codehost's own node_modules: `oxmgr delete <name>` (replace), then `oxmgr start '<foreground command>' --name=<name> --cwd=<dir> --restart=on-failure` with inherited output. Two seconds later it reads `oxmgr status <name>` and warns `warning: daemon \"<name>\" is not running 2s after start — check: oxmgr logs <name>` unless a line says `Status: running`; the launch still counts as started."
+ts = "src/cli/oxmgr.ts:91 startDaemon; src/cli/oxmgr.ts:131 oxCapture"
+note = "Through bun and oxmgr's JavaScript entry in codehost's own node_modules: `oxmgr delete <name>` (replace), then `oxmgr start '<foreground command>' --name=<name> --cwd=<dir> --restart=on-failure`, followed since 0.41 by one `--env=<NAME>=<value>` per update switch the launching command has set (self-update.ts:50 updateSwitches; oxmgr keeps them for restarts and login), with inherited output. Two seconds later it reads `oxmgr status <name>` and warns `warning: daemon \"<name>\" is not running 2s after start — check: oxmgr logs <name>` unless a line says `Status: running`; the launch still counts as started."
 
 [[feature]]
 name = "login auto-start through the oxmgr service"
 status = "missing"
-ts = "src/cli/oxmgr.ts:134 enableStartup"
+ts = "src/cli/oxmgr.ts:144 enableStartup"
 note = "Before the process is started, `oxmgr service --system auto status` is checked, and only if that fails `oxmgr service --system auto install` registers oxmgr with the platform's init (systemd --user or launchd), so that managed daemons return at login. Prints `login auto-start enabled (oxmgr service installed)` or a note that it could not. Never fatal, and never reinstalled: installing restarts oxmgr and kills everything it manages, other tools' processes included."
 
 [[feature]]
@@ -701,13 +780,13 @@ note = "oxmgr counts as usable when `<bun> node_modules/oxmgr/bin/oxmgr.js --ver
 [[feature]]
 name = "oxmgr table for `codehost list`, filtered to codehost-* rows"
 status = "missing"
-ts = "src/cli/oxmgr.ts:158 listDaemons; src/cli/commands/list.ts:22"
+ts = "src/cli/oxmgr.ts:168 listDaemons; src/cli/commands/list.ts:22"
 note = "Captures `oxmgr list`, keeps the border lines, the header and only the data rows whose NAME column starts with `codehost-`, and prints the result; with no such row it prints `No codehost daemons running.`. A failing list forwards oxmgr's stderr and makes `codehost list` exit 1. oxmgr is shared with other tools, which is why the rows are filtered; it has no JSON output."
 
 [[feature]]
 name = "`codehost stop` through oxmgr (stop, then delete)"
 status = "missing"
-ts = "src/cli/oxmgr.ts:189 stopDaemon; src/cli/commands/stop.ts:31"
+ts = "src/cli/oxmgr.ts:199 stopDaemon; src/cli/commands/stop.ts:31"
 note = "Off Windows, for a name that is no fallback daemon: `oxmgr stop <name>` then `oxmgr delete <name>` with inherited output. The exit code is delete's, or 1 when oxmgr is unusable. A bare label is first turned into `codehost-<slug>`."
 
 [[feature]]
@@ -795,7 +874,7 @@ note = "Polls http://127.0.0.1:<port>/vs/<peerId>/ every 300 ms without followin
 [[feature]]
 name = "VS Code server exiting after it became ready (not noticed, not restarted)"
 status = "missing"
-ts = "src/cli/vscode.ts:60; src/cli/vscode.ts:83; src/cli/run-server.ts:190; src/tunnel/host.ts:215"
+ts = "src/cli/vscode.ts:60; src/cli/vscode.ts:83; src/cli/run-server.ts:204; src/tunnel/host.ts:215"
 note = "The `code serve-web` child is watched only while the daemon waits for it to answer. If it exits later (a crash, the OOM killer, a kill by hand), nothing observes it: the daemon stays in the room and keeps advertising itself, every tunneled HTTP request for VS Code gets the Error frame `proxy error: <fetch error>` and every WebSocket a WsClose 1006, while serve's own /__codehost routes go on answering. Nothing restarts VS Code, and neither oxmgr's on-failure, pm2 nor the supervisor do, because the daemon process itself does not exit. Under exact parity this is reproduced unless the owner decides otherwise. Read, not run."
 
 [[feature]]
@@ -853,37 +932,37 @@ note = "If the manifest request fails and a cached binary exists, warns `could n
 [[feature]]
 name = "foreground server loop shared by serve, dev and expose"
 status = "missing"
-ts = "src/cli/run-server.ts:79 runServer"
-note = "Prints the label, the room token and the signaling URL, starts the local target first (serve and dev wait until VS Code answers, so the server is not in the room before that), then registers in the signaling room and bridges each client's data channels to the local port. It never returns: it ends by a signal or by a launch error. No test file covers it, nor rtc-daemon, approver, oxmgr, fallback-daemon, vscode or vscode-install."
+ts = "src/cli/run-server.ts:82 runServer"
+note = "Prints the label, the room token and the signaling URL, starts the local target first (serve and dev wait until VS Code answers, so the server is not in the room before that), then (since 0.41) starts the daily update watch, registers in the signaling room and bridges each client's data channels to the local port. It never returns: it ends by a signal or by a launch error. No test file covers it, nor rtc-daemon, approver, oxmgr, fallback-daemon, vscode or vscode-install."
 
 [[feature]]
 name = "peer id and the /vs/<peerId> base path"
 status = "missing"
-ts = "src/cli/run-server.ts:80; src/shared/signaling.ts:200 newPeerId"
+ts = "src/cli/run-server.ts:83; src/shared/signaling.ts:248 newPeerId"
 note = "Each daemon process draws a fresh random UUID (version 4) as its peer id and mounts its target under /vs/<peerId>; the id changes at every restart (the machine's identity is the separate hostId). VS Code is started with it as its base path; for expose it is stripped before proxying. Log lines show its first 8 characters. The page finds a restarted daemon again by repo and host, not by peer id."
 
 [[feature]]
 name = "Ctrl-C / SIGTERM shutdown of a foreground server"
 status = "missing"
-ts = "src/cli/run-server.ts:228; src/cli/run-server.ts:236; src/cli/run-server.ts:87; src/cli/commands/serve.ts:264"
+ts = "src/cli/run-server.ts:249; src/cli/run-server.ts:258; src/cli/run-server.ts:90; src/cli/commands/serve.ts:264"
 note = "The handlers are installed at the very end of runServer, after the local target is up (for serve and dev that is after VS Code answered, up to CODEHOST_VSCODE_READY_TIMEOUT_MS, 10 minutes, on a first run that downloads the server component) and signaling was dialed. From then on SIGINT or SIGTERM prints a blank line and `[codehost] shutting down`, closes the approval console, every peer connection and the signaling socket, kills the VS Code process tree and exits 0; serve also removes ~/.codehost/daemon.json at exit. The exit code 0 matters to the managers, which restart on failure only. Before that the runtime's default action applies: no message, death by the signal rather than exit 0 (a restart-on-failure manager counts a failure), and no tree kill, so a SIGTERM sent to the bun process alone leaves `code serve-web` running on loopback without a connection token (a terminal's Ctrl-C reaches VS Code too, through the process group). serve's daemon.json, written before the launch, stays behind; meanwhile `codehost dev` registers with a daemon that is not yet in the room. Under --approve confirm on a terminal the first Ctrl-C probably only closes the approval console (see `host console commands`). Windows has no SIGTERM."
 
 [[feature]]
 name = "meta re-advertise: poll, compare, throttled push"
 status = "missing"
-ts = "src/cli/run-server.ts:64; src/cli/run-server.ts:71; src/cli/run-server.ts:132; src/cli/run-server.ts:203"
+ts = "src/cli/run-server.ts:67; src/cli/run-server.ts:74; src/cli/run-server.ts:146; src/cli/run-server.ts:224"
 note = "When the command supplies a refresh function (serve only), the metadata is recomputed every 60 seconds by default (serve passes 3 seconds), after every provision and after a provision-config save, and sent only when its JSON text differs from the last one sent. Pushes are at least 15 seconds apart: the first change goes out at once, later ones ride one trailing push that reads the metadata afresh. Each push is a billable request on the room that fans out to every peer, so the throttle has to be kept; the compare needs a stable key order."
 
 [[feature]]
 name = "watched files trigger an immediate meta refresh"
 status = "missing"
-ts = "src/cli/run-server.ts:204; src/cli/commands/serve.ts:276"
+ts = "src/cli/run-server.ts:225; src/cli/commands/serve.ts:276"
 note = "Each watched file (serve passes ~/.codehost/workspaces.json) is watched through its parent directory, so it need not exist yet; events for other file names are ignored and bursts are folded by a 300 ms trailing throttle into one refresh. A missing directory or a platform without watching is ignored silently, because the interval still covers it."
 
 [[feature]]
 name = "in-daemon routes under /__codehost/ (dispatch order)"
 status = "missing"
-ts = "src/cli/run-server.ts:168; src/tunnel/host.ts:179; src/tunnel/host.ts:44 LocalRequest"
+ts = "src/cli/run-server.ts:182; src/tunnel/host.ts:179; src/tunnel/host.ts:44 LocalRequest"
 note = "Before a tunneled HTTP request is proxied it is offered to the daemon as method, raw path with query (before any prefix stripping), filtered headers and the whole body. serve tries /__codehost/provision, then /__codehost/provision-config, then the plugins in order (agent-yes, port, meta); anything else goes to VS Code. dev and expose install no handler, so the same paths are proxied to their local server. src/tunnel/tunnel.test.ts has the interception case."
 
 
@@ -909,13 +988,13 @@ note = "The payloads carried in the relay's `data` field. In, from the page: `{k
 [[feature]]
 name = "admission on the wire: answer withheld, pending and denied signals"
 status = "missing"
-ts = "src/cli/rtc-daemon.ts:138; src/cli/rtc-daemon.ts:173; src/cli/run-server.ts:96; src/shared/rtc.ts:31; src/web/discovery.tsx:1311"
+ts = "src/cli/rtc-daemon.ts:138; src/cli/rtc-daemon.ts:173; src/cli/run-server.ts:99; src/shared/rtc.ts:31; src/web/discovery.tsx:1349"
 note = "The offer and the remote candidates are accepted at once, but the answer and the local candidates are held back until the admission decision. On admit they are sent in order; on deny the daemon sends `{kind:'denied'}` and closes. `{kind:'pending'}` is sent when a human has to approve, a kick also sends `denied`, and a decision for a connection that was replaced meanwhile is ignored. Approval itself has no signal: the answer is the approval. Page side (stays TypeScript): `pending` swaps the 15-second dial limit for 120 seconds; `denied` closes the connection and says so; both are handled only for the peer being opened."
 
 [[feature]]
 name = "data channels codehost (interactive) and codehost-bulk: one tunnel per channel"
 status = "missing"
-ts = "src/cli/run-server.ts:177; src/cli/tunnel.ts:12; src/shared/rtc.ts:38; src/shared/rtc.ts:46; src/web/rtc-client.ts:42"
+ts = "src/cli/run-server.ts:191; src/cli/tunnel.ts:12; src/shared/rtc.ts:38; src/shared/rtc.ts:46; src/web/rtc-client.ts:42"
 note = "The page creates two ordered, reliable channels before the offer: `codehost` for WebSocket traffic and, as a fallback, HTTP; `codehost-bulk` for HTTP streams, on its own SCTP stream so that large bodies do not hold up typing. The daemon does not look at labels: every incoming channel gets its own tunnel to the same local port and each stream is answered on the channel it arrived on, which is what lets old daemons serve new pages. The `connected` line is logged, and the client entered in the console's list, for the first channel only."
 
 [[feature]]
@@ -929,7 +1008,7 @@ note = "If loading node-datachannel fails (bunx skips install scripts, and a glo
 [[feature]]
 name = "client admission policy (--approve auto | confirm)"
 status = "missing"
-ts = "src/cli/approver.ts:76 admit; src/cli/commands/serve.ts:111; src/cli/run-server.ts:96"
+ts = "src/cli/approver.ts:76 admit; src/cli/commands/serve.ts:111; src/cli/run-server.ts:99"
 note = "On serve, dev and setup, and passed on to daemons. `auto` (the default) admits every client that has the room token. `confirm` holds each new client until the host approves it at the terminal, unless its label is pre-approved; a client that disconnects while waiting counts as denied. Every admitted client gets the host's full VS Code, terminal included. No test file."
 
 [[feature]]
@@ -959,7 +1038,7 @@ note = "If stdin is not a terminal, the banner warns `approval: confirm, but no 
 [[feature]]
 name = "client labels from the room roster"
 status = "missing"
-ts = "src/cli/run-server.ts:93; src/cli/run-server.ts:121; src/web/discovery.tsx:77"
+ts = "src/cli/run-server.ts:96; src/cli/run-server.ts:135; src/web/discovery.tsx:79"
 note = "The daemon rebuilds a peer-id-to-name map from every `peers` message, for members whose role is client or viewer, and uses it in approval prompts, --allow matching and the `connected` line; a client not (yet) in the roster is `unknown client`. Page side (stays TypeScript): each tab joins with the name `<Browser> · <OS>` sniffed from the user agent (`Chrome · macOS`); the page's short-lived probe clients and the embeddable client join with no name. A returning browser cannot be recognised: its peer id is new at every page load."
 
 
@@ -969,80 +1048,92 @@ note = "The daemon rebuilds a peer-id-to-name map from every `peers` message, fo
 [[feature]]
 name = "signaling room endpoint <signal>/room/<token>"
 status = "missing"
-ts = "src/shared/signaling-client.ts:145 roomUrl; worker/index.ts:39; worker/room.ts:58"
+ts = "src/shared/signaling-client.ts:151 roomUrl; worker/index.ts:41; worker/room.ts:91"
 note = "Daemon side: a WebSocket to the base URL with trailing slashes removed, plus `/room/`, plus the token through encodeURIComponent, whose escape set a port has to match. Worker side: the path is `/room/<token>` with an optional trailing slash; one Durable Object per token; a request whose Upgrade header is not exactly `websocket` in lower case gets 426 `expected websocket` (a Rust client has to send the lower-case value; tungstenite does). The token is the only credential, and the Worker does not validate what a peer then claims to be."
 
 [[feature]]
 name = "weak room token rejected by the signaling Worker (HTTP 400)"
 status = "missing"
-ts = "worker/index.ts:44; src/shared/token.ts:42"
+ts = "worker/index.ts:46; src/shared/token.ts:42"
 note = "Worker side: before the upgrade the URL-decoded token goes through the shared policy; a failure is answered 400 `weak token: <reason>`, so the socket never opens. Daemon side: the CLI applies the same policy before dialing. The shared client does not tell a 400 from any other failure: it would retry with backoff for ever (read, not run), so a Rust copy of the policy that is more lenient than the Worker's shows as a daemon that never registers."
 
 [[feature]]
 name = "registration: hello on every (re)connect, welcome"
 status = "missing"
-ts = "src/shared/signaling.ts:141; src/shared/signaling-client.ts:177; src/cli/run-server.ts:107; worker/room.ts:78"
-note = "The first message on every socket is `{type:'hello', role:'server', peerId, meta}` with the current metadata (`meta` is left out, not null, when there is none); the daemon then starts the heartbeat and logs `registered as \"<name>\" (<id8>)`. The room stores the peer, answers `{type:'welcome', peerId}`, which the client ignores, and broadcasts the roster. Anything sent before hello is ignored by the room. Role and peer id are not validated by the Worker."
+ts = "src/shared/signaling.ts:175; src/shared/signaling-client.ts:183; src/cli/run-server.ts:117; worker/room.ts:111"
+note = "The first message on every socket is `{type:'hello', role:'server', peerId, meta}` with the current metadata (`meta` is left out, not null, when there is none), which since 0.41 carries the daemon's version and room protocol (see `daemon version and room protocol in its metadata`); the daemon then starts the heartbeat and logs `registered as \"<name>\" (<id8>)`, before the room has answered. The room stores the peer, answers `{type:'welcome', peerId}`, which the client ignores, and broadcasts the roster; a room with a minimum version answers an older server with `refused` instead (see `signaling room refuses daemons older than MIN_DAEMON_VERSION`). Anything sent before hello is ignored by the room. Role and peer id are not validated by the Worker."
 
 [[feature]]
 name = "peers message (room roster)"
 status = "missing"
-ts = "src/shared/signaling.ts:182; src/shared/signaling.ts:128; src/shared/signaling-client.ts:195; worker/room.ts:232"
-note = "`{type:'peers', peers:[{peerId, role, meta or null, since?}], now?}` goes to every member at each join, leave, metadata change and eviction; `since` and `now` are the Worker's clock in milliseconds and are absent from older Workers. The daemon only reads it, for client names; the page builds its server list from the entries whose role is exactly `server`. The room sends it to every socket of the room, one that never said hello included, so whoever holds the token can read every server's metadata."
+ts = "src/shared/signaling.ts:216; src/shared/signaling.ts:149; src/shared/signaling-client.ts:201; worker/room.ts:273"
+note = "`{type:'peers', peers:[{peerId, role, meta or null, since?}], now?, refused?}` goes to every member at each join, leave, metadata change, eviction and refusal; `since` and `now` are the Worker's clock in milliseconds and are absent from older Workers; `refused` (since 0.41, signaling.ts:162 RefusedPeer) lists the daemons refused in the last five minutes and is absent when there are none or no minimum is set. The daemon only reads it, for client names, and ignores `refused`; the page builds its server list from the entries whose role is exactly `server`. The room sends it to every socket of the room, one that never said hello included, so whoever holds the token can read every server's metadata."
 
 [[feature]]
 name = "signal message (relay between peers)"
 status = "missing"
-ts = "src/shared/signaling.ts:149; src/shared/signaling.ts:192; src/shared/signaling-client.ts:273 sendSignal; src/shared/signaling-client.ts:151; src/cli/rtc-daemon.ts:145; src/cli/rtc-daemon.ts:188; worker/room.ts:108"
+ts = "src/shared/signaling.ts:183; src/shared/signaling.ts:229; src/shared/signaling-client.ts:285 sendSignal; src/shared/signaling-client.ts:157; src/cli/rtc-daemon.ts:145; src/cli/rtc-daemon.ts:188; worker/room.ts:149"
 note = "The daemon sends `{type:'signal', to:<peerId>, data}` and receives `{type:'signal', from:<peerId>, data}`; `data` is opaque to the room. The room delivers to the first socket with that peer id and drops the message silently when the target is absent or the sender never said hello. The client sends without a queue, without checking the socket's state and without catching. During the backoff wait (the old socket closed) an answer or candidate is silently lost. During the replacement socket's CONNECTING phase (up to 10 seconds; it is assigned before it opens) WebSocket.send throws InvalidStateError, assuming bun's WebSocket keeps WebKit's check (not run), and nothing catches it: the callers are node-datachannel's local-description and local-candidate callbacks and the console's kick, so the error is uncaught and probably ends the daemon; only the admission path catches it, and drops that client. A port that queued, dropped or caught would behave differently."
 
 [[feature]]
 name = "ping heartbeat every 25 s (the room evicts after 65 s of silence)"
 status = "missing"
-ts = "src/shared/signaling.ts:159; src/shared/signaling-client.ts:60; src/shared/signaling-client.ts:220; worker/room.ts:94; worker/room.ts:122"
+ts = "src/shared/signaling.ts:193; src/shared/signaling-client.ts:66; src/shared/signaling-client.ts:232; worker/room.ts:135; worker/room.ts:163"
 note = "Daemon side: `{type:'ping'}` every 25 seconds on an open socket, with no reply expected. Worker side: hello, ping, meta and signal count as life; a socket silent for more than 65 seconds is closed with code 1001 and reason `stale` and the roster is broadcast again, after which the daemon reconnects and says hello again. Each ping is a billable request, so the cadence is part of the contract."
 
 [[feature]]
 name = "meta message (live metadata update)"
 status = "missing"
-ts = "src/shared/signaling.ts:166; src/shared/signaling-client.ts:280 updateMeta; worker/room.ts:99"
+ts = "src/shared/signaling.ts:200; src/shared/signaling-client.ts:292 updateMeta; worker/room.ts:140"
 note = "`{type:'meta', meta}` replaces the peer's advertised metadata and makes the room broadcast the roster. The client stores the new metadata for every later hello and sends the message only if the socket is open. Ignored by the room before hello and by older Workers, in which case the metadata arrives with the next hello."
 
 [[feature]]
 name = "role wire values and the client/viewer rule"
 status = "missing"
-ts = "src/shared/signaling.ts:14; src/shared/signaling.ts:18 CLIENT_WIRE_ROLE; src/shared/signaling.ts:22 isClientRole; src/cli/run-server.ts:110; src/cli/run-server.ts:124"
+ts = "src/shared/signaling.ts:14; src/shared/signaling.ts:18 CLIENT_WIRE_ROLE; src/shared/signaling.ts:22 isClientRole; src/cli/run-server.ts:120; src/cli/run-server.ts:138"
 note = "Daemons join as `server`. The connecting role may arrive as `client` or as the legacy `viewer`, and receivers must accept both; new pages still emit `viewer` during the accept-both, emit-old transition. CLAUDE.md forbids renaming or repurposing the values or flipping the emitted one without keeping that."
 
 [[feature]]
-name = "signaling compatibility: additive only, unknown messages ignored, no version check"
+name = "signaling compatibility: additive only, unknown messages ignored (ROOM_PROTOCOL 1)"
 status = "missing"
-ts = "CLAUDE.md:23; src/shared/signaling.ts:64; src/shared/signaling-client.ts:188; src/shared/rtc.ts:24; src/cli/rtc-daemon.ts:105"
-note = "Deployed daemons run many npm versions, so every change has to be an optional field or a new message type. Receivers ignore unparseable JSON, unknown message types, unknown fields and unknown signal kinds, and treat every metadata field except `name` as possibly absent. Neither the page nor the Worker reads a version: the page detects each newer feature by its absence (no hostId, no kind, no /__codehost/meta, no x-codehost-workspace header, a 403 on folder provisioning, no pending or denied, no since or now). For Rust that means lenient deserialisation and no handshake to add."
+ts = "CLAUDE.md:23; src/shared/signaling.ts:33 ROOM_PROTOCOL; src/shared/signaling.ts:77; src/shared/signaling-client.ts:194; src/shared/rtc.ts:24; src/cli/rtc-daemon.ts:105"
+note = "Deployed daemons run many npm versions, so every change has to be an optional field or a new message type. Receivers ignore unparseable JSON, unknown message types, unknown fields and unknown signal kinds, and treat every metadata field except `name` as possibly absent. The page detects each newer feature by its absence (no hostId, no kind, no /__codehost/meta, no x-codehost-workspace header, a 403 on folder provisioning, no pending or denied, no since or now), not by a version. Since 0.41 a daemon also sends `protocol: ROOM_PROTOCOL` (1, to be raised only by a change older peers cannot work with; absent means 1) and its version, which no receiver acts on except the page's display and a room minimum (see those entries); nothing reads `protocol` yet. For Rust that means lenient deserialisation, the same two fields, and no handshake to add."
 
 [[feature]]
 name = "signaling reconnect: backoff, stability reset, connect timeout"
 status = "missing"
-ts = "src/shared/signaling-client.ts:40; src/shared/signaling-client.ts:46; src/shared/signaling-client.ts:52; src/shared/signaling-client.ts:245 scheduleReconnect"
-note = "After any close the client retries after 1 second, doubling to a cap of 120 seconds, each delay multiplied by a random factor between 0.75 and 1.25. The delay goes back to 1 second only after a socket has stayed open for 60 seconds. A socket still connecting after 10 seconds is closed so that the same path runs. `close()` stops reconnection, heartbeat and timers. The numbers limit the load on a billed service; a test needs a clock it controls. The same module runs in the page, where a hidden tab does not reconnect at all (see the page entry on rooms)."
+ts = "src/shared/signaling-client.ts:46; src/shared/signaling-client.ts:52; src/shared/signaling-client.ts:58; src/shared/signaling-client.ts:257 scheduleReconnect"
+note = "After any close the client retries after 1 second, doubling to a cap of 120 seconds, each delay multiplied by a random factor between 0.75 and 1.25. The delay goes back to 1 second only after a socket has stayed open for 60 seconds. A socket still connecting after 10 seconds is closed so that the same path runs. A `refused` message (since 0.41) sets the delay to the 120-second cap at once, so a refused daemon asks again every 90 to 150 seconds. `close()` stops reconnection, heartbeat and timers. The numbers limit the load on a billed service; a test needs a clock it controls. The same module runs in the page, where a hidden tab does not reconnect at all (see the page entry on rooms)."
 
 [[feature]]
 name = "advertised server metadata (PeerMeta) of serve, dev and expose"
 status = "missing"
-ts = "src/shared/signaling.ts:64 PeerMeta; src/cli/commands/serve.ts:198 buildFullMeta; src/cli/commands/dev.ts:133; src/cli/commands/expose.ts:78"
-note = "Fields: name (required), cwd (in ?folder= form), host, user, hostId, kind (`repo` or `root`; absent means repo), githubAuth `{ok}`, repo (`<host>/<owner>/<repo>`), branch, layout, workspaces, folderProvisioning, agents. serve sends kind root with layout, githubAuth (the credential probe, remembered for 5 minutes) and folderProvisioning only when true; dev sends kind repo with repo and branch, both left out outside a git repository; expose sends name, cwd `localhost:<port>`, host, user and hostId. Absent fields are omitted, never null. The page reads every one of them (card title, tags, machine pinning, grouping, deep-link matching, the auth banner), so names and the path form are a contract with deployed pages."
+ts = "src/shared/signaling.ts:77 PeerMeta; src/cli/commands/serve.ts:198 buildFullMeta; src/cli/commands/dev.ts:133; src/cli/commands/expose.ts:78"
+note = "Fields: name (required), version and protocol (since 0.41, added by run-server to what every command builds; see `daemon version and room protocol in its metadata`), cwd (in ?folder= form), host, user, hostId, kind (`repo` or `root`; absent means repo), githubAuth `{ok}`, repo (`<host>/<owner>/<repo>`), branch, layout, workspaces, folderProvisioning, agents. serve sends kind root with layout, githubAuth (the credential probe, remembered for 5 minutes) and folderProvisioning only when true; dev sends kind repo with repo and branch, both left out outside a git repository; expose sends name, cwd `localhost:<port>`, host, user and hostId. Absent fields are omitted, never null. The page reads every one of them (card title, tags, machine pinning, grouping, deep-link matching, the auth banner), so names and the path form are a contract with deployed pages."
+
+[[feature]]
+name = "daemon version and room protocol in its metadata (PeerMeta.version, PeerMeta.protocol)"
+status = "missing"
+ts = "src/shared/version.ts:76 versioned; src/cli/run-server.ts:112; src/cli/version.ts:5 CODEHOST_VERSION; src/shared/signaling.ts:33 ROOM_PROTOCOL; src/shared/signaling.ts:85"
+note = "New in 0.41 (rustify's peer level P1). serve, dev and expose add `version` (the `version` string of codehost's own package.json, read once at start relative to src/cli/version.ts; left out when it cannot be read) and `protocol: 1` after every other field of the metadata they build, in hello, in every meta message and in the JSON text the re-advertise compares. A daemon that sends no version predates the field. The page shows it, and a room with a minimum compares it (see those entries). It is what the daemon says, not checked: any peer can claim any version. version.test.ts: with and without a readable version. Rust: nothing (the daemon is the JavaScript's); a Rust daemon has to send the npm package's version, not a crate version, and keep the key order."
 
 [[feature]]
 name = "workspace list (WorkspaceInfo): layout checkouts, the .codehost config dir, registered directories"
 status = "missing"
-ts = "src/shared/signaling.ts:45 WorkspaceInfo; src/cli/commands/serve.ts:199; src/cli/commands/serve.ts:212"
+ts = "src/shared/signaling.ts:58 WorkspaceInfo; src/cli/commands/serve.ts:199; src/cli/commands/serve.ts:212"
 note = "Entries `{path, repo?, branch?, config?}`: the checkouts found by the layout walk, then the root's .codehost directory flagged `config: true` when it exists, then the directories registered in workspaces.json that are not already listed, each with the repo and branch that git reports. Paths are in ?folder= form. serve serves the list over the tunnel only (the meta route), not through the room. Only the layout walk is cached (30 seconds) and capped (200). The registered directories are checked for existence and passed through repoIdentity, three or more synchronous git processes each, at every build of the metadata, that is every 3 seconds and at every /__codehost/meta request, and their number is not capped: the room never sees them, but /__codehost/meta returns them all."
 
 [[feature]]
 name = "room copy of the metadata is identity-only (the room keeps about 2 KB per peer)"
 status = "missing"
-ts = "src/cli/commands/serve.ts:251 buildRoomMeta; worker/room.ts:188"
-note = "Daemon side: serve removes `workspaces` and `agents` from what it sends to the room, in hello and in meta messages; the page fetches the full metadata from /__codehost/meta. Worker side: each peer's hello is kept in a socket attachment of about 2 KB; on overflow the Worker halves `meta.workspaces` until it fits, then drops the list, and if it still does not fit the peer silently never appears in the roster. A Rust daemon must keep its room metadata as small as the TypeScript one does."
+ts = "src/cli/commands/serve.ts:251 buildRoomMeta; worker/room.ts:229"
+note = "Daemon side: serve removes `workspaces` and `agents` from what it sends to the room, in hello and in meta messages (version and protocol stay); the page fetches the full metadata from /__codehost/meta. Worker side: each peer's hello is kept in a socket attachment of about 2 KB; on overflow the Worker halves `meta.workspaces` until it fits, then drops the list, and if it still does not fit the peer silently never appears in the roster. A Rust daemon must keep its room metadata as small as the TypeScript one does."
+
+[[feature]]
+name = "signaling room refuses daemons older than MIN_DAEMON_VERSION (refused message, close 4403, the daemon's log line)"
+status = "missing"
+ts = "worker/room.ts:114; worker/room.ts:305 refuse; worker/room.ts:323 refusedPeers; worker/room.ts:332 forgetRefused; worker/room.ts:345 identity; src/shared/version.ts:118 daemonRefusal; src/shared/version.ts:82 minimumVersion; src/shared/signaling.ts:238 RefusedMessage; src/shared/signaling.ts:37 REFUSED_CLOSE_CODE; src/shared/signaling-client.ts:203; src/cli/run-server.ts:124; worker/wrangler.jsonc:19"
+note = "New in 0.41 (peer level P3). Worker side (stays TypeScript, keep_ts): when the Worker's MIN_DAEMON_VERSION is a version (unset by default, and in wrangler.jsonc only as a comment; empty or unreadable means no minimum, with a warning in the Worker's log), a `server` hello whose meta.version is absent, unreadable or older by semver order is answered `{type:'refused', reason, minVersion}` instead of welcome, and the socket is closed with code 4403 and a reason cut to 123 bytes of UTF-8; the peer gets no attachment, so it is in no roster and no signal reaches it. The reason reads `codehost <v> is older than <min>, the oldest version this room accepts. Update it with the package manager that installed it (bun add -g codehost@latest or npm i -g codehost@latest), then start the daemon again (e.g. codehost setup).` (`codehost without a version` for none; the version cut to 40 characters). The room keeps the last 20 refused daemons with short identity fields (each string at most 200 characters) in its storage for five minutes after each attempt, lists them in `peers.refused`, and drops a machine and directory's entries once a daemon from there is admitted. Pages are never refused. Daemon side: the shared client sets its reconnect delay to the 120-second cap (see the reconnect entry), and the daemon prints `[codehost] the room refused this daemon: <reason>` on stderr, once per distinct reason, after its usual `registered as …` line and before the `disconnected from signaling (code 4403 \"<close reason>\", …), reconnecting…` line; older daemons only log that close line. version.test.ts and worker/room.test.ts cover the rules and the room. Rust: nothing; a Rust daemon has to send its version or be refused by any minimum."
 
 
 # ═════ The tunnel (HTTP and WebSocket over a data channel) ═══════════════════
@@ -1172,7 +1263,7 @@ note = "What the tunnel asks of a transport: send a frame, say whether it is ope
 [[feature]]
 name = "GET /__codehost/provision?owner=&repo=&branch=&host= (repo provisioning)"
 status = "missing"
-ts = "src/cli/provision-server.ts:196 handleProvision; src/cli/provision-server.ts:43 isProvisionPath; src/web/discovery.tsx:897"
+ts = "src/cli/provision-server.ts:196 handleProvision; src/cli/provision-server.ts:43 isProvisionPath; src/web/discovery.tsx:928"
 note = "Validates owner, repo and branch (branch defaults to main), checks the allowlist, computes the workspace path and returns it in the `x-codehost-workspace` header. Without a setup script: 200 application/json `{workspace}`. With one: 200 `text/plain; charset=utf-8`, the script's log as a stream. Both with `cache-control: no-store`. The HTTP method is not checked, and `host` (default github.com, lower-cased) is not validated, yet it reaches the script's environment and the allowlist key. The workspace path goes into x-codehost-workspace as it is, unencoded: under a served root with characters above U+00FF (C:\\Users\\张三\\ws) repo provisioning breaks, either because bun refuses the header value and the request ends in an Error frame, or because the value is relayed and the page's `new Headers()` throws inside its head handler, which leaves the provisioning fetch hanging with no log (read, not run); a port has to choose an encoding here too. Page side (stays TypeScript): sent for repo links after the channel opens; a missing header means an old daemon. provision-server.test.ts covers the no-script answer, a run with its environment, a non-zero exit, a rejected identity, the allowlist and a custom layout."
 
 [[feature]]
@@ -1196,7 +1287,7 @@ note = "The opened path is `<served root in ?folder= form, trailing slashes remo
 [[feature]]
 name = "folder-mount provisioning: GET /__codehost/provision?kind=folder&path="
 status = "missing"
-ts = "src/cli/provision-server.ts:249 handleFolderProvision; src/web/discovery.tsx:927"
+ts = "src/cli/provision-server.ts:249 handleFolderProvision; src/web/discovery.tsx:958"
 note = "Only when config.yaml has `folderProvisioning: true`; otherwise 403 `{error:'folder provisioning is disabled (set folderProvisioning: true in config.yaml)'}`. A missing path gives 400 `{error:'missing path'}`. The path, to which a leading `/` is added and which is not checked otherwise, is returned in `x-codehost-workspace`, and the setup script runs with CODEHOST_TARGET_KIND=folder; without a script the answer is 200 `{workspace}`. Page side: sent only for a folder open on a host that advertises folderProvisioning; a 403 or a missing header means the folder is opened directly. No test."
 
 [[feature]]
@@ -1214,7 +1305,7 @@ note = "Repo mode sets CODEHOST_OWNER, CODEHOST_REPO, CODEHOST_BRANCH, CODEHOST_
 [[feature]]
 name = "provision log stream: announce line, script output, ::codehost:ready and ::codehost:exit sentinels"
 status = "missing"
-ts = "src/cli/provision-server.ts:322 runScriptBody; src/cli/provision-server.ts:391; src/web/discovery.tsx:876"
+ts = "src/cli/provision-server.ts:322 runScriptBody; src/cli/provision-server.ts:391; src/web/discovery.tsx:907"
 note = "The body starts with `[codehost] provisioning <host>/<owner>/<repo>@<branch>` (or `[codehost] provisioning <path>`), then the script's stdout and stderr, each buffered by line on its own and interleaved, then a blank line and `::codehost:exit=<code>` (code 1 after `[codehost] provision error: <err>` when the script could not be started). A line `::codehost:ready={\"path\":…}` printed by the script passes through untouched. After the stream closes the daemon re-advertises its metadata. Page side: opens the editor early at the first ready line, reads the exit code (absent counts as success), hides both sentinels from the log shown. The sentinels are byte-exact."
 
 [[feature]]
@@ -1250,13 +1341,13 @@ note = "Milliseconds before a running setup script is killed; 15 minutes by defa
 [[feature]]
 name = "GET /__codehost/provision-config"
 status = "missing"
-ts = "src/cli/provision-server.ts:143 handleProvisionConfig; src/cli/provision-server.ts:101 setupScriptInfo; src/web/discovery.tsx:951"
+ts = "src/cli/provision-server.ts:143 handleProvisionConfig; src/cli/provision-server.ts:101 setupScriptInfo; src/web/discovery.tsx:982"
 note = "200 JSON `{configYaml, configYamlExists, configYamlDefault, setupScript, setupScriptName, setupScriptExists, setupScriptDefault}`: the root's .codehost/config.yaml and the platform's setup script, or the built-in templates when they are missing, which therefore have to be embedded byte for byte. setupScriptName is setup.sh off Windows; on Windows setup.bat if it exists, else setup.ps1. A method other than GET and PUT gets 405 `{error:'method not allowed'}`. Page side: the host settings view. No test."
 
 [[feature]]
 name = "PUT /__codehost/provision-config"
 status = "missing"
-ts = "src/cli/provision-server.ts:161; src/web/discovery.tsx:979"
+ts = "src/cli/provision-server.ts:161; src/web/discovery.tsx:1010"
 note = "A JSON body `{configYaml?, setupScript?}` creates <root>/.codehost, writes config.yaml and the platform's setup script as given (setup.sh gets mode 0755), re-advertises the metadata and answers 200 `{ok:true}`. A body that is not JSON gives 400 `{error:'invalid JSON body'}`. Nothing is validated: any client in the room can replace the script that the next repo link runs, which the code states is the same trust the editor's terminal already gives. No test."
 
 
@@ -1276,7 +1367,7 @@ note = "Each plugin's contribution is merged over the base metadata at every bui
 [[feature]]
 name = "meta plugin: GET /__codehost/meta (full metadata over the tunnel)"
 status = "missing"
-ts = "src/cli/commands/serve.ts:255; src/web/discovery.tsx:643"
+ts = "src/cli/commands/serve.ts:255; src/web/discovery.tsx:674"
 note = "Answers with the daemon's full metadata as JSON (`content-type: application/json`), the workspace and agent lists included; any method and any sub-path under the mount get the same answer. Page side (stays TypeScript): for every root-kind server of a joined room the page opens a connection in the background, once per peer id and page load with a 15-second limit, and requests it; any failure is ignored. So a serve daemon gets a WebRTC connection from every open page, not only at Connect; under --approve confirm that dial goes through admission like any other (a prompt at the host's terminal, or a denial without one) and the page gives it up after 15 seconds (read, not run)."
 
 [[feature]]
@@ -1288,7 +1379,7 @@ note = "Forwards method, headers and body to http://127.0.0.1:<port><path> with 
 [[feature]]
 name = "live agent list from ~/.agent-yes/pids.jsonl (AgentInfo)"
 status = "missing"
-ts = "src/cli/plugins/agent-yes.ts:67 readAgents; src/shared/signaling.ts:29 AgentInfo"
+ts = "src/cli/plugins/agent-yes.ts:67 readAgents; src/shared/signaling.ts:42 AgentInfo"
 note = "Reads the JSON-lines registry, merges the records of each pid (later lines override), leaves out status `exited` and pids that do not answer signal 0, sorts by started_at, newest first, and stops at 50. Each becomes `{pid, tool (the cli, default 'agent'), title (at most 120 characters, omitted if none), cwd in ?folder= form, state 'active'|'idle', startedAt}`; the plugin contributes `agents` only when the list is not empty. Malformed lines and a missing file are ignored. serve reads it every 3 seconds. Tested in plugins/agent-yes.test.ts."
 
 [[feature]]
@@ -1317,7 +1408,7 @@ note = "Forwards method, headers and body to http://127.0.0.1:<PORT><rest> (a ba
 name = "npm package contents (TypeScript source, the whole repository)"
 status = "missing"
 ts = "package.json:1; .releaserc.json:1; .github/workflows/release.yaml:1"
-note = "package.json has no `files` list and there is no .npmignore, so the tarball is the repository minus what .gitignore names: src/ (the CLI, the page's sources, shared, tunnel, the provision shims, the tests), worker/, packages/ws-provision/, public/ (the installers), docs/, README, CHANGELOG, the configuration files. No dist/, no compiled output, no lockfile (bun.lock is ignored, so dependency versions float within their ranges). `type: module`; no `main`, no `engines`, no `license` field (a LICENSE file exists), no install script of its own. Every push to main publishes through semantic-release with npm trusted publishing; the workflow has no build, typecheck or test step. Read from the repository; the published tarball was not inspected. A native release has to add per-platform binaries while still shipping the TypeScript that the exports, the page and the Worker consist of."
+note = "package.json has no `files` list and there is no .npmignore at the root, so the tarball is the repository minus what .gitignore names: src/ (the CLI, the page's sources, shared, tunnel, the provision shims, the tests), worker/, packages/ws-provision/, public/ (the installers), docs/, README, CHANGELOG, the configuration files, and since 0.41 updates.mjs and updates.d.mts at the root (the update check, which src/cli/index.ts imports and the binary runs with node or bun) but not rs/, which rs/.npmignore leaves out whole (the binary comes in the platform packages). No dist/, no compiled output, no lockfile (bun.lock is ignored, so dependency versions float within their ranges). `type: module`; no `main`, no `engines`, no `license` field (a LICENSE file exists), no install script of its own. Since 0.41 package.json has a `rustify` block (mode hybrid, both bins on the cargo bin `codehost`, rootEnv CODEHOST_PACKAGE_ROOT), and a release is no longer published by semantic-release itself: release.yaml decides the version, builds the binary for six platforms with rustify's pipeline (parity proof and install tests included), lets semantic-release commit and tag, then publishes the platform packages and `codehost` with npm trusted publishing and installs them again on every system. Read from the repository; the published tarball was not inspected. A native release has to add per-platform binaries while still shipping the TypeScript that the exports, the page and the Worker consist of."
 
 [[feature]]
 name = "native dependencies and trustedDependencies: node-datachannel"
@@ -1547,7 +1638,7 @@ note = "TunnelClient.fetch resolves to a web Response whose body streams as fram
 [[feature]]
 name = "page: WebRTC dialing, connection states and the LAN/p2p badge"
 status = "missing"
-ts = "src/web/rtc-client.ts:41 start; src/web/rtc-client.ts:91 selectedPath; src/web/discovery.tsx:130; src/web/discovery.tsx:712"
+ts = "src/web/rtc-client.ts:41 start; src/web/rtc-client.ts:91 selectedPath; src/web/discovery.tsx:132; src/web/discovery.tsx:743"
 note = "The page creates both data channels and the offer and trickles its candidates. A dial that has not opened the interactive channel within 15 seconds fails (`connection failed`); the states are idle, connecting (`negotiating WebRTC…`), pending, provisioning, connected, failed and denied; one session is shown at a time. From the connection's statistics it shows `LAN` when both chosen candidates are host candidates, else `p2p`. When Connect reuses a background connection that the same tab already holds, neither the badge nor the handler that marks a session failed is attached. Candidate to stay TypeScript."
 
 [[feature]]
@@ -1559,13 +1650,13 @@ note = "All tabs of the origin share one WebRTC connection per server: the owner
 [[feature]]
 name = "page: rooms and tokens (#t= fragment, join and leave, browser storage, signaling URL, hidden tabs)"
 status = "missing"
-ts = "src/web/discovery.tsx:110 tokenFromHash; src/web/discovery.tsx:333; src/web/history.ts:5; src/web/config.ts:24 getSignalUrl; src/shared/signaling-client.ts:97"
+ts = "src/web/discovery.tsx:112 tokenFromHash; src/web/discovery.tsx:338; src/web/history.ts:5; src/web/config.ts:24 getSignalUrl; src/shared/signaling-client.ts:103"
 note = "A valid token after `#t=` is added to the joined rooms and removed from the address bar; with no deep link the page then connects by itself once that room has exactly one server. Several rooms can be joined at once, each with its own signaling socket; the token form applies the shared policy. localStorage keeps `codehost.rooms` (the joined tokens, in clear), `codehost.history` (repo key to token, hostId, kind, folder, name, host, lastConnected), the legacy `codehost.token` (read, never written) and `codehost.signal`, which overrides the signaling URL (default ws(s)://signal.<page host>, ws://localhost:8787 on localhost). A hidden tab does not reconnect to signaling and wakes on visibility, focus or coming back online. Candidate to stay TypeScript; the CLI's part is to keep printing the `#t=` form."
 
 [[feature]]
 name = "page: deep links (grammar, legacy forms, which server answers, room search, URL-driven reconnect)"
 status = "missing"
-ts = "src/shared/repo.ts:95 parseDeepLink; src/shared/repo.ts:306 resolveRepoTarget; src/shared/repo.ts:352 resolveDevTarget; src/shared/repo.ts:369 resolveHostTarget; src/shared/repo.ts:389 pickRoomMatch; src/web/discovery.tsx:433; src/web/discovery.tsx:180"
+ts = "src/shared/repo.ts:95 parseDeepLink; src/shared/repo.ts:306 resolveRepoTarget; src/shared/repo.ts:352 resolveDevTarget; src/shared/repo.ts:369 resolveHostTarget; src/shared/repo.ts:389 pickRoomMatch; src/web/discovery.tsx:445; src/web/discovery.tsx:182"
 note = "The path selects a workspace: `/<git-host>/<owner>/<repo>[/tree/<branch>]` on any machine, the same under `/<user>@<machine>` pinned to it (and provisioned there), `/<user>@<machine>/<path>` for a folder, `/<user>@<machine>` alone for that machine's settings. The legacy forms /gh/, /git/<host>/, /host/<hostname>[/<path>], /dev/<path> and `?machine=` are still parsed, because daemons of many versions print them. A repo link resolves to a repo daemon with the same key, then to a root daemon that listed the checkout, then to the preferred or deepest root with a path made from its layout; a machine pin never falls back; a folder link matches a served cwd or a listed workspace; a settings link matches a root daemon by hostname. Without a token the page uses its history, or searches every saved room for 6 seconds, preferring an exact match. The address bar is the source of truth: while it names a workspace that is not connected the page dials again when the roster changes and every 5 seconds, which is how a restarted daemon is found. src/shared/repo.test.ts pins the parsing and the resolution. Candidate to stay TypeScript; the CLI has to print paths this grammar accepts."
 
 [[feature]]
@@ -1577,13 +1668,19 @@ note = "The token is never shown: a room is labelled by its servers' names (`<fi
 [[feature]]
 name = "page: discovery list (host groups, cards, open-a-repo box, set-up card, connected clients, look)"
 status = "missing"
-ts = "src/web/discovery.tsx:1193; src/web/discovery.tsx:1672; src/web/discovery.tsx:568; src/web/discovery.tsx:315; src/web/discovery.tsx:1831; src/style.css:12; index.html:9; src/main.tsx:8"
-note = "The servers of all rooms are merged and grouped by hostId (else host name, else peer id), with workspace and agent counts, and shown as cards with name, tags, `peer <8 hex>`, a Connect button and, for root hosts, the checkout links and a Settings button. The `open a repo…` box turns a pasted git URL into a deep link. `Set up a machine` shows the one-line installers with the host codehost.dev written in. A roster lists this tab and the other clients with how long ago they joined, and suggests `codehost setup --new-token` to rotate the token. Light and dark colours, a stacked layout below 560 px. Candidate to stay TypeScript."
+ts = "src/web/discovery.tsx:1224; src/web/discovery.tsx:1710; src/web/discovery.tsx:594; src/web/discovery.tsx:320; src/web/discovery.tsx:1905; src/style.css:12; index.html:9; src/main.tsx:8"
+note = "The servers of all rooms are merged and grouped by hostId (else host name, else peer id), with workspace and agent counts, and shown as cards with name, tags, `peer <8 hex> · <version>` (since 0.41; see `page: server versions and refused daemons`), a Connect button and, for root hosts, the checkout links and a Settings button. The `open a repo…` box turns a pasted git URL into a deep link. `Set up a machine` shows the one-line installers with the host codehost.dev written in. A roster lists this tab and the other clients with how long ago they joined, and suggests `codehost setup --new-token` to rotate the token. Light and dark colours, a stacked layout below 560 px. Candidate to stay TypeScript."
+
+[[feature]]
+name = "page: server versions and refused daemons"
+status = "missing"
+ts = "src/web/discovery.tsx:470; src/web/discovery.tsx:1843; src/web/discovery.tsx:1881; src/web/build.ts:8 PAGE_VERSION; src/shared/version.ts:147 versionNote; vite.config.ts:11"
+note = "New in 0.41 (peer level P2). The page asks https://registry.npmjs.org/codehost/latest once per load (failures ignored) and takes the newest of that and the package.json version it was built from (vite `define`) as the newest it knows of. Each server card's id line reads `peer <id8> · v<version>`, or `v<version> · <newest> is out` in amber when older, or `old codehost, no version` (also marked) for a daemon that sends none, with a tooltip saying how to update. Daemons the joined rooms refused are listed under `Not admitted · too old for the room` with name, user@host, directory, version and the room's reason. Runs in the browser; candidate to stay TypeScript. version.test.ts covers versionNote."
 
 [[feature]]
 name = "page: connected, provisioning and host settings views (iframe /vs/<peerId>/?folder=)"
 status = "missing"
-ts = "src/web/discovery.tsx:1477; src/web/discovery.tsx:132; src/web/discovery.tsx:1344; src/web/discovery.tsx:1368"
+ts = "src/web/discovery.tsx:1515; src/web/discovery.tsx:134; src/web/discovery.tsx:1382; src/web/discovery.tsx:1406"
 note = "The workspace is chosen by the page, not by the daemon: the iframe loads /vs/<peerId>/?folder=<url-encoded path>, where the path is the provisioned workspace, the deep link's resolution or the server's cwd, which is why the daemon has to advertise paths in VS Code's form. The connected view shows user@host, the workspace label, the path badge, Share (copies `<origin><path>#t=<token>`) and Disconnect. The provisioning view shows the setup script's log as it streams, with Cancel, and stays on a non-zero exit. The settings view edits config.yaml and the setup script through /__codehost/provision-config and shows a GitHub-auth banner. A settings link that carries a token leaves the view empty (the tab is read from the fragment before the token is removed from it). Candidate to stay TypeScript."
 
 [[feature]]
@@ -1601,8 +1698,8 @@ note = "An xterm.js terminal with a cwd bar that connects to the legacy server's
 [[feature]]
 name = "signaling Worker: what the daemon never calls (/, /health, OPTIONS, 404, the /cdn proxy, the sweep alarm, deployment)"
 status = "missing"
-ts = "worker/index.ts:27; worker/index.ts:33; worker/index.ts:53; worker/index.ts:67 handleCdnProxy; worker/room.ts:37; worker/room.ts:122 alarm; worker/wrangler.jsonc:3"
-note = "GET / and /health answer `{\"ok\":true,\"service\":\"codehost-signal\"}`; any OPTIONS answers 200 with open CORS headers; unknown paths 404 `not found`. GET or HEAD /cdn/<host>/<path> re-serves hosts ending in .vscode-cdn.net with `Access-Control-Allow-Origin: *` and `cache-control: public, max-age=3600`, cached at the edge (other hosts 403 `host not allowed`, other methods 405). The room's sweep alarm starts 20 seconds after a join, doubles after every sweep that evicts nobody and stops past a day until someone joins, so a peer that was killed hard can linger in a long-stable room. Deployed as `codehost-signal` with one Durable Object class. Already set aside as keep_ts in projects.toml; listed so that nothing found is lost."
+ts = "worker/index.ts:29; worker/index.ts:35; worker/index.ts:55; worker/index.ts:69 handleCdnProxy; worker/room.ts:54; worker/room.ts:163 alarm; worker/wrangler.jsonc:3"
+note = "GET / and /health answer `{\"ok\":true,\"service\":\"codehost-signal\"}`; any OPTIONS answers 200 with open CORS headers; unknown paths 404 `not found`. GET or HEAD /cdn/<host>/<path> re-serves hosts ending in .vscode-cdn.net with `Access-Control-Allow-Origin: *` and `cache-control: public, max-age=3600`, cached at the edge (other hosts 403 `host not allowed`, other methods 405). The room's sweep alarm starts 20 seconds after a join, doubles after every sweep that evicts nobody and stops past a day until someone joins, so a peer that was killed hard can linger in a long-stable room. Deployed as `codehost-signal` with one Durable Object class; since 0.41 its environment may set MIN_DAEMON_VERSION (see the refusal entry), and worker/room.test.ts tests the room. Already set aside as keep_ts in projects.toml; listed so that nothing found is lost."
 
 # ── hand-back situations found by the first Rust port ──
 
@@ -1612,7 +1709,7 @@ status = "verified"
 ts = "src/cli/commands/open.ts:42; src/cli/commands/open.ts:57 buildUrl; src/cli/commands/open.ts:72 pathFromTarget; src/cli/commands/open.ts:87 pathFromCwd"
 rs = "rs/src/commands/open.rs; rs/src/repo.rs; rs/src/git.rs"
 proof = "rs/parity.json (cases `open …`: about 90 targets and option lines, the saved token in ten shapes and seven that go back, the repository of the current directory in some 25 states, git asked the same commands, no browser asked); rs/src/compare.rs (the buildUrl of open.ts, loaded as it is, on about 10,000 generated targets with and without a token and four pages)"
-note = "(new entry) `codehost open [target] --print`: the URL of `codehost open`, printed as `[codehost] <url>`, exit 0, nothing opened. Native on Linux and macOS (handed back on Windows): every kind of target, -t/--token (trimmed; blank falls back to the saved token), --anon, --page, the saved token from ~/.codehost/config.json (read only where the TypeScript reads it), the repository of the current directory through the same git commands, and the stderr line when there is none. The quirks are kept: `git@host:o/r` is a `<user>@<machine>` path, `https://github.com:443/a/b` keeps its port in the link, a full URL that is not a repository is printed as it is without a token, `--page ''` gives a path alone. Handed back: a saved config that is `null`, a token that is not a string, a config.json that is not strict JSON or has a key twice (JSON.parse's verdicts are not reproduced), a config.json that cannot be read; a host that is not ASCII; without a target, a terminal or FORCE_COLOR (the line on stderr would be red, and whether there is one is known only after asking git, which is not asked twice: so `codehost open --print` typed at a terminal goes back even inside a repository); git output over 1 MiB; the spellings under `option syntax`; and the `hand-back:` situations."
+note = "(new entry) `codehost open [target] --print`: the URL of `codehost open`, printed as `[codehost] <url>`, exit 0, nothing opened. Native on Linux, macOS and Windows: every kind of target, -t/--token (trimmed; blank falls back to the saved token), --anon, --page, the saved token from ~/.codehost/config.json (read only where the TypeScript reads it), the repository of the current directory through the same git commands, and the stderr line when there is none. The quirks are kept: `git@host:o/r` is a `<user>@<machine>` path, `https://github.com:443/a/b` keeps its port in the link, a full URL that is not a repository is printed as it is without a token, `--page ''` gives a path alone. Handed back: a saved config that is `null`, a token that is not a string, a config.json that is not strict JSON or has a key twice (JSON.parse's verdicts are not reproduced), a config.json that cannot be read; a host that is not ASCII; without a target, a terminal or FORCE_COLOR (the line on stderr would be red, and whether there is one is known only after asking git, which is not asked twice: so `codehost open --print` typed at a terminal goes back even inside a repository); git output over 1 MiB; the spellings under `option syntax`; and the `hand-back:` situations."
 
 [[feature]]
 name = "hand-back: package.json, tsconfig.json and jsconfig.json bun warns about"
@@ -1623,12 +1720,12 @@ proof = "rs/parity.json (cases `open beside a …`, `open below a …`, `open in
 note = "(new entry) Before the program starts, bun reads package.json, tsconfig.json and jsconfig.json in the current directory and every directory above it (not those above the program's own file), and writes to stderr, after the program's output, what it does not like: a syntax error, a key given twice at any depth (`Duplicate key`), a `type` other than \"module\"/\"commonjs\" or not a string, an `exports`/`imports` value of the wrong kind or an exports object mixing `.` keys with others, a `browser` mapping that is not a string or boolean; in compilerOptions a `paths` entry that is not an array (`Substitutions for pattern … should be an array`), a `paths` pattern or target with more than one `*` (`Invalid pattern …, must have at most one \"*\" character`), a target that is not relative when there is no baseUrl (`Non-relative path … is not allowed when \"baseUrl\" is not set`), a jsxFactory or jsxFragmentFactory that is not a member expression (`Invalid JSX member expression`, for `a-b`, `a b`, `1x`, `a.`), an unknown `importsNotUsedAsValues` (all seen with bun 1.4.0, each with a source excerpt, coloured on a terminal). It accepts comments, trailing commas, single quotes and hex numbers. The binary answers beside such files only when each is strict JSON plus comments and trailing commas, an object, with no key twice, a `type` of module/commonjs, `exports` a string or an object of uniform keys whose values are strings or condition objects, `imports` an object of such values, `browser` a string or an object of strings and booleans, and for tsconfig/jsconfig no `extends` (bun would read that file too), `compilerOptions` an object with `paths` whose patterns and targets are strings with at most one `*`, every target starting with `./` or `../` unless baseUrl is a non-empty string, a jsxFactory and jsxFragmentFactory that are ASCII identifiers joined by dots, and no `importsNotUsedAsValues`. Anything else goes back, including files bun would accept quietly (a target `*` without baseUrl, a jsxFactory `.a` or empty). The first port missed the `paths` and jsx warnings; the independent verification found the `*` and jsx ones, and the repair found the baseUrl one (case `repair: open beside a tsconfig.json with a paths target not relative and no baseUrl`). A token rejection beside such a file goes back too, although `process.exit(1)` drops bun's warnings and the TypeScript prints only the two rejection lines: needless, and harmless. Common: a JavaScript project with an ordinary package.json and a commented tsconfig.json is answered natively (cases)."
 
 [[feature]]
-name = "hand-back: bun's .env files in the current directory"
-status = "partial"
+name = "bun's .env files in the current directory"
+status = "verified"
 ts = "src/cli/index.ts:1 (bun loads them before the program)"
-rs = "rs/src/runtime.rs"
-proof = "rs/parity.json (cases `open beside a .env …`, `open beside a .env.local …`, `open beside a .env.production …`, and the `verify:` and `repair:` cases with a .env); rs/src/compare.rs (dotenv_keys_cover_what_bun_loads: 597 generated .env files, 400 from the pieces bun's parser cares about, line ends between a key and its `=` among them, one for every byte that is not a key character put before a key, inside it, between it and its `=` and after its `:`, and 7 whose keys are all set; bun 1.4.0 prints its environment beside each: every variable it loaded is a name the binary found, and the environment is untouched beside every file the binary answers)"
-note = "(new entry) bun loads .env, .env.local, .env.development and .env.development.local (others under another NODE_ENV) from the current directory, and only there, into process.env, without overriding a variable that is set, and every program the JavaScript starts inherits them. git reads far more than GIT_* and XDG_*: a .env setting LD_LIBRARY_PATH to a libc git cannot load makes the TypeScript report no repository, and SUDO_UID changes git's verdict on a repository of another user for root (both found by the independent verification; the first port answered both natively and differently). Port: the binary finds every name bun could take for a key (a run of [A-Za-z0-9_.-] followed by blanks and `=` or `:`, anywhere in the file, inside values and comments too; blanks there include CR and LF, since bun 1.4.0 takes `LD_LIBRARY_PATH\\r=<dir>` and `KEY\\n=1` for keys, which the first repair missed and its second pass found: cases `repair: … CR before =`, `repair: … on the next`) and answers only when each of them is already set to something that is not empty, so that bun changes nothing, and the file mentions none of GIT_, XDG_, BUN, NODE, ICU and COLOR. A .env of comments and blank lines, or one setting only HOME and PATH, is answered natively (cases); one that sets anything new (FOO, GITHUB_TOKEN, LANG, `export X=…`, `X: 1`) goes back, as does one that is a directory or cannot be read. So in a project that keeps a .env with its own settings in the current directory, every command goes back: no speed-up there yet. A token rejection beside such a file goes back too, needlessly (bun decides colours before it loads .env, and the rejection does not read the environment)."
+rs = "rs/src/dotenv.rs; rs/src/runtime.rs"
+proof = "rs/src/compare.rs (dotenv_additions_are_what_bun_loads: ~1,400 generated sets of the eight files, lines from the pieces bun's parser cares about, keys set, set to nothing or defined by an earlier file, NODE_ENV and BUN_ENV unset, empty, production, test or other, one file for every byte that is not a key character, a BOM, names in other cases, a directory, a link and a dangling link; bun prints its environment beside each and it must be the given one plus what dotenv::additions says, exactly); rs/parity.json (cases `open … beside every .env file …`, `open … beside a .env …`, the `verify:` and `repair:` cases with a .env; with PARITY_GIT_ENV=1 the git stand-in records the environment git was given, which is compared)"
+note = "(new entry; rewritten 2026-12-24) bun loads, by BUN_ENV, else NODE_ENV, of the environment it was started with: production `.env.production.local`, `.env.local`, `.env.production`, `.env`; test `.env.test.local`, `.env.test`, `.env`; anything else `.env.development.local`, `.env.local`, `.env.development`, `.env`, from the current directory only, into process.env, without overriding a variable that is set (even to nothing) or one an earlier file set, and every program the JavaScript starts inherits them; git reads far more than GIT_* and XDG_* (LD_LIBRARY_PATH, SUDO_UID, LANG, GIT_CONFIG_*). A .env that sets NODE_ENV does not choose the files. Port: rs/src/dotenv.rs is bun 1.4's loader (src/dotenv/env_loader.rs, the same Parser in 1.4.0 to 1.4.5) carried over: a file loads when a name of the directory's listing, lower-cased, is its name and it opens (so `.ENV` loads where names ignore case, macOS and Windows, and not on Linux); a directory, FIFO or dangling link is skipped; the parser (keys of [A-Za-z0-9_.-], blanks and line ends before `=`, `KEY: value`, `export`, values in \", ' or ` over several lines with \\n and \\r in \"…\", CR LF read as LF, `#` ending an unquoted value, a BOM) and the expansion of `$NAME`, `${NAME}`, `${NAME:-default}` and `\\$` after each file, left to right; names compare without ASCII case on Windows. The binary then sets what bun would add in its own environment before it answers, so git, the opener and the update check inherit what they inherit under bun, and removes it before a hand-back, so that bun loads the files itself. Handed back: a file that would add BUN_*, NODE_* (but NODE_ENV), MIMALLOC_* or ICU_*, which bun's runtime reads once the files are loaded; a value that is not UTF-8 or holds a NUL; a file or directory that cannot be read; on Windows a .env that is not a regular file. NODE_ENV in the environment is answered natively now (nothing the CLI loads reads it but updates.mjs, and no package it imports has production or development conditions). bun decides the colour of console.error before it loads the files, so FORCE_COLOR in a .env colours nothing (case). Not compared with bun on Windows by compare.rs (it starts bun with POSIX paths); there the parity cases with a .env run, and the comparison of names without case is a unit test."
 
 [[feature]]
 name = "hand-back: variables for the runtime (BUN_*, NODE_*, MIMALLOC_*, ICU_*, LD_*) and bunfig.toml"
@@ -1662,9 +1759,9 @@ proof = "rs/parity.json (cases `verify: open in a repository whose origin URL is
 note = "(new entry) spawnSync reads at most 1,048,576 bytes of a child's standard output and as many of its standard error; past that bun kills git and reports status null, which git.ts takes for empty output. Measured with bun 1.4.0: never up to 1,048,576 bytes, about half the time at 1.1 MB (it depends on how fast git writes), always from 2 MB. So with an origin URL of 9 MB the TypeScript reports no repository (open prints the home page and its stderr line; dev links the folder), while the first port printed the repository link (found by the independent verification). Port: when either stream of any git call is longer than 1,048,576 bytes, the binary hands back. It has then only asked git read-only questions, which the JavaScript asks again; the cases compare which git commands were asked, not how often. Rare: only an absurd remote URL or git warnings that long."
 
 [[feature]]
-name = "hand-back: everything on Windows"
-status = "missing"
-ts = "src/cli/index.ts:17"
-rs = "rs/src/main.rs; rs/src/js_fallback.rs"
-proof = "rs/parity.json (every case the binary answers on Linux and macOS carries `\"handback\": {\"win32\": …}`); rs/parity/proof.sh on win32-x64 (TypeScript against the binary, and the hand-back check)"
-note = "(new entry) On Windows the binary answers nothing natively: the ported modules are not compiled there (cfg(unix) in rs/src/main.rs), and every invocation goes to src/cli/index.ts, with bun found in PATH with PATHEXT, bun.exe or the bun.cmd that `npm i -g bun` writes, and never node (helper v6; v5 tried bun.exe only). Without bun it says which runtime is missing and exits 1 (see the header). The parity job runs the cases on win32-x64 too, in Git Bash: 428 of the 442 compared TypeScript against the binary, all the same, and the hand-back check shows that each of them reaches the JavaScript. So on Windows the cases prove the hand-back itself: arguments (non-ASCII, line ends, quotes, spaces), variables, the exit code and both streams pass through the binary unchanged, to bun.exe. Through npm's bun.cmd, which cmd.exe runs, the same characters were seen to arrive by hand, but an argument with a line break cannot: the binary says so and exits 127 (see the header). Skipped there: the twelve cases that make a link, a directory with a backslash in its name and a token of 100 KB (see the header). Not compared on Windows: a terminal (no pseudo-terminal), and what git was asked (bun looks programs up with PATHEXT there and never runs the stand-in git, a shell script). Before Windows can be native, at least: the home directory from USERPROFILE, how bun finds git (PATHEXT), path forms (drive letters and backslashes in path.resolve and in links), the console's encoding, process.kill for a daemon's pid. macOS was handed back too until the cases ran there (2026-11-27); what that found is in the header, and was repaired before macOS answered natively. The smoke lines of .github/workflows/rust-npm-release.yml (`open --print`, also as `ch`, `init -f` and a token rejection after installing on every platform) are marked `[native:linux,darwin] [handback:win32]`, so that each platform has to show who answered (rs/src/js_fallback.rs is helper v6)."
+name = "Windows: the ported commands, and what goes back there"
+status = "verified"
+ts = "src/cli/index.ts:30"
+rs = "rs/src/main.rs; rs/src/runtime.rs; rs/src/node.rs; rs/src/git.rs; rs/src/js_fallback.rs"
+proof = "rs/parity.json on win32-x64 (TypeScript against the binary, and the hand-back check: 333 cases answered natively, 133 handed back, 21 skipped); rs/src/compare.rs (win32_paths_resolve_as_bun_does: path.win32.resolve and join on 8,000 generated inputs, compared with bun's on Linux)"
+note = "(new entry; rewritten 2026-12-24) Until 2026-12-24 the binary answered nothing on Windows (cfg(unix)); every case was shown to pass through it to bun unchanged. Now `open --print`, `init`, the token check and dev's registration answer there. The home directory is USERPROFILE (os.homedir() there), which must name a drive (`C:\\` or `C:/`); paths are resolved as path.win32.resolve does (compared with bun), and handed back where it would read a drive's own directory (`C:x`), for UNC and device paths, and for a name that ends in a blank or a dot or holds a character Windows refuses (Windows changes or refuses it where path.resolve keeps it: `init \" ws \"` differed when the cases first ran there); git is found as bun's `which` finds it, and only a plain git.exe is started (see `git subprocess environment and limits`); os.hostname() is GetHostNameW after WSAStartup, process.kill(pid, 0) is OpenProcess with libuv's rights and a check that the process still runs; PATH entries are taken as bun takes them, `;`-separated, empty ones skipped; a TEMP or TMP with a `%` goes back (src/cli/tempenv.ts would rewrite it); a console or any other character device as stdout or stderr goes back where stderr would be written (whether bun colours there was not measured); `open` without --print goes back (`cmd /c start`). The cases mark what goes back on Linux and macOS for reasons that do not arise on Windows (a git without `#!`, bytes that are not UTF-8, which MSYS turns into text, HOME rather than USERPROFILE, an empty PATH entry) per system. Not compared on Windows: a terminal (no pseudo-terminal), and what git was asked (the stand-in git is a shell script, which neither runtime starts). On win32-arm64, where only pnpm installs and node-datachannel never fetches its addon, the binary hands back with node alone, as the JavaScript could not load the addon either (smoke line). The other Windows behaviour of the hand-back (bun found with PATHEXT, bun.exe or npm's bun.cmd, and the line-break limit of bun.cmd) is as before (see the header)."
