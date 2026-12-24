@@ -62,7 +62,7 @@ rust = ["src"]
 keep_ts = { "web" = "browser app; out of scope until decided" }
 
 # ── The rest of the public command-line projects (2026-11-27 inventory) ──────
-# In rough order of size. None has a parity ledger yet.
+# In rough order of size.
 
 [[project]]
 name = "codehost"
@@ -76,7 +76,6 @@ keep_ts = { "worker" = "Cloudflare Worker (signaling room, /cdn proxy); the daem
 
 [[project]]
 name = "fbi-proxy"
-branch = "build/rustify-pipeline"
 repo = "snomiao/fbi-proxy"
 npm = "fbi-proxy"
 crate = "fbi-proxy"

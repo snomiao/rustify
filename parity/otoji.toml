@@ -1,0 +1,130 @@
+# Parity ledger for otoji (npm package otoji, command `otoji`). Format and
+# rules: parity/README.md.
+#
+# First pass, 2026-12-24, at 8f92fd9, release 0.2.6, which npm serves as
+# `latest`. Read in full: cli/otoji-node.mjs, cli/otoji-gdoc.mjs,
+# cli/dictation.mjs, cli/ext.mjs, signal/src/index.ts, src/npm.rs,
+# front/src/main.rs, src/signal_relay.rs, cli/parity.json. The two browser
+# runtimes (cli/dictation-runtime.mjs, cli/ext-runtime.mjs) were looked
+# through only.
+#
+# How it fits together. otoji is the reverse of the other projects: the Rust
+# program is the older and larger one, and the JavaScript is a small npm
+# command that came beside it. Since the npm package became hybrid, `otoji` is
+# a small Rust front (front/src/main.rs) that reads the first word:
+#   help, listen, l, devices, mic, kws, wake, file, server, signal,
+#   transcribe, say, speak, ls, list, read, r, -h, --help, -V, --version
+#              starts `otoji-full`, the whole Rust program
+#   node, gdoc hands over to cli/otoji-node.mjs
+#   anything else (a bare room code, no argument, -d, a word in another
+#   case)      hands over to it too: the old command read it as a room
+# So every native command really runs in Rust, on all six platforms, and
+# everything the JavaScript command did is still JavaScript: the binary hands
+# back, or on Windows starts it as a child, and answers none of it itself.
+#
+# Rust only, with no counterpart in JavaScript, hence no entries: all the
+# native commands above. The old command would have read `otoji ls` as "join
+# the room ls" and answered --help with its usage line and exit 2; those
+# words now mean the native commands.
+#
+# Proof. None compares a port, because none exists. cli/parity.json has 12
+# cases (`js/...`) that run the JavaScript and the binary side by side, all
+# handed back, and 23 (`native/...`) that only check that the binary answered
+# by itself. Read in the logs of the run that released 0.2.6 (snomiao/otoji
+# actions run 50163740877, 2026-12-17), on linux-x64, darwin-arm64, win32-x64
+# and win32-arm64: "all 12 case(s) behave the same", "23 case(s) answered by
+# the binary, 12 handed back". (That run is red: four of the six jobs that
+# install from npm afterwards failed; the two whose logs were read asked
+# before npm served 0.2.6.) For this pass 0.2.6 was installed with bun into
+# a temporary prefix on linux-x64: `otoji --version` answered natively;
+# `otoji node`, `otoji` and `otoji some-room` were handed back.
+#
+# Left out, on purpose: the web app (web/, keep_ts), the tray program
+# (otoji-tray, Rust already), tab-dictation/ and the browser extension, the
+# demos, the package @otoji/core (Rust bindings for Node), and
+# scripts/otoji-listen-qa.ts and cli/build-ext-runtime.mjs (QA and build
+# tools, not shipped as commands).
+
+reconciled = "8f92fd9"
+
+[[feature]]
+name = "otoji node <host/room/nodeId>: join a room of a graph from the terminal"
+status = "missing"
+ts = "cli/otoji-node.mjs:36; cli/otoji-node.mjs:65; cli/otoji-node.mjs:80"
+note = "Parses host, room and node (otoji.org by default, ws for loopback, $OTOJI_SIGNAL overrides), joins the signaling relay over a WebSocket with a name, a device id and a lan/wan badge, pings every 10 s and connects again 1 s after a drop. Needs a global WebSocket: Node 22, bun or Deno."
+
+[[feature]]
+name = "otoji node: standard input to the graph's pipe nodes, and their text to standard output"
+status = "missing"
+ts = "cli/otoji-node.mjs:73; cli/otoji-node.mjs:89; cli/otoji-node.mjs:113"
+note = "One line is one message; lines read before the socket is open are queued. The end of the input ends the command, exit 0."
+
+[[feature]]
+name = "otoji <room>, or otoji with $OTOJI_ROOM: the same without the word node"
+status = "missing"
+ts = "cli/otoji-node.mjs:31"
+note = "src/npm.rs hands over everything that is not a native command's name. With no room at all it prints the usage line, exit 2."
+
+[[feature]]
+name = "otoji node -d (--debug): activity on standard error"
+status = "missing"
+ts = "cli/otoji-node.mjs:45"
+
+[[feature]]
+name = "otoji gdoc [doc]: follow a Google Doc in a headless Chrome"
+status = "missing"
+ts = "cli/otoji-gdoc.mjs:135; cli/otoji-gdoc.mjs:108; cli/otoji-gdoc.mjs:163"
+note = "Drives Chrome over its DevTools WebSocket, hooks the page's sync channel and exports the text again on each change. Options --port, --chrome, --headed, -d. Not exercised by any test, in either language: the parity cases do not reach Chrome."
+
+[[feature]]
+name = "otoji gdoc: GET /live?doc=<id> as server-sent events, and the status page"
+status = "missing"
+ts = "cli/otoji-gdoc.mjs:219"
+note = "On 127.0.0.1:8992 by default; the web app's Google Doc node reads it."
+
+[[feature]]
+name = "otoji gdoc: finding Chrome ($CHROME_PATH, --chrome) and the profile kept in ~/.otoji/gdoc-chrome"
+status = "missing"
+ts = "cli/otoji-gdoc.mjs:63; cli/otoji-gdoc.mjs:108"
+note = "--headed is for signing in once, so that private documents open later."
+
+[[feature]]
+name = "otoji/dictation: the browser library that opens or embeds dictation"
+status = "missing"
+ts = "cli/dictation.mjs; cli/dictation-runtime.mjs"
+note = "Web pages import it, which a binary cannot serve. It stays JavaScript as long as the package exports it."
+
+[[feature]]
+name = "otoji/ext: the browser library that attaches the extension's clients"
+status = "missing"
+ts = "cli/ext.mjs; cli/ext-runtime.mjs"
+note = "As otoji/dictation. ext-runtime.mjs is generated from tab-dictation/."
+
+[[feature]]
+name = "signaling relay: rooms, peers, signals, the shared graph and pipe messages"
+status = "partial"
+ts = "signal/src/index.ts:112; signal/src/index.ts:168"
+rs = "src/signal_relay.rs:59; src/signal_relay.rs:163"
+note = "The TypeScript is the Cloudflare Worker behind otoji.org/signal; the Rust is `otoji signal`, a relay for one's own network, not a replacement that is deployed. Both speak hello, peer-joined, peer-left, signal, graph-patch, graph-get, ping and pipe. Rust differs: the path is /{room} without /signal; peers in hello lack lastSeen, winStart and winCount; pipe passes on every field but `to`, not only node, text and src; a replaced connection is closed without a code; the graph is lost when the process ends. src/signal_relay.rs has one test, which does not compare the two."
+
+[[feature]]
+name = "signaling relay: GET /signal/{room}/graph and fed-graph (federation)"
+status = "missing"
+ts = "signal/src/index.ts:116; signal/src/index.ts:232"
+
+[[feature]]
+name = "signaling relay: GET /signal/turn, short-lived TURN credentials"
+status = "missing"
+ts = "signal/src/index.ts:51"
+
+[[feature]]
+name = "signaling relay: 32 peers a room, the message limits with their close codes, and dropping silent peers"
+status = "missing"
+ts = "signal/src/index.ts:98; signal/src/index.ts:127; signal/src/index.ts:316"
+note = "The worker refuses the 33rd peer, closes with 1008 over 300 messages in 10 s and with 1009 over 256 KiB, and drops peers silent for too long. Rust ignores a message over 256 KiB without a word and has none of the others."
+
+[[feature]]
+name = "signaling relay: answers to plain HTTP requests, with CORS"
+status = "missing"
+ts = "signal/src/index.ts:38; signal/src/index.ts:124"
+note = "The Rust relay takes WebSocket handshakes only."

@@ -1,5 +1,18 @@
 # otoji
 
+## State (otoji 0.2.6, 2026-12-24)
+
+`bun i -g otoji` gives the native program on all six platforms: `listen`,
+`say`, `ls` and the other native commands run in Rust. `otoji node`,
+`otoji gdoc` and a bare room code are handed back to the package's
+JavaScript. See [the ledger](../parity/otoji.toml). The web app stays
+TypeScript.
+
+What follows is the survey from before that release; its release state, its
+plan and the second of its open decisions are out of date.
+
+## Survey, 2026-11-26
+
 Survey of `/code/snomiao/otoji/tree/main` on 2026-11-26 (crate v0.1.62). Based
 on reading the tree; nothing was built or run.
 

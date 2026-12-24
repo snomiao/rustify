@@ -1,0 +1,156 @@
+# Parity ledger for fbi-proxy (npm package fbi-proxy, commands `fbi-proxy` and
+# `fbip`). Format and rules: parity/README.md.
+#
+# First pass, 2026-12-24, at 3961959, release 1.20.1, which npm serves as
+# `latest`. Read: ts/ (setup.ts, serve.ts and the Caddy and wizard files by
+# their outline and the parts cited), the arguments, routing, admin API and
+# start-up of rs/, package.json, the workflows, and the tests' titles. For
+# what a user sees, docs/cli-rollout.md.
+#
+# How it fits together, the other way round from the other projects: both
+# commands are dist/cli.js, a bun script built from ts/cli.ts, for every
+# invocation on every platform. That script starts the Rust proxy, which it
+# finds in the platform package (ts/nativeBinary.ts). So `bun i -g fbi-proxy`
+# puts the Rust proxy on all six platforms, but no command is a native
+# binary, and none runs without bun.
+#
+# Rust only, with no counterpart in TypeScript, hence no entries of its own:
+# the proxy. Host routing (3000.fbi.com, api--8080, routes.yaml and conf.d),
+# WebSockets, TLS with its own certificate, the admin API with /rules and
+# /metrics, reloading on change (rs/fbi-proxy.rs, rs/routes.rs, rs/tls.rs,
+# rs/metrics.rs).
+#
+# `partial` below means: the work is the Rust proxy's, the command around it
+# is TypeScript. Started directly, the Rust binary is not yet a stand-in for
+# the command: it has no subcommands, -h is --host, its --version says 0.1.1,
+# its default port is always 2432 (443 with --tls) where the command looks
+# for a free one, and it has no --dev, --with-caddy or --with-auth.
+#
+# Proof. None, so nothing is `verified` or could be. The release workflow
+# passes no `parity:` command. e2e/implementation-comparison.test.ts is titled
+# as a comparison of Rust and TypeScript, but its TypeScript side is
+# `bun ts/cli.ts`, which starts the same Rust proxy: it compares Rust with
+# itself. The Tests workflow that would run it was red on each of the 12 runs
+# listed since 2026-11-18; in the one log read (run 48701375430) it stopped at
+# installing the browser, before any test.
+# For this pass 1.20.1 was installed with bun into a temporary prefix on
+# linux-x64: --dev started the proxy from the platform package, `up`, `ps` and
+# `down` worked against it, `ps` without a proxy exits 1, and a plain
+# `fbi-proxy --domain x.test` says "macOS only", exit 2.
+#
+# For the owner. In the installed package `--with-auth` cannot work: it runs
+# lib/fbi-auth/src/server.ts, which the package does not contain. Seen with
+# 1.20.1: `error: Module not found ".../lib/fbi-auth/src/server.ts"`, then the
+# command shuts the proxy down again.
+#
+# Left out: ts/install-port-forward.ts (a package.json script of the
+# checkout, no command reaches it), ts/buildFbiProxy.ts and
+# ts/getProxyFilename.ts (finding the binary, which goes once the command is
+# the binary), lab/ and e2e/.
+
+reconciled = "3961959"
+
+[[feature]]
+name = "fbi-proxy, plain or with setup: the one-time macOS setup"
+status = "missing"
+ts = "ts/cli.ts:94; ts/setup.ts:22"
+note = "What the command does with no foreground flag, no other command and no FBI_PROXY_PORT: registers the daemon with oxmgr, makes and trusts a certificate, forwards port 443 with pf, and checks https://<domain>. On other systems it says \"macOS only\" and exits 2."
+
+[[feature]]
+name = "fbi-proxy setup --uninstall"
+status = "missing"
+ts = "ts/setup.ts:193"
+
+[[feature]]
+name = "fbi-proxy --dev, or with FBI_PROXY_PORT: run the proxy in the foreground"
+status = "partial"
+ts = "ts/cli.ts:107; ts/cli.ts:163; ts/cli.ts:176; ts/cli.ts:233"
+rs = "rs/fbi-proxy.rs:1181; rs/fbi-proxy.rs:1414"
+note = "The proxying is Rust. TypeScript does the rest: the arguments, the first free port from 2432 on, the lines before and after the proxy's own, stopping on Ctrl+C. Without --tls it does not pass --domain on to the proxy, so the proxy answers for any host unless FBI_PROXY_DOMAIN is set."
+
+[[feature]]
+name = "fbi-proxy --tls: serve HTTPS from the proxy itself"
+status = "partial"
+ts = "ts/cli.ts:167; ts/cli.ts:247"
+rs = "rs/tls.rs; rs/fbi-proxy.rs:1181"
+note = "Rust makes the certificate and terminates TLS, on 443 by default. TypeScript asks for root where the port needs it (sudo, or the macOS dialog) and refuses --tls with --with-caddy."
+
+[[feature]]
+name = "fbi-proxy --with-caddy: Caddy in front (--acme-email, --tls-mode)"
+status = "missing"
+ts = "ts/cli.ts:395; ts/auth/caddyfileGen.ts:61; ts/auth/spawnCaddy.ts:86"
+
+[[feature]]
+name = "downloading Caddy, checked against its published SHA-512 (FBI_CADDY_AUTO_DOWNLOAD)"
+status = "missing"
+ts = "ts/auth/downloadCaddy.ts:109; ts/auth/spawnCaddy.ts:28"
+
+[[feature]]
+name = "fbi-proxy --with-auth: the sign-in gateway beside the proxy"
+status = "missing"
+ts = "ts/cli.ts:325; ts/auth/spawnFbiAuth.ts:11; lib/fbi-auth/src/server.ts"
+note = "Broken in the installed package: see the header. The gateway itself (lib/fbi-auth: Google and Firebase sign-in, a local provider, the session cookie, verify for Caddy, the audit log) is a TypeScript server of its own and is counted here as one feature; a port would split it."
+
+[[feature]]
+name = "the gateway's settings: --reconfigure, the wizard, auth.json, FBI_AUTH_* variables"
+status = "missing"
+ts = "ts/auth/setupWizard.ts:17; ts/auth/authConfig.ts:47; ts/auth/authConfig.ts:67"
+
+[[feature]]
+name = "fbi-proxy serve <host> <target>: publish one service over HTTPS until Ctrl+C"
+status = "missing"
+ts = "ts/serve.ts:415; ts/serve.ts:109; ts/serve.ts:296"
+note = "Runs a Caddy of its own and does not use the Rust proxy at all. Options --https, --bind, --domain, --tls internal|acme, --rewrite-host."
+
+[[feature]]
+name = "fbi-proxy serve --bg, <host> off, status [--json], reset"
+status = "missing"
+ts = "ts/serve.ts:415; ts/serve.ts:168; ts/serve.ts:195; ts/serve.ts:396"
+note = "The list is kept in serve.json, under a lock, without the entries whose process has gone."
+
+[[feature]]
+name = "fbi-proxy serve: trusting Caddy's local certificate authority, and the warning for hosts that do not resolve to loopback"
+status = "missing"
+ts = "ts/serve.ts:357; ts/serve.ts:376"
+
+[[feature]]
+name = "fbi-proxy up: apply fbi-proxy.yaml to the running proxy"
+status = "missing"
+ts = "ts/rulesCli.ts:117; ts/adminClient.ts:97"
+note = "The server's side, PUT /rules, is Rust (rs/fbi-proxy.rs:811); the command is not. -f names the file, -p the namespace."
+
+[[feature]]
+name = "fbi-proxy down: remove a project's rules"
+status = "missing"
+ts = "ts/rulesCli.ts:128; ts/adminClient.ts:115"
+
+[[feature]]
+name = "fbi-proxy ps and config: list the rules in force (-o table, json, yaml)"
+status = "missing"
+ts = "ts/rulesCli.ts:143; ts/rulesCli.ts:55; ts/adminClient.ts:90"
+
+[[feature]]
+name = "reading and checking fbi-proxy.yaml and its rules"
+status = "partial"
+ts = "ts/routes.ts:74; ts/routes.ts:151; ts/routes.ts:209"
+rs = "rs/routes.rs"
+note = "The Rust proxy reads and checks the same rules when they reach it, in other words. The compose file's own shape (`name`) and the check before sending are TypeScript."
+
+[[feature]]
+name = "fbi-proxy upgrade [--check] [--to <version>]"
+status = "missing"
+ts = "ts/updates.ts:18; updates.mjs"
+note = "rs/update_check.rs has code for an upgrade, but nothing calls it."
+
+[[feature]]
+name = "the daily look for a newer version, and its notice"
+status = "partial"
+ts = "ts/cli.ts:63; updates.mjs"
+rs = "rs/update_check.rs; rs/fbi-proxy.rs:1367"
+note = "The running proxy looks and logs in Rust, with the settings ts/updates.ts:66 hands it. The notice a command prints as it ends is TypeScript."
+
+[[feature]]
+name = "fbi-proxy --version and --help"
+status = "missing"
+ts = "ts/cli.ts:153; ts/packageVersion.ts:13"
+note = "Without a foreground flag both reach the setup, not these. The Rust binary's own answers are other ones."

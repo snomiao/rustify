@@ -1,5 +1,20 @@
 # fbi-proxy
 
+## State (fbi-proxy 1.20.1, 2026-12-24)
+
+npm serves six platform packages with the Rust proxy in them. The commands
+`fbi-proxy` and `fbip` are still a bun script for every invocation; it starts
+that proxy. Nothing compares Rust with TypeScript. What each command does,
+and where, is in [the ledger](../parity/fbi-proxy.toml); how the package was
+switched over is in [cli-rollout.md](cli-rollout.md).
+
+In the installed package `--with-auth` fails: it needs `lib/fbi-auth`, which
+the package does not contain.
+
+What follows is the survey from before that release.
+
+## Survey, 2026-11-27
+
 Survey of `snomiao/fbi-proxy` at `65a6214` (npm 1.18.0) on 2026-11-27.
 
 fbi-proxy already has a Rust core: the proxy itself (`rs/`, about 3,200
