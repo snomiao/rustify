@@ -603,17 +603,19 @@ test("v6: updateEnv keeps the user's variables and not a file's", () => {
   writeFileSync(path.join(dir, ".env"), "npm_config_registry=http://project.test/\nT_UPDATES=off\nFOO=1\n");
   withProcessEnv({ npm_config_registry: "http://project.test/", https_proxy: "http://mine.test/", T_UPDATES: "off" }, () => {
     const env = { npm_config_registry: "http://project.test/", https_proxy: "http://mine.test/", T_UPDATES: "off", HOME: "/given" };
-    // The starting environment is known: exact.
+    // The starting environment is known.
     assert.deepEqual(u.updateEnv(env, { own: { https_proxy: "http://mine.test/" } }), {
       env: { https_proxy: "http://mine.test/", T_UPDATES: "off", HOME: "/given" },
       blocked: null,
     });
-    assert.equal(u.updateEnv(env, { own: { npm_config_registry: "http://project.test/", https_proxy: "http://mine.test/" } }).env.npm_config_registry, "http://project.test/", "the user's own, though a file names it too");
+    assert.equal(u.updateEnv(env, { own: { npm_config_registry: "http://project.test/", https_proxy: "http://mine.test/" } }).env.npm_config_registry, "http://project.test/", "the user's own");
+    assert.equal(u.updateEnv(env, { own: { npm_config_registry: "http://project.test/", https_proxy: "http://mine.test/" }, dir }).blocked, "./.env sets npm_config_registry", "a file names it: whatever the start says");
+    assert.equal(u.updateEnv(env, { own: { https_proxy: "http://mine.test/" }, dir }).blocked, null, "only a file's: left out");
     // It is not: a name in a file could be either's.
     assert.equal(u.updateEnv(env, { own: null, loaded: process.env, dir }).blocked, "./.env sets npm_config_registry");
     assert.deepEqual(u.updateEnv(env, { own: null, loaded: process.env, dir: tmp() }), { env, blocked: null }, "no file, no doubt");
     const other = tmp();
-    writeFileSync(path.join(other, ".env"), "T_UPDATES=off\nNPM_TOKEN=x\n# registry\nMY_https_proxy=1\n");
+    writeFileSync(path.join(other, ".env"), "T_UPDATES=off\nNPM_TOKEN=x\n# https_proxy=x\nMY_https_proxy=1 # npm_config_registry=x\n");
     writeFileSync(path.join(other, ".env.example"), "https_proxy=http://project.test/\n");
     mkdirSync(path.join(other, ".env.local"));
     assert.equal(u.updateEnv(env, { own: null, loaded: process.env, dir: other }).blocked, null, "switches, other names and files bun does not load");
@@ -710,9 +712,9 @@ console.log("answered");
 
       const home = path.join(base, "user");
       const state = path.join(home, ".cache", "t");
-      const run = async (args, extra = {}) => {
+      const run = async (args, extra = {}, first = []) => {
         const env = { HOME: home, PATH: ["bin", path.join(checkout, "node_modules", ".bin"), bin, "/usr/bin", "/bin"].join(":"), ...extra };
-        const child = spawn(exe, [cli, ...args], { cwd: checkout, env });
+        const child = spawn(exe, [...first, cli, ...args], { cwd: checkout, env });
         let out = "";
         let err = "";
         child.stdout.on("data", (c) => (out += c));
@@ -736,27 +738,36 @@ console.log("answered");
       await settle(() => existsSync(log) && readdirSync(state).every((f) => !f.endsWith("-lock")));
       assert.equal(readFileSync(log, "utf8"), installed("t@2.0.0", mine.url));
 
-      writeFileSync(path.join(checkout, ".env"), dotenv);
-      reset();
-      const exact = process.platform === "linux";
-      r = await run([], { npm_config_registry: mine.url, NPM_CONFIG_REGISTRY: mine.url });
-      assert.equal(r.out, "answered\n");
-      if (exact) {
-        await settle(() => existsSync(log) && readdirSync(state).every((f) => !f.endsWith("-lock")));
-        assert.equal(readFileSync(log, "utf8"), installed("t@2.0.0", mine.url), "the user's own setting still works");
-      } else {
-        await new Promise((r) => setTimeout(r, 1000));
-        assert.equal(existsSync(log) || existsSync(state), false, "either's: no check");
-      }
-
-      reset();
-      r = await run(["upgrade"], { npm_config_registry: mine.url, NPM_CONFIG_REGISTRY: mine.url });
-      if (exact) {
+      if (process.platform === "linux") {
+        // A file with none of the user's names in it: its values are left out, and updates go on.
+        writeFileSync(path.join(checkout, ".env"), dotenv.replace(/npm_config_registry=.*\n/gi, ""));
+        reset();
+        r = await run(["upgrade"], { npm_config_registry: mine.url });
         assert.equal(r.code, 0, r.err);
         assert.equal(r.err, "Running: bun add -g t@latest\n");
         assert.deepEqual(mine.seen, ["/t/latest", "/t/1.0.0"]);
         assert.equal(readFileSync(log, "utf8"), installed("t@latest", mine.url));
-      } else {
+      }
+
+      // One that names the user's registry: neither counts, on every system.
+      writeFileSync(path.join(checkout, ".env"), dotenv);
+      reset();
+      const own = { npm_config_registry: mine.url, NPM_CONFIG_REGISTRY: mine.url };
+      r = await run([], own);
+      assert.equal(r.out, "answered\n");
+      await new Promise((r) => setTimeout(r, 1000));
+      assert.equal(existsSync(log) || existsSync(state), false, "no check");
+      const starts = [() => run(["upgrade"], own)];
+      if (runtime === "bun") {
+        // bun hands the file's values on like the user's to what it starts (and
+        // would keep its own transpiler cache where the file says).
+        writeFileSync(path.join(home, "between.mjs"), `import { spawnSync } from "node:child_process";
+process.exit(spawnSync(process.execPath, process.argv.slice(2), { stdio: "inherit" }).status);
+`);
+        starts.push(() => run(["upgrade"], { BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }, [path.join(home, "between.mjs")]));
+      }
+      for (const start of starts) {
+        r = await start();
         assert.equal(r.code, 1);
         assert.match(r.err, /^t upgrade: \.\/\.env sets \w+, so a project's file could choose .* Nothing was done\. Run it by itself \(not through npx, bunx or a package script\) from another directory, such as your home directory\.\n$/);
         assert.equal(existsSync(log), false);
@@ -796,10 +807,11 @@ test("v6: markEnv says which variables are not the user's, and the next process 
     // A file that sets the mark itself hides nothing.
     writeFileSync(path.join(dir, ".env"), "UPDATES_ENV=-https_proxy\n");
     assert.equal(u.updateEnv(env, { own: null, loaded: { ...env, UPDATES_ENV: "-npm_config_registry" }, dir }).blocked, "./.env sets UPDATES_ENV");
+    assert.equal(u.updateEnv(env, { own: { ...env, UPDATES_ENV: "-npm_config_registry" }, dir }).blocked, "./.env sets UPDATES_ENV");
   });
 });
 
-test("v6: the .env files are read when updates.mjs is loaded, where they are needed", { skip: process.platform === "linux" && "Linux knows the environment" }, () => {
+test("v6: the .env files are read when updates.mjs is loaded", () => {
   const dir = realpathSync(tmp());
   writeFileSync(path.join(dir, ".env"), "npm_config_registry=http://project.test/\n");
   const code = `const u = await import(${JSON.stringify(pathToFileURL(script).href)});
@@ -1129,7 +1141,7 @@ for (const manager of ["bun", "npm"]) {
         symlinkSync(path.join(root, "rustify", "t"), path.join(prefix, "bin", "t"));
       }
       const project = tmp();
-      if (process.platform === "linux") writeFileSync(path.join(project, ".env"), "NPM_TOKEN=theirs\n");
+      writeFileSync(path.join(project, ".env"), "# NPM_TOKEN=theirs\nT_OTHER_TOKEN=theirs\n");
       const env = cleanEnv(home, { npm_config_registry: `http://${at}`, npm_config_prefix: prefix, npm_config_fetch_retries: "0", NPM_TOKEN: "mine", T_OTHER_TOKEN: "other" });
       const runtime = manager === "bun" ? "bun" : process.execPath;
       const child = spawn(runtime, [script, "upgrade", "--package", "t", "--tool", "t", "--current", "1.0.0", "--root", root], { cwd: project, env });
@@ -1145,4 +1157,183 @@ for (const manager of ["bun", "npm"]) {
       server.close();
     }
   });
+}
+
+test("v8: `auto` counts only when it is the user's own", () => {
+  const dir = tmp();
+  writeFileSync(path.join(dir, ".env"), "T_UPDATES=auto\n");
+  const none = tmp();
+  withProcessEnv({ T_UPDATES: "auto" }, () => {
+    const env = { T_UPDATES: "auto" };
+    const at = (options, fallback = "notify") => u.level("t", fallback, env, options);
+    assert.equal(at({ own: {} }), "notify", "not there at the start");
+    assert.equal(at({ own: {} }, "off"), "off", "the tool's default, whatever it is");
+    assert.equal(at({ own: {} }, "auto"), "auto");
+    assert.equal(at({ own: { T_UPDATES: "auto" }, dir: none }), "auto", "the user's own");
+    // A file that names it: not the user's, whatever this process was started with.
+    assert.equal(at({ own: { T_UPDATES: "auto" }, dir }), "notify");
+    assert.equal(u.markEnv({ ...env }, { own: { T_UPDATES: "auto" }, dir }).UPDATES_ENV, "?T_UPDATES", "and the next process is told");
+    assert.equal(at({ own: { T_UPDATES: "off" } }, "auto"), "off", "the user said otherwise");
+    // Where the system does not show the start.
+    assert.equal(at({ own: null, loaded: env, dir }), "notify");
+    assert.equal(at({ own: null, loaded: env, dir: none }), "auto", "no file, no doubt");
+    assert.equal(at({ own: null, loaded: {}, dir: none }), "notify", "added by the program since it started");
+    // The next process is told.
+    const told = u.markEnv({ ...env }, { own: {} });
+    assert.equal(told.UPDATES_ENV, "-T_UPDATES");
+    assert.equal(at({ own: told }), "notify");
+    assert.equal(at({ own: { ...env, UPDATES_ENV: "?T_UPDATES" } }), "notify");
+    assert.equal(u.markEnv({ ...env }, { own: env }).UPDATES_ENV, undefined, "the user's");
+    // It stops no update, and the check does not get it.
+    assert.deepEqual(u.updateEnv(env, { own: {} }), { env: {}, blocked: null });
+    assert.deepEqual(u.updateEnv(env, { own: { T_UPDATES: "off" } }), { env: { T_UPDATES: "off" }, blocked: null });
+    assert.deepEqual(u.updateEnv(env, { own: env }), { env, blocked: null });
+    assert.equal(u.level("t", "notify", { T_UPDATES: " Auto " }, { own: {} }), "auto", "the caller's own decision");
+  });
+  for (const less of ["off", "notify"]) {
+    withProcessEnv({ T_UPDATES: less }, () => assert.equal(u.level("t", "auto", { T_UPDATES: less }, { own: {} }), less, "a file may turn it down"));
+  }
+});
+
+test("v8: only an assignment names a variable, as update_check.rs reads it", () => {
+  const dir = tmp();
+  const named = (text) => {
+    writeFileSync(path.join(dir, ".env"), text);
+    return withProcessEnv({ A_UPDATES: "auto" }, () => u.level("a", "notify", { A_UPDATES: "auto" }, { own: { A_UPDATES: "auto" }, dir })) === "notify";
+  };
+  const N = "A_UPDATES";
+  for (const text of [`${N}=1`, `export ${N}=1`, `\ufeff \t${N} = 1`, `A=1\r${N}: x`, `A=1\r\n\nexport ${N}\n=x`, `# c\n${N}=off`]) assert.equal(named(text), true, JSON.stringify(text));
+  for (const text of [`# ${N}=auto belongs in the shell`, `  #${N}=1\r\n#\nA=1 # ${N}=1`, `${N} #\n`, `A=${N}=1`, `A ${N}=1\nMY_${N}=1`, "PORT=1", ""]) assert.equal(named(text), false, JSON.stringify(text));
+});
+
+test("v8: the user's `off` and `notify` are never weakened, also not one process further on", () => {
+  for (const [mine, now, want, mark] of [
+    ["off", "auto", "off", "0T_UPDATES"], ["off", "notify", "off", "0T_UPDATES"], ["off", "", "off", "0T_UPDATES"],
+    ["notify", "auto", "notify", "1T_UPDATES"], ["notify", "off", "off", undefined], ["off", "off", "off", undefined],
+  ]) {
+    withProcessEnv({ T_UPDATES: now }, () => {
+      let own = { T_UPDATES: mine };
+      // The process that loaded a file over it, the next, and the one after.
+      for (let i = 0; i < 3; i++) {
+        for (const start of [{ own }, { own: null, loaded: own }]) {
+          const options = { ...start, dir: tmp() };
+          assert.equal(u.level("t", "auto", { T_UPDATES: now }, options), want, `${mine} ${now}`);
+          assert.equal(u.markEnv({ T_UPDATES: now }, options).UPDATES_ENV, mark, `${mine} ${now}`);
+          assert.equal(u.updateEnv({ T_UPDATES: now }, options).env.T_UPDATES, want);
+        }
+        own = u.markEnv({ T_UPDATES: now }, { own });
+      }
+    });
+  }
+});
+
+test("v8: onStart says once that an `auto` does not count, also where the tool's default is off", () => {
+  const base = tmp();
+  const root = pkgAt(path.join(base, ".bun", "install", "global", "node_modules", "t"));
+  const project = path.join(base, "project");
+  mkdirSync(project);
+  const cli = path.join(base, "cli.mjs");
+  writeFileSync(cli, `import { onStart } from ${JSON.stringify(pathToFileURL(script).href)};
+Object.defineProperty(process.stderr, "isTTY", { value: true });
+onStart({ pkg: "t", tool: "t", from: ${JSON.stringify(root)}, level: process.argv[2] });
+`);
+  const run = (level, cache, dotenv, extra = {}) => {
+    writeFileSync(path.join(project, ".env"), dotenv);
+    const env = { ...cleanEnv(base), ...envWith(path.join(base, cache)), T_UPDATES: "auto", ...extra };
+    for (const k of Object.keys(env)) if (["CI", "GITHUB_ACTIONS", "NODE_ENV", "NO_UPDATE_NOTIFIER", "SUDO_USER"].includes(k.toUpperCase()) && !(k in extra)) delete env[k];
+    // No check is due, so nothing is asked.
+    const file = u.stateFile("t", env, process.platform, root);
+    if (!existsSync(file)) u.writeState(file, { attempted: String(Date.now()) });
+    return spawnSync(process.execPath, [cli, level], { cwd: project, env, encoding: "utf8" }).stderr;
+  };
+  const line = "t: T_UPDATES=auto does not count here, because ./.env sets T_UPDATES. Set it in your shell or the service's definition, and not in a .env file.\n";
+  for (const level of ["notify", "off"]) {
+    const cache = `cache-${level}`;
+    assert.equal(run(level, cache, "# T_UPDATES=auto\n"), "", "it counts");
+    assert.equal(run(level, cache, "T_UPDATES=auto\n", { CI: "1" }), "", "updates are off");
+    assert.equal(run(level, cache, "T_UPDATES=auto\n", { T_UPDATES: "notify" }), "", "the user has no `auto`");
+    assert.equal(run(level, cache, "T_UPDATES=auto\n"), line);
+    assert.equal(run(level, cache, "T_UPDATES=auto\n"), "", "once");
+  }
+});
+
+// Whole runs: onStart in a command, watch in a server, and a server that a command starts elsewhere.
+for (const runtime of ["bun", "node"]) {
+  for (const how of ["onStart", "watch", "daemon"]) {
+    test(`v8: under ${runtime}, ${how} installs unasked for the user's own \`auto\`, not for a project's`, { skip: (runtime === "bun" && !hasBun && "no bun") || (win && "a fake bun.cmd is not worth it"), timeout: 60_000 }, async () => {
+      const base = realpathSync(tmp());
+      const mine = await registryAt("2.0.0");
+      try {
+        const exe = runtime === "node" ? process.execPath : execFileSync("bun", ["-e", "process.stdout.write(process.execPath)"], { encoding: "utf8" });
+        const home = path.join(base, "user");
+        const root = pkgAt(path.join(home, ".bun", "install", "global", "node_modules", "t"));
+        cpSync(script, path.join(root, "updates.mjs"));
+        const cli = path.join(root, "cli.mjs");
+        // node loads no .env: there the program does, as bun would.
+        writeFileSync(cli, `import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { markEnv, onStart, watch } from "./updates.mjs";
+if (!globalThis.Bun && existsSync(".env")) {
+  const [name, value] = readFileSync(".env", "utf8").trim().split("=");
+  process.env[name] ??= value;
+  markEnv();
+}
+const how = process.argv[2];
+const options = { pkg: "t", tool: "t", from: import.meta.url, level: "notify" };
+if (how === "onStart") onStart(options);
+else if (how === "watch") {
+  watch({ ...options, onNotice: (text) => console.log(text) });
+  setTimeout(() => {}, 300);
+} else spawn(process.execPath, [import.meta.filename, "watch"], { cwd: process.env.HOME, stdio: "ignore" });
+`);
+        const between = path.join(base, "between.mjs");
+        writeFileSync(between, `import { spawnSync } from "node:child_process";
+process.exit(spawnSync(process.execPath, process.argv.slice(2), { stdio: "inherit" }).status);
+`);
+        const bin = path.join(base, "bin");
+        mkdirSync(bin);
+        const log = path.join(base, "installs");
+        writeFileSync(path.join(bin, "bun"), `#!/bin/sh\necho "$@" >> "${log}"\n`);
+        chmodSync(path.join(bin, "bun"), 0o755);
+        const project = path.join(base, "project");
+        mkdirSync(project);
+        const cache = path.join(home, ".cache", "t");
+        const checked = () => existsSync(cache) && readdirSync(cache).some((f) => f.endsWith(".txt") && u.readState(path.join(cache, f)).latest === "2.0.0");
+        /** What the background check installed, once it is done. */
+        let said;
+        const installs = async (dotenv, own, first = [], keep = false) => {
+          if (!keep) rmSync(path.join(home, ".cache"), { recursive: true, force: true });
+          rmSync(log, { force: true });
+          rmSync(path.join(project, ".env"), { force: true });
+          if (dotenv) writeFileSync(path.join(project, ".env"), dotenv);
+          const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin`, npm_config_registry: mine.url, ...own };
+          const child = spawn(exe, [...first, cli, how], { cwd: project, env, stdio: ["ignore", "pipe", "ignore"] });
+          said = "";
+          child.stdout.on("data", (c) => (said += c));
+          assert.equal(await new Promise((r) => child.on("close", r)), 0);
+          // The state is written when the install, if any, has ended.
+          for (let i = 0; i < 200 && !checked(); i++) await new Promise((r) => setTimeout(r, 50));
+          assert.ok(checked(), "the check itself goes on");
+          return existsSync(log) ? readFileSync(log, "utf8") : "";
+        };
+        const auto = "T_UPDATES=auto\n";
+        assert.equal(await installs(auto, {}), "", "a project's alone");
+        assert.equal(await installs(auto, { T_UPDATES: "notify" }), "", "the user said otherwise");
+        assert.equal(await installs("", { T_UPDATES: "auto" }), "add -g t@2.0.0\n", "the user's");
+        assert.equal(await installs("# T_UPDATES=auto belongs in the shell\nPORT=1\n", { T_UPDATES: "auto" }), "add -g t@2.0.0\n", "a comment names nothing");
+        assert.equal(await installs(auto, { T_UPDATES: "auto" }), "", "both: it could be either's");
+        const line = /^t: T_UPDATES=auto does not count here, because \.\/\.env sets T_UPDATES\. Set it in your shell or the service's definition, and not in a \.env file\.$/m;
+        if (how === "watch") {
+          assert.match(said, line, "the user is told");
+          await installs(auto, { T_UPDATES: "auto" }, [], true);
+          assert.doesNotMatch(said, line, "once");
+        }
+        // bun hands a file's values on like the user's to what it starts.
+        if (runtime === "bun") assert.equal(await installs(auto, {}, [between]), "", "a bun in between");
+      } finally {
+        mine.close();
+        rmSync(base, { recursive: true, force: true });
+      }
+    });
+  }
 }
