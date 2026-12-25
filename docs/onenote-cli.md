@@ -3,7 +3,8 @@
 snomiao/onenote-cli PR #4 (the crate and the pipeline), PR #5 (the first
 ported commands), read at `6a410da` (TypeScript at `9af05e1`), and PR #11
 (the commands that read from Graph), merged as `2861ca0`, and PR #12 (help,
-`read`, `export` and the commands that change something), merged as `11e6291`.
+`read`, `export` and the commands that change something), merged as `11e6291`,
+and PR #14 (refreshing the sign-in, `auth logout`), merged as `4e442db`.
 
 onenote-cli reads and searches OneNote notebooks through Microsoft Graph:
 about 5,700 lines of TypeScript, a yargs CLI with a local cache and a SQLite
@@ -37,12 +38,37 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
   only) and pass. The part of `verify` for machines with only one runtime did
   not run on the other systems against npm; the same lines passed there before
   publishing.
+- **Released: 0.6.0, 2026-12-25** (PR #14, release run 51758977360). The
+  binary refreshes an expired sign-in itself and writes MSAL's cache, as the
+  owner approved on 2026-12-24; `auth logout [email]` and `--all` are native.
+  npm `latest` is 0.6.0 and the install test against npm passed on all six
+  platforms. (`smoke macos-latest` was cancelled three times for lack of a
+  runner before it ran.) Installed by hand on Linux x64 into a throwaway
+  prefix: `auth setup`, `auth logout --all`, `--help` and `ls` of a path that
+  is too deep were answered by the binary, and the published binary passes
+  the 28 tests of `rs/parity/refresh.mjs` that can run as root.
 - Native: `onenote search <query>` from the local index, on Linux and
   macOS; `onenote auth setup`, help and usage errors on every platform; and
-  the Graph commands above while MSAL's cached access token is good for ten
-  more minutes (`auth whoami` and `auth list` need no token). Still
+  the Graph commands above, also after the hour an access token lives. Still
   JavaScript: `sync`, `reindex`, `open`, `init`, `search --online`, `auth
-  login|logout`, `export` of a notebook or a section group.
+  login`, `export` of a notebook or a section group.
+- The refresh: whatever could hand back is settled before the request, and
+  nothing goes back until the new refresh token is in the file (a lock among
+  binaries, fsync, rename). 510 Graph and sign-in cases, 459 answered by the
+  binary on Linux and macOS and 431 on Windows, all the same in run
+  51755063994, comparing the requests and the token cache byte for byte.
+  `rs/parity/refresh.mjs` (30 tests, 23 on Windows) covers commands side by
+  side, kills, signals, a full disk and a cache changed meanwhile. Never run
+  against Microsoft's real sign-in service.
+- An independent review of PR #14 found one medium and seven low points. The
+  medium one: an account of an unusual shape that signed in during another
+  command's refresh was lost. Fixed, with the low ones that matter: a new
+  refresh token left by a killed command is used, `auth logout --all` removes
+  it and does not wait for a refresh, a sign-in with a code is kept when the
+  cache is gone, a `.env` file cannot redirect the refresh token through the
+  test variable, and with a full disk or a read-only cache the command stops
+  before the token is spent (the TypeScript loses the sign-in there). The code
+  for these fixes was tested but not reviewed a second time.
 - Changes: whatever could hand a command back is settled before the first
   POST, PATCH or DELETE; after it nothing goes back, or the change would be
   made twice. The stand-in writes down every request and the cases compare the
@@ -92,8 +118,8 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
   systems). A second intermittent difference on macOS, a doubled carriage
   return in the TypeScript's own terminal output, is folded by one normalize
   rule (CR CR LF as CR LF) for the terminal run only.
-- Ledger: 63 features, 31 verified, 11 partial, 21 missing (62, 16, 7 and
-  39 before PR #12).
+- Ledger: 64 features, 33 verified, 11 partial, 20 missing (63, 31, 11 and
+  21 before PR #14).
 - One search measured by hand: 142 ms in TypeScript, 7 ms in Rust.
   `onenote notebooks list` against the stand-in, 20 runs each on a busy
   Linux x64 machine: 139 ms in TypeScript, 4.8 ms in Rust (medians); `onenote
@@ -119,12 +145,11 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
 
 ## Where the Graph commands still go to the JavaScript
 
-- A token MSAL would refresh or ask for: expired, good for less than ten
-  more minutes, due to be refreshed, missing, or not the only one that fits.
-  Access tokens live about an hour, so the first command after a pause of an
-  hour goes back (and the TypeScript refreshes the cache); the ones after it
-  are native. Porting the refresh (a POST to login.microsoftonline.com and
-  writing MSAL's cache) is what would make them native nearly always.
+- A token cache the binary leaves to the TypeScript, before anything is
+  asked: no account or no refresh token, two access tokens that fit, a good
+  token that is due for MSAL's background refresh, a client id of Microsoft's
+  own family, another authority, an account in MSAL's old format, a cache the
+  binary cannot replace but the TypeScript can write.
 - A failure where only one of stdout and stderr is a terminal, on a terminal
   narrower than 80 columns, or with `FORCE_COLOR`. (Since 0.5.0 failures are
   native on pipes and on a terminal, in every language.)
@@ -145,9 +170,19 @@ A command handed back after asking Graph is asked again by the TypeScript
 
 ## For the owner
 
-- **The sign-in token.** Every command with an expired token (an hour old)
-  still runs the TypeScript. Whether the binary may refresh it and write MSAL's
-  cache is the owner's decision.
+- **`.keep` on Windows.** Every time it saves the token cache, the TypeScript
+  writes an empty `.keep` into the working directory (`ensureDir` in
+  `src/auth.ts` looks for `/` in a path with `\`), and would empty one that is
+  there. The binary copies this. Fix it on both sides?
+- **A good token that is due for MSAL's background refresh** still runs the
+  TypeScript. May the binary use the token and refresh later?
+- **`ONENOTE_GRAPH_BASE` from a `.env` file** in the working directory can
+  send the access token to a listener on the same machine. PR #14 closed this
+  for the sign-in service (`ONENOTE_LOGIN_BASE` counts only in a parity run);
+  the same check would fit here.
+- **`auth login` accepts a redirect without a `state`** (`if (state && …)` in
+  `src/auth.ts`, older than the port).
+- PR #14 changed the TypeScript once: `src/login-base.ts`, for tests only.
 - **`cp` and a foreign address.** When Graph names a host other than its own
   for the state of a copy, the TypeScript asks there and sends the token
   along. The binary does not: it says that the copy was started and exits 1.
