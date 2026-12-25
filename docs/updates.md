@@ -373,7 +373,8 @@ the copy is the project's own: nothing refers back to rustify.
   - Only into a global install the user can write to, and under a lock. The
     new version runs from the next start.
 - **Off switches:** `<TOOL>_UPDATES=off|notify|auto` picks the level; `auto`
-  counts only when it is the user's own (v8, below). Updates
+  counts only when it is the user's own and no `.env` file beside the start
+  assigns the name (v8, below). Updates
   are off when `<TOOL>_NO_UPDATE_NOTIFIER` or `NO_UPDATE_NOTIFIER` is set, in
   CI, when `NODE_ENV=test`, and under sudo (`SUDO_USER` set), where root would
   write into the user's cache.
@@ -387,49 +388,62 @@ shell, such as a registry token written as `${NPM_TOKEN}` (v7, below).
 
 | What a project could hold | What the updater does |
 |---|---|
-| A `.env` file, which bun loads into `process.env` before the program starts | Takes every variable that `steers` an update from the user alone: `HOME`, `XDG_*`, `PATH`, temporary directories, `npm_config_*`, `BUN_CONFIG_*`, `BUN_INSTALL*`, `PNPM_HOME`, version managers' settings, proxies and certificates. See below for how. |
+| A `.env` file, which bun loads into `process.env` before the program starts | Does not count a variable that `steers` an update when such a file assigns its name: `HOME`, `XDG_*`, `PATH`, temporary directories, `npm_config_*`, `BUN_CONFIG_*`, `BUN_INSTALL*`, `PNPM_HOME`, version managers' settings, proxies and certificates. See below for how. |
 | A `.npmrc`, `bunfig.toml` or version manager's file | Starts the check and the install in the state directory, never in the current one. No state directory, no check. |
 | A program named `npm`, `bun`, `pnpm` or `node` | Leaves relative and empty entries, and any `node_modules/.bin`, out of the `PATH` it searches and passes on. |
 | A `.npmrc`, when a package manager starts the command there (`npx`, `bunx`, a package script) | Goes on when nothing of that file was handed on that could matter. Otherwise nothing is checked or installed, and `upgrade` ends with exit 1, names the file and the setting, and asks to be run by itself from another directory. See "What a package manager hands on" below. |
 | A place for the cache | Passes over a relative `XDG_CACHE_HOME`, `HOME` or `LOCALAPPDATA`. |
 
-How a user's variable is told from a file's (`updateEnv` in `updates.mjs`):
+How a user's variable is told from a file's (`updateEnv` in `updates.mjs`,
+`blocked` in `update_check.rs`), since v8 the same way on every system and in
+every function:
 
-- **On Linux**, exactly: the kernel keeps the environment the process was
-  started with (`/proc/self/environ`), and bun does not write a file's values
-  there. The file's are dropped, the user's are used, and updates go on.
-- **On macOS and Windows** (and where `/proc` cannot be read), by reading the
-  `.env` files bun would load, in the directory the process started in. A
-  variable that steers, is set, and is named in one of them could be either's.
-  Then it fails closed: no background check, no install, no notice, and
-  `upgrade` ends with exit 1, names the file and the variable, and asks to be
-  run from another directory. A file that cannot be read, or is not a regular
-  file, counts as naming them all. Whether bun or node runs the JavaScript
-  makes no difference, though node loads no such file by itself.
+- **The `.env` files bun would load** in the directory the process started in
+  are read. A variable that steers does not count when one of them assigns its
+  name, whatever the environment of the process says about where it came from:
+  a bun that started this process hands a file's values on like the user's.
+  - It is then either's, so updates fail closed: no background check, no
+    install, no notice. `upgrade` ends with exit 1, names the file and the
+    variable, and asks to be run from another directory.
+  - A user's own registry that differs from the project's does not count there
+    either. The updater does not ask another registry in its place.
+  - Only an assignment names a variable. A comment does not, nor does a word
+    inside a value. A line inside a quoted value of several lines may.
+  - A file that cannot be read, or is not a regular file, counts as naming them
+    all. Whether bun or node runs the JavaScript makes no difference, though
+    node loads no such file by itself.
+- **On Linux** the kernel also keeps the environment the process was started
+  with (`/proc/self/environ`), without what bun loaded into this process. A
+  variable that is not in it is a file's or the program's: it is left out, and
+  updates go on. This only ever takes variables away. On macOS and Windows such
+  a variable is either's, as above.
 - **What the program loads itself** into `process.env` does not count either.
   Import `updates.mjs` before it does, so that the difference shows on every
   system. An `env` passed to these functions with other values is taken as the
   program's own decision.
-- **In the native binary**, the environment is the user's: launcher v3 and
-  later hand it on without the files' values, except where they cannot read it
-  (see "The launcher's environment" in [npm-distribution.md](npm-distribution.md)).
-  A binary that loads `.env` files into its own environment calls
+- **In the native binary**, launcher v3 and later hand on the environment
+  without the values that the launcher's own bun loaded, except where they
+  cannot read it (see "The launcher's environment" in
+  [npm-distribution.md](npm-distribution.md)). The binary reads the `.env`
+  files of the directory it starts in as well, by the same rule.
+  A binary that loads `.env` files into its own environment, or changes its
+  directory, calls
   `update_check::remember_environment()` first thing in `main`, and works out
   the package's `root` before loading them too. Afterwards it sets the
   variable `update_check::mark()` returns, for the processes it starts.
 
 **Variables the user's npm configuration names (v7).** `~/.npmrc` may take a
 value from the shell, as in `//registry.example/:_authToken=${NPM_TOKEN}`. An
-install gets exactly the variables named that way:
+install gets the variables named that way, and no others:
 
 - The names come from the user's own files only: `~/.npmrc`, or the file the
   user's `npm_config_userconfig` gives, and the one their
   `npm_config_globalconfig` gives. A project's `.npmrc` is never read for
   this, and a name in a comment does not count.
 - The values are those the user started the program with. Such a variable is
-  treated like one that steers: on Linux a `.env` file's value is dropped;
-  elsewhere a `.env` file that sets it too stops the update, and `upgrade`
-  names the file and the variable. `UPDATES_ENV` covers it as well.
+  treated like one that steers: a `.env` file beside the start that sets it too
+  stops the update, and `upgrade` names the file and the variable.
+  `UPDATES_ENV` covers it as well.
 - Never passed, even when named: what a package manager or a shell sets from
   the project or the directory (`npm_package_*`, `npm_lifecycle_*`,
   `INIT_CWD`, `PWD`), and options that run code (`NODE_OPTIONS`,
@@ -461,8 +475,9 @@ have started".
 inherit the file's values as ordinary variables, so for them even Linux's
 starting environment holds both. The variable `UPDATES_ENV` says which are
 not the user's: `-NAME` is left out by the next process; `?NAME` could be
-either's, or replaced a value of the user's, and stops its updates. It holds
-names only, the values stay as they are, and it is handed on from process to
+either's, or replaced a value of the user's, and stops its updates (an `auto`
+only does not count). `0NAME` and `1NAME` say that a `<TOOL>_UPDATES` replaced
+the user's `off` or `notify`, which still holds (v8). It holds names only, the values stay as they are, and it is handed on from process to
 process, between the JavaScript and the binary too.
 
 | How the process is started | What to do |
@@ -473,16 +488,26 @@ process, between the JavaScript and the binary too.
 | From a Rust binary that loads `.env` files | Set `mark()`'s variable right after loading them. |
 | By a service manager (systemd, a scheduled task, oxmgr) | Write none of the variables that `steers` into its definition, or write `UPDATES_ENV` with them. |
 
-`watch` has a second guard: a `.env` file in the directory the process started
-in that names a set variable which steers stops its checks, on Linux too.
-
 `upgrade` asks the registry from a second process when its own holds a file's
 values, because bun's `fetch` takes proxies and certificates from them.
 
 Not covered:
+- A value handed on to a tool that starts in another directory. The updater
+  reads the `.env` files of the directory the tool starts in, and no others.
+  Two cases follow:
+  - A program that the user runs, that had a `.env` file loaded, and that starts
+    the tool elsewhere without `UPDATES_ENV`. The value looks like the user's.
+  - A tool that starts its own child with `Bun.spawn` or `Bun.spawnSync`
+    without `env: markEnv()`, in another directory.
+- `bun --env-file`, given by the user, by a script or in `BUN_OPTIONS`, with a
+  file that is not among those bun loads by itself. On Linux the values are
+  recognised only in the bun process that was given the option; in what it
+  starts, and on macOS and Windows, they count as the user's.
+- An off switch (`NO_UPDATE_NOTIFIER`, `<TOOL>_NO_UPDATE_NOTIFIER`) that the
+  program itself replaces, when it loads a settings file over variables that
+  are already set. bun does not replace any. The levels `off` and `notify` hold.
 - What a project's own code or tooling does once it runs: variables that a
-  project's script sets for the tool it starts (`bun --env-file` hands a
-  file's values on as ordinary variables), or a `preload` in its
+  project's script sets for the tool it starts, or a `preload` in its
   `bunfig.toml`. This includes a script that takes the entries npm added out
   of `PATH` before it starts another npm.
 - A package manager that was not measured (yarn, an older pnpm) and starts npm
@@ -507,34 +532,51 @@ Not covered:
   (an update is not installed with certificate checks off). Certificates go in
   `NODE_EXTRA_CA_CERTS`, `NODE_USE_SYSTEM_CA`, `SSL_CERT_FILE`, `SSL_CERT_DIR`
   or `NIX_SSL_CERT_FILE`, or in npm's `cafile`.
-- A process the program starts with `Bun.spawn` and no `env: markEnv()`, in
-  another directory than the one with the `.env`: it cannot tell.
+
+What a tool that adopts the template has to check, because of these:
+
+1. Every `Bun.spawn` and `Bun.spawnSync` that starts the tool itself, its
+   daemon or its native binary passes `env: markEnv()`, and every `env` built
+   by hand starts from `process.env`.
+2. `updates.mjs` is imported, and `remember_environment()` called, before the
+   program loads a settings file or changes its directory. `markEnv()` or
+   `mark()` follows the loading.
+3. No service definition that the program writes holds a variable that `steers`,
+   or an `auto`, that may come from a `.env` file, unless `UPDATES_ENV` is
+   written with it.
+4. No page tells users to put `<TOOL>_UPDATES=auto` in a `.env` file.
 
 **Whether to install unasked is the user's to say (v8).** Up to v7 a `.env`
 file with `<TOOL>_UPDATES=auto` in it had the background check install the
-newest version globally, though the user never asked for that. Now such an
-`auto` counts only when it is surely the user's:
+newest version globally, though the user never asked for that. Now an `auto`
+follows the rule above, in `level`, `onStart`, `watch`, `start` and `poll`
+alike: it does not count when a `.env` file beside the start assigns the name,
+even when the user has set the same thing in their shell.
 
-- **On Linux** a `.env` file's `auto` does not count, and the user's own does,
-  whatever the file says. Elsewhere an `auto` does not count when a `.env`
-  file beside the start names the variable, because it could be either's.
-- For `watch`, a `.env` file there that names the variable has this effect on
-  Linux too (its second guard, above).
 - What does not count leaves the level the user has set, or else the tool's
   default. Nothing is blocked: the check and the notice go on. A tool whose
   default is `auto` still installs.
-- `UPDATES_ENV` names such an `auto` for the processes the program starts. A
-  binary that loads `.env` files itself keeps to the same rule (`poll`).
+- The user is told once per installed copy, in one line that names the file and
+  says to set it in the shell or the service's definition instead. `onStart`
+  and `start` print it where the notice goes, when stderr is a terminal;
+  `watch` gives it to `onNotice`, and one call of `poll` returns it. Where
+  updates stop altogether because of a variable that steers, it is not said.
+- The user's own `off` and `notify` hold against any other value, but for a
+  lower one, in the process and in those it starts. This matters when a program
+  loads a settings file over variables that are already set; bun does not.
+- `UPDATES_ENV` names such an `auto` for the processes the program starts.
 - A tool with an `updates` key in its own settings passes it as `level`, and
   does not write it into `process.env`.
 
 A `.env` may still turn updates down (`<TOOL>_UPDATES=off` or `notify`, `CI`,
 `NODE_ENV`, `NO_UPDATE_NOTIFIER`): none of these has anything installed.
 
-**Moving a copy from v7 to v8:** copy all the files over, as below. Code that
-calls `level`, `onStart` or `watch` stays as it is. A page that tells users to
-put `<TOOL>_UPDATES=auto` in a `.env` file needs correcting: it goes in the
-shell, or in the service's definition.
+**Moving a copy from v7 to v8:** copy all the files over, as below, and go
+through the four checks above. Code that calls `level`, `onStart`, `watch`,
+`start` or `poll` stays as it is; the `beside` option of `updateEnv` is gone.
+On Linux, commands now stop checking where a `.env` file assigns a variable
+that steers and the user has set it too, as they did on macOS and Windows, and
+as `watch` did everywhere. Where no `.env` file has such a line, nothing changes.
 
 **Moving a copy from v6 to v7:**
 
@@ -554,7 +596,7 @@ shell, or in the service's definition.
 Nothing else the functions take or return has changed. A release is needed for
 users to get it.
 
-**Moving a copy from v4 or v5:** take v7, and do this as well. Copy the files over. Nothing the
+**Moving a copy from v4 or v5:** take v8, and do this as well. Copy the files over. Nothing the
 functions take or return has changed, but `stateFile` now throws when there is
 no home directory, and `check` returns `{}` where it must not ask. Then go
 through every place where the program starts a process of its own (the table
@@ -576,6 +618,7 @@ halves (on Windows the long path, with 8.3 short names expanded). It is `key=val
 | `command` | How this copy is updated; empty when it is not a global install |
 | `installed`, `failed` | What the last background install did |
 | `notified` | The `checked` whose notice was shown |
+| `toldAuto` | Set once the user was told that their `auto` does not count |
 
 The template's own tests are `tests/unit/updates.test.mjs` for the JavaScript,
 and the tests inside `update_check.rs`, which `tests/e2e/toy` compiles. Both
