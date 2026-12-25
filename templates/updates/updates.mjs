@@ -315,6 +315,9 @@ function besideReason(files, name) {
 // package manager or a shell sets them from the project or the directory it
 // runs in, or they are options that run code.
 const NPM_NAMES_NEVER = new Set("NODE_OPTIONS BUN_OPTIONS NODE EDITOR INIT_CWD PWD OLDPWD".split(" "));
+// Nor for what package managers set for a script. In lower case, except on
+// Windows, where case makes no difference: NPM_TOKEN is the user's.
+const NPM_SETS = new RegExp("^npm_(?:(?:package|config|lifecycle)_|(?:command|execpath|node_execpath)$)", process.platform === "win32" ? "i" : "");
 
 /** An npm setting's name, by which npm's spellings of its variable are one (`npm_config_save-exact` is SAVE_EXACT); null for any other variable. */
 const setting = (name) => (/^npm_config_./i.test(name) ? name.slice(11).replace(/-/g, "_").toUpperCase() : null);
@@ -348,7 +351,7 @@ function npmNames(vars) {
       for (const [, escapes, body] of line.matchAll(/(?<!\\)(\\*)\$\{([^${}]+)\}/g)) {
         if (escapes.length % 2) continue;
         for (const name of [body, /^([^:?-]+)(?::?-|\?$)/.exec(body)?.[1]]) {
-          if (name && !/^npm_/i.test(name) && !NPM_NAMES_NEVER.has(name.toUpperCase())) names.add(fold(name));
+          if (name && !NPM_SETS.test(name) && !NPM_NAMES_NEVER.has(name.toUpperCase())) names.add(fold(name));
         }
       }
     }
@@ -426,6 +429,11 @@ const PNPM_OWN = new Set("USER_AGENT NODE_GYP LOCAL_PREFIX".split(" "));
  *   of the project's .npmrc among them, except names that begin with `@`, `/`
  *   or `_` (a scope's registry, tokens). It always names itself in
  *   npm_execpath, and the project in npm_config_local_prefix.
+ * - An npm, npx or bun that such a command starts in another directory hands
+ *   the first project's settings on too, but names only its own project.
+ *   What still shows the first one: npm puts its node_modules/.bin in PATH,
+ *   and a --prefix that chose it stays in npm_config_prefix. So the .npmrc
+ *   beside each of those counts as well.
  * - bun hands on nothing from .npmrc or bunfig.toml. Inside another package
  *   manager's script it leaves that one's npm_execpath as it is.
  * - pnpm 11 hands on nothing either. Older ones may; then there are more
@@ -447,29 +455,41 @@ function handedOn(known) {
     if (agent.startsWith("pnpm/") && [...handed.keys()].every((name) => PNPM_OWN.has(name) || drop.has(name))) return because(null);
     return because("a package manager started this and may have handed on a project's settings");
   }
-  const file = path.join(project, ".npmrc");
-  let text;
-  try {
-    if (!statSync(file).isFile()) throw new Error("not a regular file");
-    text = readFileSync(file, "utf8");
-  } catch (e) {
-    return because(e?.code === "ENOENT" ? null : `npm started this with the settings of ${file}, which cannot be read`);
-  }
   const home = get(process.platform === "win32" ? "USERPROFILE" : "HOME");
-  if (isAbsolute(home) && realpathOr(home) === realpathOr(project)) return because(null); // the user's own ~/.npmrc
-  for (const line of text.split(/[\r\n]+/)) {
-    const key = /^[ \t]*([^=]*)/.exec(line)[1];
-    if (/^[;#@/_]/.test(key) || /^[ \t]*$/.test(line)) continue;
-    // Anything but a plain name (a quoted one, ${NAME}, a [section]) is npm's to read, not guessed at.
-    const plain = /^([\w.-]+)(\[\])?[ \t]*$/.exec(key)?.[1];
-    if (!plain) return because(`npm started this with the settings of ${file}, and not all of its lines are plain`);
-    const name = plain.replace(/-/g, "_").toUpperCase();
-    if (NPM_INERT.has(name)) drop.add(name);
-    else if (handed.has(name) || ["PREFIX", "USERCONFIG", "GLOBALCONFIG"].includes(name)) {
-      return because(`npm started this with the settings of ${file}, which sets ${plain}`);
+  for (const dir of new Set([project, handed.get("PREFIX"), ...binOwners(get("PATH") ?? "")])) {
+    if (!isAbsolute(dir)) continue;
+    const file = path.join(dir, ".npmrc");
+    const from = `npm ${dir === project ? "started" : "may have started"} this with the settings of ${file}`;
+    let text;
+    try {
+      if (!statSync(file).isFile()) throw new Error("not a regular file");
+      text = readFileSync(file, "utf8");
+    } catch (e) {
+      if (e?.code === "ENOENT") continue;
+      return because(`${from}, which cannot be read`);
+    }
+    if (isAbsolute(home) && realpathOr(home) === realpathOr(dir)) continue; // the user's own ~/.npmrc
+    for (const line of text.split(/[\r\n]+/)) {
+      const key = /^[ \t]*([^=]*)/.exec(line)[1];
+      if (/^[;#@/_]/.test(key) || /^[ \t]*$/.test(line)) continue;
+      // Anything but a plain name (a quoted one, ${NAME}, a [section]) is npm's to read, not guessed at.
+      const plain = /^([\w.-]+)(\[\])?[ \t]*$/.exec(key)?.[1];
+      if (!plain) return because(`${from}, and not all of its lines are plain`);
+      const name = plain.replace(/-/g, "_").toUpperCase();
+      if (NPM_INERT.has(name)) drop.add(name);
+      else if (handed.has(name) || ["PREFIX", "USERCONFIG", "GLOBALCONFIG"].includes(name)) return because(`${from}, which sets ${plain}`);
     }
   }
   return because(null);
+}
+
+/** The directories whose node_modules/.bin is in the PATH `value`. */
+function binOwners(value) {
+  return value
+    .split(path.delimiter)
+    .map((entry) => (process.platform === "win32" ? entry.replace(/"/g, "") : entry))
+    .filter((dir) => isAbsolute(dir) && /[\\/]node_modules[\\/]+\.bin[\\/]*$/i.test(dir))
+    .map((dir) => path.dirname(path.dirname(dir)));
 }
 
 /**

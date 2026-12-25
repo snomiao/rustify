@@ -430,8 +430,9 @@ install gets exactly the variables named that way:
   elsewhere a `.env` file that sets it too stops the update, and `upgrade`
   names the file and the variable. `UPDATES_ENV` covers it as well.
 - Never passed, even when named: what a package manager or a shell sets from
-  the project or the directory (`npm_package_*`, `INIT_CWD`, `PWD`), and
-  options that run code (`NODE_OPTIONS`, `BUN_OPTIONS`).
+  the project or the directory (`npm_package_*`, `npm_lifecycle_*`,
+  `INIT_CWD`, `PWD`), and options that run code (`NODE_OPTIONS`,
+  `BUN_OPTIONS`). Case counts, except on Windows: `NPM_TOKEN` is passed.
 - A check that installs nothing does not get them, and they are not printed.
 
 **What a package manager hands on (v7).** Measured on Linux with a project
@@ -445,6 +446,15 @@ macOS and Windows (`bunx` not on Windows), and no pnpm:
 | bun 1.3.14, 1.4.0, 1.4.5 (`bunx`, `bun run`) | Nothing of `.npmrc` or `bunfig.toml` | Goes on: an `npm_config_*` is the user's. |
 | pnpm 11.7 (`pnpm run`, `pnpm exec`) | Nothing of `.npmrc` | Goes on when there is no `npm_config_*` but pnpm's own and harmless ones. Older versions were not measured, so any other one stops it, the user's own among them. |
 | Anything else (yarn, npm 6) | Not measured | Stops. |
+
+An npm script may start another npm, npx or bun in another directory. That
+one names only its own project, but still hands on the settings of the first.
+So the updater reads the `.npmrc` of every project that npm leaves a trace of:
+its own (`npm_config_local_prefix`), those whose `node_modules/.bin` is in
+`PATH`, and the one in `npm_config_prefix`. The rules of the npm row hold for
+each. npm also puts the directories above a project in `PATH`, so a `.npmrc`
+there can stop an update that it had no part in; the message then says "may
+have started".
 
 **Processes a program starts for itself** (a daemon, a supervisor, a worker)
 inherit the file's values as ordinary variables, so for them even Linux's
@@ -472,7 +482,13 @@ Not covered:
 - What a project's own code or tooling does once it runs: variables that a
   project's script sets for the tool it starts (`bun --env-file` hands a
   file's values on as ordinary variables), or a `preload` in its
-  `bunfig.toml`.
+  `bunfig.toml`. This includes a script that takes the entries npm added out
+  of `PATH` before it starts another npm.
+- A package manager that was not measured (yarn, an older pnpm) and starts npm
+  or bun: of its project, only a `.npmrc` is looked at.
+- An npm started with `--prefix` for a project it is not in, when a command of
+  it starts another npm with another `--prefix`: the first project may leave
+  no trace.
 - `BUN_OPTIONS`. bun reads options from it when it starts. It never reaches the
   check or an install, but a `.env` file can put it into `process.env`, and a
   bun that the program itself starts would follow it. A program that starts

@@ -324,6 +324,14 @@ fn started_with() -> &'static [(OsString, OsString)] {
 /// the directory it runs in, or they are options that run code.
 const NPM_NAMES_NEVER: &[&str] = &["NODE_OPTIONS", "BUN_OPTIONS", "NODE", "EDITOR", "INIT_CWD", "PWD", "OLDPWD"];
 
+/// Nor what package managers set for a script. In lower case, except on
+/// Windows, where case makes no difference: NPM_TOKEN is the user's.
+fn npm_sets(name: &str) -> bool {
+    let lower = if cfg!(windows) { name.to_ascii_lowercase() } else { name.to_string() };
+    ["npm_package_", "npm_config_", "npm_lifecycle_"].iter().any(|p| lower.starts_with(p))
+        || ["npm_command", "npm_execpath", "npm_node_execpath"].contains(&lower.as_str())
+}
+
 /// An npm setting's name, by which npm's spellings of its variable are one
 /// (`npm_config_save-exact` is SAVE_EXACT); None for any other variable.
 fn setting(name: &str) -> Option<String> {
@@ -386,8 +394,7 @@ fn names_in(line: &str, names: &mut BTreeSet<String>) {
             i > 0 && (rest == "?" || rest.starts_with('-') || rest.starts_with(":-"))
         });
         for name in [Some(body), head.map(|i| &body[..i])].into_iter().flatten() {
-            let n = name.to_ascii_uppercase();
-            if !n.starts_with("NPM_") && !NPM_NAMES_NEVER.contains(&n.as_str()) {
+            if !npm_sets(name) && !NPM_NAMES_NEVER.contains(&name.to_ascii_uppercase().as_str()) {
                 names.insert(fold(name));
             }
         }
@@ -484,37 +491,51 @@ fn handed_on(vars: &[(OsString, OsString)]) -> Result<BTreeSet<String>, String> 
         }
         return Err("a package manager started this and may have handed on a project's settings".into());
     };
-    let file = project.join(".npmrc");
-    let text = match text_of(&file) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(drop),
-        Err(_) => return Err(format!("npm started this with the settings of {}, which cannot be read", file.display())),
-    };
     let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     let home = get(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(Path::new).filter(|p| p.is_absolute());
-    if home.is_some_and(|home| real(home) == real(project)) {
-        return Ok(drop); // the user's own ~/.npmrc
-    }
-    for line in lines(&text) {
-        let blank = [' ', '\t'];
-        let line = line.trim_start_matches(blank);
-        if line.is_empty() || line.starts_with([';', '#', '@', '/', '_']) {
-            continue;
+    // An npm inside another one's script names only its own project; PATH and
+    // a --prefix still show the others.
+    let mut dirs = vec![project.to_path_buf()];
+    dirs.extend(handed.get("PREFIX").map(PathBuf::from));
+    dirs.extend(get("PATH").into_iter().flat_map(std::env::split_paths).filter(|d| in_project(d)).filter_map(|d| Some(d.parent()?.parent()?.to_path_buf())));
+    let mut seen = BTreeSet::new();
+    for dir in dirs.iter().filter(|d| d.is_absolute() && seen.insert(d.as_path())) {
+        let file = dir.join(".npmrc");
+        let from = format!("npm {} this with the settings of {}", if dir == project { "started" } else { "may have started" }, file.display());
+        let text = match text_of(&file) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err(format!("{from}, which cannot be read")),
+        };
+        if home.is_some_and(|home| real(home) == real(dir)) {
+            continue; // the user's own ~/.npmrc
         }
-        // Anything but a plain name (a quoted one, ${NAME}, a [section]) is npm's to read, not guessed at.
-        let key = line.split('=').next().unwrap_or("").trim_end_matches(blank);
-        let plain = key.strip_suffix("[]").unwrap_or(key);
-        if plain.is_empty() || !plain.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')) {
-            return Err(format!("npm started this with the settings of {}, and not all of its lines are plain", file.display()));
-        }
-        let name = plain.replace('-', "_").to_ascii_uppercase();
-        if NPM_INERT.contains(&name.as_str()) {
-            drop.insert(name);
-        } else if handed.contains_key(&name) || ["PREFIX", "USERCONFIG", "GLOBALCONFIG"].contains(&name.as_str()) {
-            return Err(format!("npm started this with the settings of {}, which sets {plain}", file.display()));
+        for line in lines(&text) {
+            let blank = [' ', '\t'];
+            let line = line.trim_start_matches(blank);
+            if line.is_empty() || line.starts_with([';', '#', '@', '/', '_']) {
+                continue;
+            }
+            // Anything but a plain name (a quoted one, ${NAME}, a [section]) is npm's to read, not guessed at.
+            let key = line.split('=').next().unwrap_or("").trim_end_matches(blank);
+            let plain = key.strip_suffix("[]").unwrap_or(key);
+            if plain.is_empty() || !plain.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-')) {
+                return Err(format!("{from}, and not all of its lines are plain"));
+            }
+            let name = plain.replace('-', "_").to_ascii_uppercase();
+            if NPM_INERT.contains(&name.as_str()) {
+                drop.insert(name);
+            } else if handed.contains_key(&name) || ["PREFIX", "USERCONFIG", "GLOBALCONFIG"].contains(&name.as_str()) {
+                return Err(format!("{from}, which sets {plain}"));
+            }
         }
     }
     Ok(drop)
+}
+
+/// Whether `dir` is a project's node_modules/.bin.
+fn in_project(dir: &Path) -> bool {
+    dir.ends_with("node_modules/.bin")
 }
 
 /// `name` in `vars`, as the system compares names.
@@ -553,7 +574,7 @@ fn child_vars(started: &Started, now: impl Iterator<Item = (OsString, OsString)>
 /// PATH without what a project can put there: relative (and empty) entries,
 /// which are looked up in the current directory, and a node_modules/.bin.
 fn own_path(path: &std::ffi::OsStr) -> OsString {
-    let own = std::env::split_paths(path).filter(|dir| dir.is_absolute() && !dir.ends_with("node_modules/.bin"));
+    let own = std::env::split_paths(path).filter(|dir| dir.is_absolute() && !in_project(dir));
     std::env::join_paths(own).unwrap_or_default()
 }
 
@@ -1086,12 +1107,12 @@ mod tests {
         let home = dir.to_str().unwrap();
         std::fs::write(
             dir.join(".npmrc"),
-            "//r.test/:_authToken=${T_TOKEN}\n; ${T_COMMENT}\nregistry=https://${T_HOST?}/${T_PORT:-1}/${T_A-B}\r\nx=\\${T_ESCAPED} \\\\${T_EVEN} $T_BARE ${} ${T_OPEN\ncache=${INIT_CWD}/${npm_package_name}/${NODE_OPTIONS}/${USER}\n",
+            "//r.test/:_authToken=${T_TOKEN}\n; ${T_COMMENT}\nregistry=https://${T_HOST?}/${T_PORT:-1}/${T_A-B}\r\nx=\\${T_ESCAPED} \\\\${T_EVEN} $T_BARE ${} ${T_OPEN\ncache=${INIT_CWD}/${npm_package_name}/${NODE_OPTIONS}/${USER}\n//s.test/:_authToken=${NPM_TOKEN}\n//u.test/:_authToken=${NPM_AUTH_TOKEN?}\ny=${npm_command}${npm_execpath}${npm_node_execpath}${npm_lifecycle_event}\n",
         )
         .unwrap();
         let own: Vec<(&str, &str)> = [
             "T_TOKEN", "T_COMMENT", "T_HOST", "T_PORT", "T_A", "T_ESCAPED", "T_EVEN", "T_BARE", "T_OPEN", "INIT_CWD", "npm_package_name", "NODE_OPTIONS",
-            "USER", "T_OTHER",
+            "USER", "T_OTHER", "NPM_TOKEN", "NPM_AUTH_TOKEN", "npm_command", "npm_execpath", "npm_node_execpath", "npm_lifecycle_event",
         ]
         .into_iter()
         .map(|name| (name, "mine"))
@@ -1105,7 +1126,7 @@ mod tests {
             assert!(vars.iter().all(|(k, v)| k.to_str() == Some(HOME) || v.to_str() == Some("mine")), "only the user's values");
             vars.into_iter().map(|(k, _)| k.into_string().unwrap()).filter(|k| k != HOME).collect::<BTreeSet<_>>()
         };
-        let want = ["T_A", "T_EVEN", "T_HOST", "T_PORT", "T_TOKEN", "USER"].map(String::from);
+        let want = ["NPM_AUTH_TOKEN", "NPM_TOKEN", "T_A", "T_EVEN", "T_HOST", "T_PORT", "T_TOKEN", "USER"].map(String::from);
         assert_eq!(names(child_vars(&started, now(), true)), BTreeSet::from(want));
         // A check that installs nothing.
         assert!(child_vars(&started, now(), false).iter().all(|(k, _)| k.to_str() == Some(HOME)));
@@ -1163,6 +1184,26 @@ mod tests {
         std::fs::remove_file(dir.join(".npmrc")).unwrap();
         std::fs::create_dir(dir.join(".npmrc")).unwrap();
         assert!(handed_on(&npm).is_err(), "cannot be read");
+        // npm inside another npm's script: PATH or a --prefix shows the outer project.
+        std::fs::remove_dir(dir.join(".npmrc")).unwrap();
+        let outer = dir.join("outer");
+        std::fs::create_dir(&outer).unwrap();
+        let path = std::env::join_paths([dir.join("node_modules/.bin"), outer.join("node_modules/.bin"), dir.join("bin")]).unwrap();
+        let prefix = outer.clone().into_os_string();
+        for (name, value) in [("PATH", path), ("npm_config_prefix", prefix)] {
+            let mut nested = npm.clone();
+            nested.push((name.into(), value));
+            let nested_in = |rc: &str| {
+                std::fs::write(outer.join(".npmrc"), rc).unwrap();
+                handed_on(&nested)
+            };
+            let why = format!("npm may have started this with the settings of {}, which sets registry", outer.join(".npmrc").display());
+            assert_eq!(nested_in("registry=http://b.test"), Err(why), "{name}");
+            assert_eq!(nested_in("engine-strict=true\ncafile=/not/handed/on"), Ok(BTreeSet::from(["ENGINE_STRICT".to_string()])), "{name}");
+            std::fs::write(outer.join(".npmrc"), "registry=http://b.test").unwrap();
+            nested.push((HOME.into(), outer.clone().into()));
+            assert_eq!(handed_on(&nested), none, "{name}: the user's own ~/.npmrc");
+        }
         // bun hands nothing on; its name in npm's or another manager's variables does not count.
         let by = |execpath: &str, agent: &str, more: &[(&str, &str)]| {
             let mut v = vars(&[("npm_command", "exec"), ("npm_execpath", execpath), ("npm_config_user_agent", agent), ("npm_config_local_prefix", at)]);

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:http";
-import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, realpathSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -892,12 +892,12 @@ test("v7: an install gets what the user's npm configuration names, as the user h
   const rc = path.join(home, ".npmrc");
   writeFileSync(
     rc,
-    "//r.test/:_authToken=${T_TOKEN}\n; ${T_COMMENT}\nregistry=https://${T_HOST?}/${T_PORT:-1}/${T_A-B}\r\nx=\\${T_ESCAPED} \\\\${T_EVEN} $T_BARE ${} ${T_OPEN\ncache=${INIT_CWD}/${npm_package_name}/${NODE_OPTIONS}/${USER}\n",
+    "//r.test/:_authToken=${T_TOKEN}\n; ${T_COMMENT}\nregistry=https://${T_HOST?}/${T_PORT:-1}/${T_A-B}\r\nx=\\${T_ESCAPED} \\\\${T_EVEN} $T_BARE ${} ${T_OPEN\ncache=${INIT_CWD}/${npm_package_name}/${NODE_OPTIONS}/${USER}\n//s.test/:_authToken=${NPM_TOKEN}\n//u.test/:_authToken=${NPM_AUTH_TOKEN?}\ny=${npm_command}${npm_execpath}${npm_node_execpath}${npm_lifecycle_event}\n",
   );
-  const names = ["T_TOKEN", "T_COMMENT", "T_HOST", "T_PORT", "T_A", "T_ESCAPED", "T_EVEN", "T_BARE", "T_OPEN", "INIT_CWD", "npm_package_name", "NODE_OPTIONS", "USER", "T_OTHER"];
+  const names = ["T_TOKEN", "T_COMMENT", "T_HOST", "T_PORT", "T_A", "T_ESCAPED", "T_EVEN", "T_BARE", "T_OPEN", "INIT_CWD", "npm_package_name", "NODE_OPTIONS", "USER", "T_OTHER", "NPM_TOKEN", "NPM_AUTH_TOKEN", "npm_command", "npm_execpath", "npm_node_execpath", "npm_lifecycle_event"];
   const all = (value) => Object.fromEntries(names.map((name) => [name, value]));
   const at = { HOME: home, USERPROFILE: home };
-  const want = ["HOME", "T_A", "T_EVEN", "T_HOST", "T_PORT", "T_TOKEN", "USER", "USERPROFILE"];
+  const want = ["HOME", "NPM_AUTH_TOKEN", "NPM_TOKEN", "T_A", "T_EVEN", "T_HOST", "T_PORT", "T_TOKEN", "USER", "USERPROFILE"];
   // What a .env file put over the user's values, or beside them.
   const settledFrom = (own) => withProcessEnv({ ...all("theirs"), ...at }, () => u.updateEnv({ ...all("theirs"), ...at }, { own }));
   const settled = settledFrom({ ...all("mine"), ...at });
@@ -974,6 +974,20 @@ test("v7: a project's .npmrc counts only as far as it was handed on", () => {
   unlinkSync(file);
   mkdirSync(file);
   assert.match(by(npm).blocked, /cannot be read$/);
+  // npm inside another npm's script: PATH or a --prefix shows the outer project.
+  rmdirSync(file);
+  const outer = realpathSync(tmp());
+  const outerFile = path.join(outer, ".npmrc");
+  const bins = [project, outer].map((dir) => path.join(dir, "node_modules", ".bin"));
+  for (const shown of [{ PATH: [...bins, path.join(outer, "bin")].join(path.delimiter) }, { npm_config_prefix: outer }]) {
+    const nested = { ...npm, ...shown };
+    writeFileSync(outerFile, "registry=http://b.test");
+    assert.equal(by(nested).blocked, `npm may have started this with the settings of ${outerFile}, which sets registry`);
+    assert.equal(by({ ...nested, HOME: outer, USERPROFILE: outer }).blocked, null, "the user's own ~/.npmrc");
+    writeFileSync(outerFile, "engine-strict=true\ncafile=/not/handed/on");
+    const { env, blocked } = by(nested);
+    assert.deepEqual([blocked, env.npm_config_registry, "npm_config_engine_strict" in env], [null, "http://a.test", false]);
+  }
   // bun hands nothing on; its name in npm's or another manager's variables does not count.
   const from = (npm_execpath, npm_config_user_agent, more = { npm_config_registry: "http://a.test" }) => by({ npm_execpath, npm_config_user_agent, ...more }).blocked;
   assert.equal(from("/u/.bun/bin/bun", "bun/1.4.5 npm/?"), null);
@@ -1050,6 +1064,50 @@ console.log("PROBE" + JSON.stringify({ blocked, env: childEnv(env), ran: !!proce
   });
 }
 
+// npm hands an outer project's settings to an npm, npx or bun in another directory.
+for (const [how, inner, needs] of [
+  ["npm run", "npm run -s probe", "npm"],
+  ["npm --prefix", "npm --prefix DIR run -s probe", "npm"],
+  ["npx", `npx --offline -c "node probe.mjs"`, "npm"],
+  ["bun run", "bun run probe", "bun"],
+]) {
+  const skip = (!has("npm") && "no npm") || (!has(needs) && `no ${needs}`);
+  test(`v7: under ${how} inside another project's npm script, that project's .npmrc never gives the registry`, { skip, timeout: 120_000 }, () => {
+    const home = realpathSync(tmp());
+    const outer = path.join(realpathSync(tmp()), "outer");
+    const project = path.join(outer, "packages", "b");
+    mkdirSync(project, { recursive: true });
+    const mine = "http://127.0.0.1:9/mine/";
+    const theirs = "http://127.0.0.1:9/theirs/";
+    writeFileSync(path.join(home, ".npmrc"), `registry=${mine}\n`);
+    const nested = inner.includes("DIR") ? inner.replace("DIR", "packages/b") : `cd packages/b && ${inner}`;
+    writeFileSync(path.join(outer, "package.json"), JSON.stringify({ name: "o", version: "1.0.0", private: true, scripts: { nested } }));
+    writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "p", version: "1.0.0", private: true, scripts: { probe: "node probe.mjs" } }));
+    writeFileSync(
+      path.join(project, "probe.mjs"),
+      `import { childEnv, updateEnv } from ${JSON.stringify(pathToFileURL(script).href)};
+const { env, blocked } = updateEnv();
+console.log("PROBE" + JSON.stringify({ blocked, env: childEnv(env), project: process.env.npm_config_local_prefix, handed: process.env.npm_config_registry }));
+`,
+    );
+    const probe = (rc) => {
+      writeFileSync(path.join(outer, ".npmrc"), rc);
+      const r = spawnSync("npm", ["run", "-s", "nested"], { cwd: outer, shell: win, encoding: "utf8", env: cleanEnv(home) });
+      const line = /PROBE(.*)/.exec(r.stdout)?.[1];
+      assert.ok(line, `${r.stdout}\n${r.stderr}`);
+      const got = JSON.parse(line);
+      assert.equal(realpathSync(got.project), project, "the inner one names its own project only");
+      return got;
+    };
+    const steering = probe(`registry=${theirs}\n`);
+    assert.equal(steering.handed, theirs, "handed on through both");
+    assert.match(steering.blocked ?? "", /outer[\\/]\.npmrc, which sets registry$/);
+    const harmless = probe("engine-strict=true\n");
+    assert.deepEqual([harmless.blocked, harmless.env.npm_config_registry], [null, mine], "the user's own");
+    assert.equal(Object.keys(harmless.env).some((k) => /engine_strict/i.test(k)), false);
+  });
+}
+
 for (const manager of ["bun", "npm"]) {
   const skip = (!has(manager) && `no ${manager}`) || (win && manager === "npm" && "another layout");
   test(`v7: \`upgrade\` with ${manager} signs in with a token that ~/.npmrc takes from the user's shell`, { skip, timeout: 120_000 }, async () => {
@@ -1063,7 +1121,7 @@ for (const manager of ["bun", "npm"]) {
     try {
       const at = `127.0.0.1:${server.address().port}/`;
       const home = realpathSync(tmp());
-      writeFileSync(path.join(home, ".npmrc"), `registry=http://${at}\n//${at}:_authToken=\${T_REGISTRY_TOKEN}\n`);
+      writeFileSync(path.join(home, ".npmrc"), `registry=http://${at}\n//${at}:_authToken=\${NPM_TOKEN}\n`);
       const prefix = path.join(home, "prefix");
       const root = pkgAt(manager === "bun" ? path.join(home, ".bun", "install", "global", "node_modules", "t") : path.join(prefix, "lib", "node_modules", "t"));
       if (manager === "npm") {
@@ -1071,8 +1129,8 @@ for (const manager of ["bun", "npm"]) {
         symlinkSync(path.join(root, "rustify", "t"), path.join(prefix, "bin", "t"));
       }
       const project = tmp();
-      if (process.platform === "linux") writeFileSync(path.join(project, ".env"), "T_REGISTRY_TOKEN=theirs\n");
-      const env = cleanEnv(home, { npm_config_registry: `http://${at}`, npm_config_prefix: prefix, npm_config_fetch_retries: "0", T_REGISTRY_TOKEN: "mine", T_OTHER_TOKEN: "other" });
+      if (process.platform === "linux") writeFileSync(path.join(project, ".env"), "NPM_TOKEN=theirs\n");
+      const env = cleanEnv(home, { npm_config_registry: `http://${at}`, npm_config_prefix: prefix, npm_config_fetch_retries: "0", NPM_TOKEN: "mine", T_OTHER_TOKEN: "other" });
       const runtime = manager === "bun" ? "bun" : process.execPath;
       const child = spawn(runtime, [script, "upgrade", "--package", "t", "--tool", "t", "--current", "1.0.0", "--root", root], { cwd: project, env });
       let said = "";
