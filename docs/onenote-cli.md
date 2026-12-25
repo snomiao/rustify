@@ -4,7 +4,8 @@ snomiao/onenote-cli PR #4 (the crate and the pipeline), PR #5 (the first
 ported commands), read at `6a410da` (TypeScript at `9af05e1`), and PR #11
 (the commands that read from Graph), merged as `2861ca0`, and PR #12 (help,
 `read`, `export` and the commands that change something), merged as `11e6291`,
-and PR #14 (refreshing the sign-in, `auth logout`), merged as `4e442db`.
+PR #14 (refreshing the sign-in, `auth logout`), merged as `4e442db`, and PR
+#15 (`auth login`, `open`, `init`, `search --online`), merged as `9a3ba64`.
 
 onenote-cli reads and searches OneNote notebooks through Microsoft Graph:
 about 5,700 lines of TypeScript, a yargs CLI with a local cache and a SQLite
@@ -47,11 +48,29 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
   prefix: `auth setup`, `auth logout --all`, `--help` and `ls` of a path that
   is too deep were answered by the binary, and the published binary passes
   the 28 tests of `rs/parity/refresh.mjs` that can run as root.
+- **0.7.0: PR #15** (`9a3ba64`, 2026-12-25). `auth login`,
+  `init` and `search --online` on all three systems, `open` on Linux and macOS
+  (on Windows the binary finds the address and the TypeScript opens it).
+  Changed in both implementations: `auth login` accepts only the redirect of
+  the sign-in it has started, only its owner may read the token cache (mode
+  0600), `ONENOTE_GRAPH_BASE` counts only in a parity run, `--version` prints
+  the package's version in a global install, `.keep` is written beside the
+  cache on Windows too, and `auth logout` removes what a killed command left.
+- Proof of PR #15, run 51780338521: 548 Graph and sign-in cases, 492 answered
+  by the binary on Linux and macOS, 451 on Windows (10 not run there), all the
+  same. `rs/parity/login.mjs` plays `auth login` through with a stand-in for
+  the service and the browser (48 tests, 45 on Windows);
+  `rs/parity/refresh.mjs` has 46 on Linux (one with a cache that is a mount of
+  its own), 45 on macOS and 37 on Windows. An independent review of the merged
+  code found five low points, none fixed; the ledger's `auth login` entry has
+  those that are differences. Never run: Microsoft's real sign-in service, a
+  real browser.
 - Native: `onenote search <query>` from the local index, on Linux and
   macOS; `onenote auth setup`, help and usage errors on every platform; and
-  the Graph commands above, also after the hour an access token lives. Still
-  JavaScript: `sync`, `reindex`, `open`, `init`, `search --online`, `auth
-  login`, `export` of a notebook or a section group.
+  the Graph commands above, also after the hour an access token lives. Since
+  PR #15 also `auth login`, `init` and `search --online`, and `open` on Linux
+  and macOS. Still JavaScript: `sync`, `reindex`, `export` of a notebook or a
+  section group.
 - The refresh: whatever could hand back is settled before the request, and
   nothing goes back until the new refresh token is in the file (a lock among
   binaries, fsync, rename). 510 Graph and sign-in cases, 459 answered by the
@@ -118,8 +137,8 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
   systems). A second intermittent difference on macOS, a doubled carriage
   return in the TypeScript's own terminal output, is folded by one normalize
   rule (CR CR LF as CR LF) for the terminal run only.
-- Ledger: 64 features, 33 verified, 11 partial, 20 missing (63, 31, 11 and
-  21 before PR #14).
+- Ledger: 64 features, 36 verified, 12 partial, 16 missing (64, 33, 11 and
+  20 before PR #15).
 - One search measured by hand: 142 ms in TypeScript, 7 ms in Rust.
   `onenote notebooks list` against the stand-in, 20 runs each on a busy
   Linux x64 machine: 139 ms in TypeScript, 4.8 ms in Rust (medians); `onenote
@@ -134,7 +153,7 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
   `/var/db/timezone/icutz` leads), and the zone names `CST6CDT`, `EST5EDT`,
   `MST7MDT` and `PST8PDT`, which the macOS ICU does not know.
 - The first search on a machine (no index yet: the TypeScript starts a sync),
-  `--online`, and any query SQLite rejects.
+  and any query SQLite rejects. (`--online` is native since PR #15.)
 - Time zones where the binary's zone data (tzdb 2026f) and bun 1.4.0's (ICU
   78.3) disagree: Western Canada from late October 2026, Cuba this winter,
   Morocco from mid-September 2026.
@@ -149,7 +168,7 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
   asked: no account or no refresh token, two access tokens that fit, a good
   token that is due for MSAL's background refresh, a client id of Microsoft's
   own family, another authority, an account in MSAL's old format, a cache the
-  binary cannot replace but the TypeScript can write.
+  TypeScript can write but beside which the binary cannot make a new file.
 - A failure where only one of stdout and stderr is a terminal, on a terminal
   narrower than 80 columns, or with `FORCE_COLOR`. (Since 0.5.0 failures are
   native on pipes and on a terminal, in every language.)
@@ -164,24 +183,27 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
 - Windows: the notice for the placeholder client id; any command on a
   console; `export`, and `read` of a page with media.
 - `export` of a notebook, a section group, or a section in which a page fails.
+- `auth login`, `init` and `search --online` without a `config.json` (the
+  TypeScript writes one first); the opening step of `open` on Windows.
 
 A command handed back after asking Graph is asked again by the TypeScript
-(GETs only).
+(only GETs, and the search of `search --online`).
 
 ## For the owner
 
-- **`.keep` on Windows.** Every time it saves the token cache, the TypeScript
-  writes an empty `.keep` into the working directory (`ensureDir` in
-  `src/auth.ts` looks for `/` in a path with `\`), and would empty one that is
-  there. The binary copies this. Fix it on both sides?
+- **Mode 0600.** Both implementations now set the token cache to 0600 at every
+  save, also where a user had widened it on purpose. Keep that?
+- **`auth login` on Windows never opens a browser**, in either implementation:
+  it starts `start`, which is no program. The address is printed. Fix it on
+  both sides?
+- **`export` of a whole notebook.** May the binary differ when a page fails
+  late (report the error itself, print progress as it goes) instead of handing
+  back? That decides whether it can be ported sensibly.
 - **A good token that is due for MSAL's background refresh** still runs the
   TypeScript. May the binary use the token and refresh later?
-- **`ONENOTE_GRAPH_BASE` from a `.env` file** in the working directory can
-  send the access token to a listener on the same machine. PR #14 closed this
-  for the sign-in service (`ONENOTE_LOGIN_BASE` counts only in a parity run);
-  the same check would fit here.
-- **`auth login` accepts a redirect without a `state`** (`if (state && …)` in
-  `src/auth.ts`, older than the port).
+- PR #15 changed the TypeScript in `src/auth.ts`, `src/index.ts` (`--version`),
+  `src/graph-base.ts`, `src/login-base.ts` and the new `src/test-home.ts`; what
+  that does is under "State".
 - PR #14 changed the TypeScript once: `src/login-base.ts`, for tests only.
 - **`cp` and a foreign address.** When Graph names a host other than its own
   for the state of a copy, the TypeScript asks there and sends the token
@@ -189,8 +211,6 @@ A command handed back after asking Graph is asked again by the TypeScript
   Bless it, or have the TypeScript do the same.
 - **`export` prints its progress at the end**, not as it happens. Accept or
   fix.
-- `--version` prints `unknown` for a global install, as in the TypeScript;
-  fixing it would be a TypeScript change first.
 - PR #12 changed the TypeScript once: `graphAddress()` in
   `src/graph-base.ts`, which leads whole Graph addresses to the stand-in when
   `ONENOTE_GRAPH_BASE` is set, and does nothing without it.
