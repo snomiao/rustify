@@ -1,7 +1,8 @@
 # codehost
 
 State of `snomiao/codehost` at `669671e` (v0.41.2, 2026-12-13), with the
-second port round of 2026-12-24 (PR #18, released as 0.42.0). The most downloaded of the owner's
+second port round of 2026-12-24 (PR #18, released as 0.42.0) and its repair
+(PR #19, `6c84217`, released as 0.42.1). The most downloaded of the owner's
 CLIs (about 1,800 a month).
 
 codehost serves a machine's VS Code and terminals to the codehost.dev page
@@ -14,8 +15,8 @@ page, its workers and the signaling Worker are TypeScript too and stay so.
 - npm: `codehost`, published by semantic-release on every push to main. The
   commands `codehost` and `ch` are the Rust binary, which hands what it does
   not answer to `src/cli/index.ts`, run by bun.
-- Ledger: `parity/codehost.toml`, 207 features: 10 verified, 15 partial,
-  182 missing (reconciled at `669671e`). Written by four readers who read
+- Ledger: `parity/codehost.toml`, 207 features: 10 verified, 16 partial,
+  181 missing (reconciled at `6c84217`). Written by four readers who read
   every tracked file and checked by two critics, then updated by each port.
 - Rust, first round (PR #10): `open --print`, `init`, the room-token check
   of `serve`, `dev` and `expose`, and `dev` registering with a running host
@@ -36,6 +37,13 @@ page, its workers and the signaling Worker are TypeScript too and stay so.
   - 487 parity cases: Linux 348 native and 139 handed back; macOS 348 and
     138, 1 skipped; Windows 333 and 133, 21 skipped. About 20 ms against
     185 ms beside a `.env`.
+- Repair (PR #19, 0.42.1): 0.42.0 let a `.env` in the current directory choose
+  the registry updates come from; now, beside such a file, neither the binary
+  nor the TypeScript checks, and `upgrade` refuses. git and the opener no
+  longer inherit `CODEHOST_PACKAGE_ROOT` or stray descriptors, and the `.env`
+  values are out again when an opener cannot be started. 492 cases. The smoke
+  lines of the release's verification are held to those of the build by
+  `rs/parity/smoke.mjs`.
 - Still the JavaScript: every other command (`serve`, `dev` without a live
   daemon, `setup`, `list`, `stop`, `update`, `--help`, `--version`), and the
   shapes listed in the ledger's hand-back entries (a bunfig.toml, project
