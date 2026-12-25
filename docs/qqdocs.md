@@ -2,7 +2,7 @@
 
 snomiao/qqdocs PR #2 (the crate and the pipeline), PR #3 (the ported
 commands), PR #9 (terminals, zones, projects) and PR #10 (the commands that
-write, help, failures), read at `@MERGE@`.
+write, help, failures), read at `be654fb`.
 
 qqdocs is a CLI for Tencent Docs: about 2,300 lines of TypeScript, a yargs
 CLI that talks to one MCP endpoint over HTTPS and keeps a call counter and a
@@ -15,8 +15,8 @@ document cache under `~/.qqdocs`.
   platforms; the install test against npm passed on each. Installed by hand
   on Linux x64 with `TZ=UTC` and no terminal: `qqdocs usage` takes 14 ms and
   is answered by the binary; `--help` is handed back and works.
-- **Since @VERSION@ (snomiao/qqdocs PR #10, merged as `@MERGE@`, release run
-  @RUN@) every command but `open` is native on Linux and macOS**: those that
+- **Since 1.29.0 (snomiao/qqdocs PR #10, merged as `be654fb`, release run
+  51733889314) every command but `open` is native on Linux and macOS**: those that
   create, change or delete (`rename`, `cp`, `create`, `flowchart`,
   `canvas edit`, `perm set`, `delete`, `import`, `space create`, `mkdir`,
   `mkdoc`, `link`, `rm`, `move`, `raw` for any tool), `--help` on every page

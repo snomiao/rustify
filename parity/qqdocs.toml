@@ -89,7 +89,7 @@
 # Proofs. The parity job runs them on linux-x64, darwin-arm64 and win32-x64
 # (parity-platforms), through rs/parity/proof.mjs, against the binary built
 # for each.
-# At PR #10 (merged as @MERGE@; release run @RUN@ for @VERSION@,
+# At PR #10 (merged as be654fb; release run 51733889314 for 1.29.0,
 # 2026-12-25, bun 1.5.0 in CI), as they are now:
 # - rs/parity.json: 1697 cases. Linux: all the same, 1373 answered by the
 #   binary, 324 handed back. macOS: 1696 the same, 1371 and 325, 1 skipped.
@@ -108,6 +108,12 @@
 #   were reproduced and repaired before the merge, and 114 hand-made answers
 #   run against bun 1.4.5 then differed only as the entry "a change whose
 #   outcome cannot be reported" says.
+# - A second review, of the commits made after the first one, found only small
+#   differences, all still there in 1.29.0: a redirect or upload address the
+#   binary declines (a user name and password, `http:x`, Punycode hosts) ends
+#   in its own error where bun goes on; of two Location headers it takes the
+#   first, bun the last; some failures after a redirect read differently; and
+#   after a dropped connection it waits for `bun --version` without a limit.
 # At PR #9 (merged as ddb765a; release run 49054593882 for 1.28.0,
 # 2026-12-13, bun 1.4.5):
 # - rs/parity.json: 931 cases. Linux and macOS: all the same; 614 answered
@@ -280,7 +286,7 @@
 #   usage.json (see "errors").
 # - The first call ever does not wait two seconds (see "the call counter").
 
-reconciled = "@MERGE@"
+reconciled = "be654fb"
 
 # ───────────────────────────── Commands ─────────────────────────────
 
