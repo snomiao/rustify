@@ -1146,3 +1146,107 @@ for (const manager of ["bun", "npm"]) {
     }
   });
 }
+
+test("v8: `auto` counts only when it is the user's own", () => {
+  const dir = tmp();
+  writeFileSync(path.join(dir, ".env"), "T_UPDATES=auto\n");
+  const none = tmp();
+  withProcessEnv({ T_UPDATES: "auto" }, () => {
+    const env = { T_UPDATES: "auto" };
+    const at = (options, fallback = "notify") => u.level("t", fallback, env, options);
+    // The starting environment is known: exact.
+    assert.equal(at({ own: {} }), "notify", "a file's");
+    assert.equal(at({ own: {} }, "off"), "off", "the tool's default, whatever it is");
+    assert.equal(at({ own: {} }, "auto"), "auto");
+    assert.equal(at({ own: { T_UPDATES: "auto" }, dir }), "auto", "the user's own, though a file names it too");
+    assert.equal(at({ own: { T_UPDATES: "off" } }, "auto"), "off", "the user said otherwise");
+    assert.equal(at({ own: { T_UPDATES: "auto" }, dir, beside: true }), "notify", "watch's second guard");
+    assert.equal(at({ own: { T_UPDATES: "auto" }, dir: none, beside: true }), "auto");
+    // It is not: a name in a file could be either's.
+    assert.equal(at({ own: null, loaded: env, dir }), "notify");
+    assert.equal(at({ own: null, loaded: env, dir: none }), "auto", "no file, no doubt");
+    assert.equal(at({ own: null, loaded: {}, dir: none }), "notify", "added by the program since it started");
+    // The next process is told.
+    const told = u.markEnv({ ...env }, { own: {} });
+    assert.equal(told.UPDATES_ENV, "-T_UPDATES");
+    assert.equal(at({ own: told }), "notify");
+    assert.equal(u.markEnv({ ...env }, { own: { T_UPDATES: "off" } }).UPDATES_ENV, "?T_UPDATES");
+    assert.equal(at({ own: { ...env, UPDATES_ENV: "?T_UPDATES" } }), "notify");
+    assert.equal(u.markEnv({ ...env }, { own: env }).UPDATES_ENV, undefined, "the user's");
+    // It stops no update, and the check does not get it.
+    assert.deepEqual(u.updateEnv(env, { own: {} }), { env: {}, blocked: null });
+    assert.deepEqual(u.updateEnv(env, { own: { T_UPDATES: "off" } }), { env: { T_UPDATES: "off" }, blocked: null });
+    assert.deepEqual(u.updateEnv(env, { own: env }), { env, blocked: null });
+    assert.equal(u.level("t", "notify", { T_UPDATES: " Auto " }, { own: {} }), "auto", "the caller's own decision");
+  });
+  for (const less of ["off", "notify"]) {
+    withProcessEnv({ T_UPDATES: less }, () => assert.equal(u.level("t", "auto", { T_UPDATES: less }, { own: {} }), less, "a file may turn it down"));
+  }
+});
+
+// Whole runs: onStart in a command, watch in a server, and a server that a command starts elsewhere.
+for (const runtime of ["bun", "node"]) {
+  for (const how of ["onStart", "watch", "daemon"]) {
+    test(`v8: under ${runtime}, ${how} installs unasked for the user's own \`auto\`, not for a project's`, { skip: (runtime === "bun" && !hasBun && "no bun") || (win && "a fake bun.cmd is not worth it"), timeout: 60_000 }, async () => {
+      const base = realpathSync(tmp());
+      const mine = await registryAt("2.0.0");
+      try {
+        const exe = runtime === "node" ? process.execPath : execFileSync("bun", ["-e", "process.stdout.write(process.execPath)"], { encoding: "utf8" });
+        const home = path.join(base, "user");
+        const root = pkgAt(path.join(home, ".bun", "install", "global", "node_modules", "t"));
+        cpSync(script, path.join(root, "updates.mjs"));
+        const cli = path.join(root, "cli.mjs");
+        // node loads no .env: there the program does, as bun would.
+        writeFileSync(cli, `import { spawn } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { markEnv, onStart, watch } from "./updates.mjs";
+if (!globalThis.Bun && existsSync(".env")) {
+  const [name, value] = readFileSync(".env", "utf8").trim().split("=");
+  process.env[name] ??= value;
+  markEnv();
+}
+const how = process.argv[2];
+const options = { pkg: "t", tool: "t", from: import.meta.url, level: "notify" };
+if (how === "onStart") onStart(options);
+else if (how === "watch") {
+  watch({ ...options, onNotice() {} });
+  setTimeout(() => {}, 300);
+} else spawn(process.execPath, [import.meta.filename, "watch"], { cwd: process.env.HOME, stdio: "ignore" });
+`);
+        const bin = path.join(base, "bin");
+        mkdirSync(bin);
+        const log = path.join(base, "installs");
+        writeFileSync(path.join(bin, "bun"), `#!/bin/sh\necho "$@" >> "${log}"\n`);
+        chmodSync(path.join(bin, "bun"), 0o755);
+        const project = path.join(base, "project");
+        mkdirSync(project);
+        const cache = path.join(home, ".cache", "t");
+        const checked = () => existsSync(cache) && readdirSync(cache).some((f) => f.endsWith(".txt") && u.readState(path.join(cache, f)).latest === "2.0.0");
+        /** What the background check installed, once it is done. */
+        const installs = async (dotenv, own) => {
+          rmSync(path.join(home, ".cache"), { recursive: true, force: true });
+          rmSync(log, { force: true });
+          rmSync(path.join(project, ".env"), { force: true });
+          if (dotenv) writeFileSync(path.join(project, ".env"), dotenv);
+          const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin`, npm_config_registry: mine.url, ...own };
+          const child = spawn(exe, [cli, how], { cwd: project, env, stdio: "ignore" });
+          assert.equal(await new Promise((r) => child.on("close", r)), 0);
+          // The state is written when the install, if any, has ended.
+          for (let i = 0; i < 200 && !checked(); i++) await new Promise((r) => setTimeout(r, 50));
+          assert.ok(checked(), "the check itself goes on");
+          return existsSync(log) ? readFileSync(log, "utf8") : "";
+        };
+        const auto = "T_UPDATES=auto\n";
+        assert.equal(await installs(auto, {}), "", "a project's alone");
+        assert.equal(await installs(auto, { T_UPDATES: "notify" }), "", "the user said otherwise");
+        assert.equal(await installs("", { T_UPDATES: "auto" }), "add -g t@2.0.0\n", "the user's");
+        // Both: exact on Linux, but for watch's guard; elsewhere it could be either's.
+        const both = process.platform === "linux" && how !== "watch" ? "add -g t@2.0.0\n" : "";
+        assert.equal(await installs(auto, { T_UPDATES: "auto" }), both, "both");
+      } finally {
+        mine.close();
+        rmSync(base, { recursive: true, force: true });
+      }
+    });
+  }
+}

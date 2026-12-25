@@ -298,7 +298,7 @@ U4 then brings most members across without anyone acting.
 ## Reference implementation
 
 [`templates/updates/`](../templates/updates/) holds one implementation of U1,
-U2, U3 and U4 that a project copies (template v7). Like every template here,
+U2, U3 and U4 that a project copies (template v8). Like every template here,
 the copy is the project's own: nothing refers back to rustify.
 
 | File | Copy to | What it does |
@@ -372,7 +372,8 @@ the copy is the project's own: nothing refers back to rustify.
     installed this copy.
   - Only into a global install the user can write to, and under a lock. The
     new version runs from the next start.
-- **Off switches:** `<TOOL>_UPDATES=off|notify|auto` picks the level. Updates
+- **Off switches:** `<TOOL>_UPDATES=off|notify|auto` picks the level; `auto`
+  counts only when it is the user's own (v8, below). Updates
   are off when `<TOOL>_NO_UPDATE_NOTIFIER` or `NO_UPDATE_NOTIFIER` is set, in
   CI, when `NODE_ENV=test`, and under sudo (`SUDO_USER` set), where root would
   write into the user's cache.
@@ -509,8 +510,31 @@ Not covered:
 - A process the program starts with `Bun.spawn` and no `env: markEnv()`, in
   another directory than the one with the `.env`: it cannot tell.
 
-A `.env` may still set the switches (`<TOOL>_UPDATES`, `CI`, `NODE_ENV`): they
-decide whether to check and to install, not what or from where.
+**Whether to install unasked is the user's to say (v8).** Up to v7 a `.env`
+file with `<TOOL>_UPDATES=auto` in it had the background check install the
+newest version globally, though the user never asked for that. Now such an
+`auto` counts only when it is surely the user's:
+
+- **On Linux** a `.env` file's `auto` does not count, and the user's own does,
+  whatever the file says. Elsewhere an `auto` does not count when a `.env`
+  file beside the start names the variable, because it could be either's.
+- For `watch`, a `.env` file there that names the variable has this effect on
+  Linux too (its second guard, above).
+- What does not count leaves the level the user has set, or else the tool's
+  default. Nothing is blocked: the check and the notice go on. A tool whose
+  default is `auto` still installs.
+- `UPDATES_ENV` names such an `auto` for the processes the program starts. A
+  binary that loads `.env` files itself keeps to the same rule (`poll`).
+- A tool with an `updates` key in its own settings passes it as `level`, and
+  does not write it into `process.env`.
+
+A `.env` may still turn updates down (`<TOOL>_UPDATES=off` or `notify`, `CI`,
+`NODE_ENV`, `NO_UPDATE_NOTIFIER`): none of these has anything installed.
+
+**Moving a copy from v7 to v8:** copy all the files over, as below. Code that
+calls `level`, `onStart` or `watch` stays as it is. A page that tells users to
+put `<TOOL>_UPDATES=auto` in a `.env` file needs correcting: it goes in the
+shell, or in the service's definition.
 
 **Moving a copy from v6 to v7:**
 
