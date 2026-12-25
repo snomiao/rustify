@@ -57,8 +57,8 @@
 #   linux-arm64, darwin-arm64, darwin-x64 (`tests/front-door/e2e.ts:633` excludes
 #   `isNativeSubcommand(c.args)` — now including `kill` and local `stop`/`exit`/
 #   `restart`/`msgs`/`key`/`submit`/`send` — from JS-entry comparison because JS
-#   runs subcommands in TypeScript; `cli_read` and `cli_control` have Rust unit
-#   tests only, not comparative CI parity tests).
+#   runs subcommands in TypeScript; `cli_read` is compared by
+#   rs/parity/run.mjs, see below; `cli_control` in its errors only).
 # - ts/tests/shared-e2e.spec.ts: Matrix Test (`49473160654` / `49471086246`)
 #   runs each case with `--no-rust` and `--rust` after building rs/ on Linux.
 #   Assertions remain coarse (e.g. Case 1 checks spawn cwd directly; Case 5
@@ -75,6 +75,12 @@
 #   are asserted separately by TS specs and Rust unit tests; both features stay
 #   `partial` for other differences. tests/codex_restart_pty.py is not run in CI.
 # - ts/subcommandMirror.spec.ts compares source text, not behaviour.
+
+# - rs/parity/run.mjs (agent-yes#768): the reading commands of the binary against
+#   the TypeScript, 312 cases, on linux-x64, linux-arm64, darwin-arm64 and
+#   darwin-x64 in `Build Rust Binaries` (run `51716557748`, commit `0b24afa3`).
+#   Only the entries that name it were checked against that commit; 83
+#   TypeScript files changed since `d61b714` and are still to be read.
 
 reconciled = "d61b714"
 
@@ -936,24 +942,26 @@ note = "AGENT_YES_FORCE_SEND, AGENT_YES_SEND_RAW, AGENT_YES_SEND_NO_WAIT (`ay se
 name = "agent keyword resolution (--all / --latest / --cwd, picker)"
 status = "partial"
 ts = "ts/subcommands.ts matchKeyword; ts/subcommands.ts listRecords; ts/subcommands.ts resolveOne; ts/subcommands.ts suggestAgents"
-rs = "rs/src/cli_read.rs:358 match_single_token; rs/src/cli_read.rs:443 match_keyword; rs/src/cli_read.rs:483 suggest_agents; rs/src/cli_read.rs:575 list_records; rs/src/cli_read.rs:626 resolve_one"
-note = "Tier 1 CLI commands merge global `pids.jsonl`, `./.agent-yes/pid-records.jsonl`, and `--cwd` records newest-first and implement single- and multi-token matching (all-digit exact pid / agent_id prefix, 12-32 hex agent_id, `.`/`./`, cwd/workdir substring, case-insensitive exact cli, prompt substring), exact-identity priority, `--latest`, `suggest_agents`, and exited stale-id diagnostics. Still `partial`: interactive ambiguity resolution hands back (`CliOutcome::HandBack`) to JS on a Unix stderr TTY for the arrow-key picker (printing up to 10 candidates and exiting 1 when non-TTY or Windows); unproven against TS by comparative tests; and `ayrs serve` (`rs/src/serve/api.rs`) still keeps its separate daemon resolver without `.`/workdir matching."
+rs = "rs/src/cli_read.rs:666 match_single_token; rs/src/cli_read.rs:747 match_keyword; rs/src/cli_read.rs:784 suggest_agents; rs/src/cli_read.rs:848 list_records; rs/src/cli_read.rs:914 resolve_one"
+note = "Tier 1 CLI commands merge global `pids.jsonl`, `./.agent-yes/pid-records.jsonl`, and `--cwd` records newest-first and implement single- and multi-token matching (all-digit exact pid / agent_id prefix, 12-32 hex agent_id, `.`/`./`, cwd/workdir substring, case-insensitive exact cli, prompt substring), exact-identity priority, `--latest`, `suggest_agents`, and exited stale-id diagnostics. Still `partial`: interactive ambiguity resolution hands back (`CliOutcome::HandBack`) to JS on a Unix stderr TTY for the arrow-key picker (printing up to 10 candidates and exiting 1 when non-TTY or Windows); compared with the TypeScript in rs/parity/cases.mjs for one word, several words in one argument, ids, pids, paths, no match and several matches; and `ayrs serve` (`rs/src/serve/api.rs`) still keeps its separate daemon resolver without `.`/workdir matching."
 
 [[feature]]
 name = "agent live state (stopped / unreachable / stuck / needs_input / idle / active / quota-wait)"
 status = "partial"
 ts = "ts/subcommands.ts deriveLiveState; ts/subcommands.ts deriveLiveStatus; ts/subcommands.ts quotaWaitLabel"
-rs = "rs/src/cli_read.rs:896 derive_live_state; rs/src/whoami.rs:181 derive_live_state"
-note = "Used by `ls`, `ls --json`, `status`, `result`, `ps`, and `whoami`. Both `cli_read` and `whoami` derive `stopped`, `idle` (log silent >60s), `active`, `quota-wait`, `stuck` (`unresponsive`), and `needs_input` (`classify_needs_input`). Missing vs TS: `cli_control::confirm_stdin_unreachable` (`rs/src/cli_control.rs:179`) now implements the Unix FIFO reachability probe for `ay stop`, but `cli_read::derive_live_state`, `whoami`, and daemon `/api/*` still omit `unreachable`, no screen-stuck timeout (`AGENT_YES_STUCK_MS` with `isWorkingScreen`), and `mode == \"stream\"` sessions skip screen inspection; daemon `ayrs serve` (`rs/src/serve/api.rs`) still derives states separately (`exited` instead of `stopped`, no `quota-wait` label/state mapping)."
+rs = "rs/src/cli_read.rs:1523 derive_live_state; rs/src/cli_read.rs:1461 find_unreachable; rs/src/cli_read.rs:1495 is_stuck; rs/src/cli_read.rs:1352 read_stream; rs/src/whoami.rs:181 derive_live_state"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "`ls`, `ps`, `status` and `result` derive every state as the TypeScript does, stream sessions included, with `AGENT_YES_STUCK_MS`. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `whoami` and the daemon still have their own, without `unreachable` and the screen-stuck check."
 
 # ───────────── Listing and inspection ─────────────
 
 [[feature]]
 name = "ls / list"
 status = "partial"
-ts = "ts/subcommands.ts:3428 cmdLs; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:1185 run_ls; rs/src/front_door.rs:709; rs/src/main.rs:197,244"
-note = "Local `ay ls` / `ay list [keyword...] [--all] [--active] [--latest] [--cwd] [--local] [--json] [-h]` now runs natively in Rust with table columns (`PID`, `CLI`, `STATUS`, `AGE`, `COST`, `CWD` prefixed `↪` on observed workdir, `NOTE/PROMPT`), forest order, badges & task progress, git tag, `quota-wait` countdown label, and stderr hints. Still `partial`: `COST` always emits `\"-\"` (does not read stream `cost_usd`), `--hosts`/`--versions`/`--watch`/`--all-remotes`/`--all-hosts`/`--waitFor`/`--remote`/`--interval`/`--timeout`/`--grace`, remote keywords/aliases, and non-`--local` invocations with configured remotes hand back to JS (`front_door.rs:709`, `run_ls`), omits `recoverWindowsAgent` and terminal-width column shrinking / render disk cache, and lacks comparative CI tests."
+ts = "ts/subcommands.ts:4173 cmdLs; ts/subcommands.ts dispatch"
+rs = "rs/src/cli_read.rs:1885 run_ls; rs/src/front_door.rs:709; rs/src/main.rs:197,244"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "The local table prints what the TypeScript prints: activity, note, quota countdown, cost of stream sessions, chips, git tag, forest, column widths and hints. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--latest` keeps one row (as the help says) where the TypeScript lists all, and several words are one query where it uses the first; both are recorded in rs/parity/known.mjs and wait for the owner. Handed back: `--help`, `--hosts`, `--versions`, `--watch`, remotes without `--local`, and the entry \"unusual input of the reading commands\"."
 
 [[feature]]
 name = "ls --hosts (human/JSON multi-host fleet health table)"
@@ -974,11 +982,18 @@ ts = "ts/recoverWindowsAgent.ts:24 readWindowsAgentProcesses; ts/recoverWindowsA
 note = "On Windows, infers `cli` for recovered orphan records tagged `cli: \"unknown\"` by inspecting Windows process command lines. TS-only."
 
 [[feature]]
+name = "unusual input of the reading commands (ls, ps, status, result, tail, note)"
+status = "missing"
+ts = "ts/subcommands.ts; ts/stream/cost.ts"
+note = "Handed back, each proven by a `handback` case of rs/parity/cases.mjs where one is possible: options in an unusual spelling (`--flag=true`, repeated, after `--`), words yargs reads as numbers, a `remotes.yaml` with a name that is not text, a registry the port cannot type, a record of process 0, a note that is not text, a stream session whose last cost is more than 32 MB before the end of its event file (the TypeScript keeps an index), and a terminal's picker for several matches."
+
+[[feature]]
 name = "ls --json"
 status = "partial"
-ts = "ts/subcommands.ts:3451"
-rs = "rs/src/cli_read.rs:1185 run_ls"
-note = "Local `ay ls --json` emits the pretty JSON array of `PidRecord` merged with `workdir`, `workdir_source`, `workdir_at`, `state`, and `question`. Still `partial`: no `cost_usd` enrichment for stream sessions or `VER` version fields, hands back to JS on remote flags (`--all-remotes`/`--waitFor`/`--remote`) or remote keywords/aliases, and unproven against TS in CI."
+ts = "ts/subcommands.ts:4173 cmdLs"
+rs = "rs/src/cli_read.rs:1844 ls_json_row; rs/src/cli_read.rs:1885 run_ls"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Prints the registry's own fields in their own order, then workdir, live state, question, last_active, idle_for_s and, for stream sessions, cost_usd, as the TypeScript does. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--latest` prints one row, the TypeScript all. Handed back: records with `sender_token_hash` (agent-yes#763), remote flags and names."
 
 [[feature]]
 name = "ls --watch (state-change stream)"
@@ -1000,52 +1015,59 @@ note = "ay ls-refresh <alias...> [--all] [--active] [--keyword K]: probes each a
 
 [[feature]]
 name = "ls agent forest (sub-agents nested under their parent)"
-status = "ported"
+status = "verified"
 ts = "ts/agentTree.ts:27 buildAgentForest; ts/agentTree.ts:72 flattenForest"
-rs = "rs/src/cli_read.rs:978 flatten_forest; rs/src/cli_read.rs:1185; rs/src/cli_read.rs:1655; rs/src/serve/graph.rs"
-note = "Links records by `parent_pid == wrapper_pid`, preserves input (newest-first) sibling order, indents children with box-drawing rails, and breaks cycles; used by both `ay ls` and `ay ps --tree`. `foldLayers` (`ts/agentTree.ts:121`) is the web-console layered view / `serve/graph.rs`. No comparative test against TS."
+rs = "rs/src/cli_read.rs:1572 flatten_forest; rs/src/serve/graph.rs"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Links records by `parent_pid == wrapper_pid`, preserves input (newest-first) sibling order, indents children with box-drawing rails, and breaks cycles; used by both `ay ls` and `ay ps --tree`. `foldLayers` (`ts/agentTree.ts:121`) is the web-console layered view / `serve/graph.rs`. Compared for `ay ls` and `ay ps --tree`; not on Windows, and not the daemon."
 
 [[feature]]
 name = "ls status chips (badges and task progress)"
-status = "ported"
+status = "partial"
 ts = "ts/badges.ts:31 BADGE_DEFS; ts/badges.ts:100 matchBadges; ts/badges.ts:135 badgeLabel; ts/subcommands.ts extractBadges; ts/subcommands.ts extractTaskCounts"
-rs = "rs/src/cli_read.rs:1103 badge_label; rs/src/cli_read.rs:1185; rs/src/cli_read.rs:809 is_user_typing; rs/src/serve/meta.rs:50,93,120"
-note = "`ay ls` prints task progress `done/total` and chips (`goal`, `limit`, `retry`, `typing`, dynamic footer counts) before `NOTE/PROMPT` for live agents (`match_badges`, `parse_task_counts`, `is_user_typing` 3s stdin activity window, and `badge_label`), skipping stopped agents; daemon `/api/ls` exposes `badges`/`tasks` IDs. Rust skips TS's `mayHoldTaskBlock` disk-cache optimization, and lacks a comparative test against TS."
+rs = "rs/src/cli_read.rs:2111 decorations; rs/src/cli_read.rs:1752 badge_label; rs/src/cli_read/screen.rs:197 task_counts; rs/src/serve/meta.rs:50"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Task progress, footer counts, `goal` and `typing` before the text of a live agent. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. The cases have no `limit` or `retry` chip, hence `partial`. The binary does not keep the TypeScript's render cache (`cache/ls-render.json`)."
 
 [[feature]]
 name = "ls git and branch tag"
 status = "partial"
-ts = "ts/subcommands.ts:3349 parseGitStatus; ts/subcommands.ts:3409 gitStatusOnce"
-rs = "rs/src/cli_read.rs:1070 git_status_once; rs/src/cli_read.rs:1116 git_label; rs/src/serve/meta.rs:233 parse_porcelain_v2"
-note = "`ay ls` caches repo roots and `git status --porcelain=v2 --branch` once per root and prints `⎇branch` + `±changed ⑂pins ⊙subDirty ↑ahead ↓behind` (reusing `parse_porcelain_v2` also used by daemon `/api/ls`). `partial` because `git_status_once` invokes `git` synchronously without TS's 2s subprocess timeout, and lacks comparative CI proof."
+ts = "ts/subcommands.ts:4094 parseGitStatus; ts/subcommands.ts:4154 gitStatusOnce"
+rs = "rs/src/cli_read.rs:1666 git_status; rs/src/cli_read.rs:1765 git_label; rs/src/serve/meta.rs:233 parse_porcelain_v2"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Branch and counts of the agent's repository, 2 s per git call as in the TypeScript. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. The cases show a branch, a changed file and a git that does not answer; the counts for submodules, ahead and behind are not compared, hence `partial`."
 
 [[feature]]
 name = "ls activity line (what the agent is doing)"
-status = "partial"
-ts = "ts/subcommands.ts:5134 extractActivity"
-rs = "rs/src/cli_read.rs:853 parse_status_text; rs/src/cli_read.rs:896 derive_live_state; rs/src/cli_read.rs:1185 run_ls; rs/src/serve/api.rs:244"
-note = "Renders the last 32 KiB (40 lines) and emits an active spinner line (capped at 220 chars) for `ls` and `status` (`run_ls` falls back to `→ prompt` or `quota-wait` countdown). Still `partial`: Rust emits spinner lines only (no just-finished-spinner or last-meaningful-line fallbacks cut to 80 chars like TS `extractActivity`) and skips stream-mode sessions."
+status = "verified"
+ts = "ts/subcommands.ts:6053 extractActivity; ts/subcommands.ts:6950 extractActivityFromLines"
+rs = "rs/src/cli_read/screen.rs:107 activity; rs/src/cli_read.rs:1885 run_ls; rs/src/serve/api.rs:244"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Spinner, draft, last row above a finished spinner, or last meaningful row, cut at 80 UTF-16 units, for `ls` and `status`. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. The daemon's `/api/ls` has its own reading, which is not compared."
 
 [[feature]]
 name = "needs_input detection (menu question)"
 status = "partial"
 ts = "ts/needsInput.ts:43 classifyNeedsInput; ts/subcommands.ts extractNeedsInput"
-rs = "rs/src/serve/meta.rs:171 classify_needs_input; rs/src/cli_read.rs:896 derive_live_state; rs/src/whoami.rs:208"
-note = "Detects a menu cursor on a numbered option with no working marker on screen and joins up to 6 lines either side with ` • ` into `question`. Now wired into CLI commands via `cli_read::derive_live_state` (`ls`, `ls --json`, `status`, `ps`) and `whoami` as well as daemon `serve::meta` (truncated by chars vs UTF-16 units); `parseMenu` (used by `select`) and `isWorkingScreen` (used for `stuck`) still have no Rust counterpart."
+rs = "rs/src/cli_read/screen.rs:51 needs_input; rs/src/serve/meta.rs:171 classify_needs_input; rs/src/whoami.rs:208"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "`ls`, `ps`, `status` and `result` classify as the TypeScript does, with the shared default patterns. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: the daemon and `whoami` use the older classifier in `serve/meta.rs`, and `parseMenu` (for `select`) has no Rust counterpart."
 
 [[feature]]
 name = "ps"
 status = "partial"
 ts = "ts/cmdPs.ts:281 cmdPs; ts/procStats.ts:425 sampleTrees"
-rs = "rs/src/cli_read.rs:1655 run_ps; rs/src/cli_read.rs:1550 rollup_members; rs/src/cli_read.rs:1619 collect_system_snapshot; rs/src/front_door.rs:731; rs/src/main.rs:197,244"
-note = "Local `ay ps [keyword] [--all] [--json] [--sort rss|cpu|procs|pid] [--tree] [--interval] [--cwd] [-h]` runs natively in Rust with live CPU% delta, RSS/proc-tree rollup, forest `├─` rails + `ΣCPU%`/`ΣRSS`/`ΣPROCS`, unattributed row, and box-vitals header. Still `partial`: `--procs`, `--remote`, and unknown flags hand back to JS (`front_door.rs:731`, `run_ps`), JSON `self` is hardcoded `false` (no `isSelfTree`), and `SystemSnapshot` leaves `swapTotalBytes`/`swapFreeBytes` `None` and `zombies: 0` (`load` `None` on non-Unix)."
+rs = "rs/src/cli_read.rs:2382 run_ps; rs/src/cli_read.rs:2206 rollup_members; rs/src/cli_read.rs:2323 collect_system_snapshot; rs/src/front_door.rs:731; rs/src/main.rs:197,244"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Table, `--all`, `--json`, `--sort` and `--tree` print the same, with swap and zombies. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. Load, free memory and the unmanaged row are masked there. Handed back: `--help`, `--procs`, `--remote`, unknown flags."
 
 [[feature]]
 name = "status"
 status = "partial"
-ts = "ts/subcommands.ts:8973 cmdStatus; ts/subcommands.ts snapshotStatus"
-rs = "rs/src/cli_read.rs:2053 build_status_snapshot; rs/src/cli_read.rs:2076 run_status; rs/src/front_door.rs:734; rs/src/main.rs:197,244"
-note = "One-shot `ay status <keyword...> [--json] [--all] [--latest] [--cwd] [-h]` runs natively in Rust and prints the same 15 JSON fields (`pid`, `cli`, `cwd`, `workdir`, `workdir_source`, `state`, `activity`, `question`, `note`, `log_mtime_ms`, `started_at`, `age_ms`, `exit_code`, `exit_reason`, `log_file`). Still `partial`: `-w`/`--watch`/`--wait`/`--wait-idle`/`--timeout`/`--interval`/`--remote`, remote keywords/aliases, unknown flags, and Unix TTY ambiguity hand back to JS, and `derive_live_state` lacks `unreachable` FIFO probes, screen-stuck timeout, non-spinner `activity` fallback, and stream-mode session parsing."
+ts = "ts/subcommands.ts:11952 cmdStatus; ts/subcommands.ts:11868 snapshotStatus"
+rs = "rs/src/cli_read.rs:2639 status_snapshot; rs/src/cli_read.rs:2716 run_status; rs/src/front_door.rs:734; rs/src/main.rs:197,244"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Prints the TypeScript's 16 fields in its order: pid, agent_id, cli, cwd, workdir, workdir_source, state, activity, question, note, log_mtime_ms, started_at, age_ms, exit_code, exit_reason, log_file. Up to 1.348.5 the binary left `agent_id` out and added `mode` and `pending_req`. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help` prints help and exits 0 where the TypeScript fails, `--json` and `--all` are the binary's own, several words are one query (rs/parity/known.mjs). `--watch` and `--wait` have their own entry."
 
 [[feature]]
 name = "status --watch / --wait / --wait-idle"
@@ -1063,9 +1085,10 @@ note = "Both `Command` and `Standalone` Rust roles now run `ay whoami [--json] [
 [[feature]]
 name = "result"
 status = "partial"
-ts = "ts/subcommands.ts:9185 cmdResult"
-rs = "rs/src/cli_read.rs:2602 load_stored_result; rs/src/cli_read.rs:2608 run_result; rs/src/front_door.rs:767; rs/src/main.rs:197,244"
-note = "Local one-shot `ay result <keyword...> [--all] [--latest] [--cwd] [--json] [-h]` reads `~/.agent-yes/results/<pid>.json` natively and emits `{pid, cli, cwd, found: true, written_at, result}` (exit 0) or `{found: false, state}` (exit 1 when `stopped`/`unreachable`, exit 2 while alive). Still `partial`: `result set`, `--wait`, `--timeout`, `--interval`, `--remote`, remote keywords/aliases, unknown flags, and Unix TTY picker hand back to JS (`front_door.rs:767`, `run_result`), and `derive_live_state` lacks `unreachable` FIFO reachability checks."
+ts = "ts/subcommands.ts:12164 cmdResult"
+rs = "rs/src/cli_read.rs:3108 load_stored_result; rs/src/cli_read.rs:3119 run_result; rs/src/front_door.rs:767; rs/src/main.rs:197,244"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Reads and prints a deposited result with the same bytes and exit codes. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help` prints help where the TypeScript fails (rs/parity/known.mjs). Handed back: `result set`, `--wait`, `--timeout`, `--interval`, `--remote`."
 
 [[feature]]
 name = "result set"
@@ -1122,30 +1145,34 @@ note = "Reads Claude Code and Codex transcripts on this machine backwards, print
 [[feature]]
 name = "read / cat"
 status = "partial"
-ts = "ts/subcommands.ts:3978 cmdRead; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:2266 run_read; rs/src/cli_read.rs:783 record_read; rs/src/cli.rs:127 is_manager_invocation; rs/src/front_door.rs:743; rs/src/main.rs:197,243"
-note = "Local static `ay read` (manager-entry only via `is_manager_invocation` / `front_door`, so `cy read ...` stays a prompt) and `ay cat` run natively in Rust: prints `[pid N  cwd  * note]` header on stderr, rendered lines on stdout (ignoring write/broken-pipe errors), page-up and follow/send hints on stderr, exits 1 when `log_file` is missing, and appends the read marker in `~/.agent-yes/reads.jsonl` (`record_read`). Still `partial`: `--plain` is a no-op, stream-mode sessions dump raw JSONL lines split on `\\n` instead of formatted transcript text, `-f`/`--follow`/`--until`/`--remote`/remote keywords/unknown flags/Unix TTY ambiguity hand back to JS, and no comparative parity test exists."
+ts = "ts/subcommands.ts:4790 cmdRead; ts/subcommands.ts dispatch"
+rs = "rs/src/cli_read.rs:2974 read_log; rs/src/cli_read.rs:1127 record_read; rs/src/cli.rs:127 is_manager_invocation; rs/src/front_door.rs:743; rs/src/main.rs:197,243"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Header, rows, hints, errors and the entry in `reads.jsonl` are the same, stream sessions included. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help` prints help where the TypeScript fails (rs/parity/known.mjs). Following and remote targets are handed back."
 
 [[feature]]
 name = "tail"
 status = "partial"
-ts = "ts/subcommands.ts:3978 cmdRead; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:2266 run_read; rs/src/front_door.rs:743; rs/src/main.rs:197,244"
-note = "Static local `ay tail [keyword...] [-n N]` (default 96) runs natively with the same header, stderr hints, pagination flags, read marker, and broken-pipe ignore (`--all`, `--latest`, `--cwd`); `--plain` is a no-op, stream-mode sessions dump raw JSONL lines, and `-f`/`--follow`/`--until`/`--remote`/remote keywords/Unix TTY ambiguity hand back to JS."
+ts = "ts/subcommands.ts:4790 cmdRead; ts/subcommands.ts dispatch"
+rs = "rs/src/cli_read.rs:2974 read_log; rs/src/front_door.rs:743; rs/src/main.rs:197,244"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "As `read / cat`, with 16 rows, or 10 above the input box. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help` prints help where the TypeScript fails (rs/parity/known.mjs). `--all`, `-f`, `--until` and remote targets are handed back."
 
 [[feature]]
 name = "head"
 status = "partial"
-ts = "ts/subcommands.ts:3978 cmdRead; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:2266 run_read; rs/src/front_door.rs:743; rs/src/main.rs:197,244"
-note = "Static local `ay head [keyword...] [-n N]` (default 96) runs natively sharing `run_read`'s stream-mode raw JSONL diff, `--plain` no-op, and JS hand-back cases (`-f`/`--until`/`--remote`/unknown flags/Unix TTY picker)."
+ts = "ts/subcommands.ts:4790 cmdRead; ts/subcommands.ts dispatch"
+rs = "rs/src/cli_read.rs:2974 read_log; rs/src/front_door.rs:743; rs/src/main.rs:197,244"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "As `read / cat`, from the first row. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help` prints help where the TypeScript fails (rs/parity/known.mjs)."
 
 [[feature]]
 name = "read pagination (--last / --head / --range / --before-line)"
-status = "ported"
-ts = "ts/subcommands.ts resolveReadWindow"
-rs = "rs/src/cli_read.rs:2209 resolve_read_window; rs/src/cli_read.rs:2266 run_read"
-note = "Precedence matches TS (`--range A:B` 1-indexed inclusive, `--before-line L [--limit N, default 96]`, `--head`, `--last`, then mode default 96), and stderr prints the exact `--before-line <line> --limit <n>` cursor for the page above. Unit-tested in `cli_read.rs` without comparative TS proof."
+status = "verified"
+ts = "ts/subcommands.ts:5996 resolveReadWindow"
+rs = "rs/src/cli_read.rs:2898 resolve_read_window; rs/src/cli_read.rs:2974 read_log"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Same rows and same cursor for the page above. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `--range A:B` as two words is handed back: the front door takes `10:12` for host:port."
 
 [[feature]]
 name = "tail -f / --follow"
@@ -1162,9 +1189,10 @@ note = "--until TEXT implies -f and matches rendered lines that arrive from now 
 [[feature]]
 name = "raw log rendering for read / tail / head"
 status = "partial"
-ts = "ts/subcommands.ts renderRawLogLines; ts/subcommands.ts readLogForRender"
-rs = "rs/src/cli_read.rs:2266 run_read; rs/src/vterm.rs; rs/src/serve/api.rs:729"
-note = "`run_read` reads up to the last 64 MiB (`MAX_RENDER_BYTES`) of the raw PTY log at the recorded `ptysize/<pid>` (or wrapper pid, default `200x50`) and replays through Rust `vterm::render_text`. Unlike TS (headless xterm with 50000 scrollback lines + ANSI-strip fallback), uses custom Rust `vterm` (alternate screen yields just that screen; no comparative test against xterm). Daemon `/api/read` reads only the last 4 MiB."
+ts = "ts/subcommands.ts:5877 renderRawLogLines; ts/subcommands.ts readLogForRender"
+rs = "rs/src/cli_read/xterm.rs:20 rows; rs/src/cli_read.rs:1318 render; rs/src/vterm.rs; rs/src/serve/api.rs:729"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "vt100-ctt, given an input it draws as xterm.js does (`cli_read/xterm.rs`): widths of xterm.js, CSI s/u/f/r respelled. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: a log with anything else in it is handed back. That is every `cat` or `tail` of a codex session, which scrolls rows inside a region, and any log with repeat, insert mode, line drawing or a cleared scrollback; also a recorded terminal below 8x4 and more than 10,000 rows. The daemon's `/api/read` is not compared."
 
 # ───────────── Sending input to an agent ─────────────
 
@@ -1245,10 +1273,9 @@ note = "Reads/appends `<cwd>/.agent-yes/{inbox,outbox}.jsonl` (kept to the last 
 
 [[feature]]
 name = "msgs"
-status = "partial"
-ts = "ts/subcommands.ts:7313 cmdMsgs"
-rs = "rs/src/cli_control.rs:1599 run_msgs; rs/src/cli_control.rs:772 sender_label; rs/src/cli_control.rs:800 read_mailbox; rs/src/front_door.rs:793; rs/src/main.rs:198,245"
-note = "Local `ay msgs [keyword] [--in|--out] [-n 50] [--json] [--all] [--latest] [--cwd] [-h]` runs natively in Rust (defaulting to calling agent or shell cwd, formatting oldest-first lines or JSON with `dir`). Still `partial`: hands `--remote`, remote keywords/aliases, unknown `--remote=*`, and Unix interactive TTY ambiguity back to JS (`front_door.rs:793`, `run_msgs`); on Windows calling-agent fallback lacks `ps` ancestry; unproven against TS in CI."
+status = "missing"
+ts = "ts/subcommands.ts:9548 cmdMsgs"
+note = "Handed back to the JavaScript (`run_msgs` in `rs/src/cli_control.rs`): the port printed other times and another key order. `ay msgs --help` alone is answered by the binary."
 
 [[feature]]
 name = "key"
@@ -1321,9 +1348,10 @@ note = "Local `ay kill <pid> [--dry-run] [-h]` runs natively in Rust with strict
 [[feature]]
 name = "note"
 status = "partial"
-ts = "ts/subcommands.ts:8827 cmdNote"
-rs = "rs/src/cli_read.rs:2764 run_note; rs/src/cli_read.rs:718 read_notes; rs/src/cli_read.rs:745 write_note; rs/src/cli_read.rs:759 compact_notes; rs/src/front_door.rs:779; rs/src/main.rs:197,244"
-note = "Local `ay note <keyword> [text...]` sets/clears/compacts `~/.agent-yes/notes.jsonl` natively in Rust (with `--clear`, `--json`, `--latest`, `--cwd`, `-h`). Still `partial`: hands `--remote`, remote keywords/aliases, unknown flags, and Unix interactive TTY ambiguity back to JS, and lacks comparative proof against TS."
+ts = "ts/subcommands.ts:11803 cmdNote"
+rs = "rs/src/cli_read.rs:3209 run_note; rs/src/cli_read.rs:1007 read_notes; rs/src/cli_read.rs:1048 write_note; rs/src/cli_read.rs:1057 compact_notes; rs/src/front_door.rs:779; rs/src/main.rs:197,244"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Sets and clears a note with the same output and the same file. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help`, `--clear`, `--json`, `--latest` and `--cwd` are the binary's own (rs/parity/known.mjs)."
 
 [[feature]]
 name = "reap"
