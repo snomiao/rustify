@@ -387,6 +387,7 @@ working.
 | A `.env` file, which bun loads into `process.env` before the program starts | Takes every variable that `steers` an update from the user alone: `HOME`, `XDG_*`, `PATH`, temporary directories, `npm_config_*`, `BUN_CONFIG_*`, `BUN_INSTALL*`, `PNPM_HOME`, version managers' settings, proxies and certificates. See below for how. |
 | A `.npmrc`, `bunfig.toml` or version manager's file | Starts the check and the install in the state directory, never in the current one. No state directory, no check. |
 | A program named `npm`, `bun`, `pnpm` or `node` | Leaves relative and empty entries, and any `node_modules/.bin`, out of the `PATH` it searches and passes on. |
+| A `.npmrc`, when npm starts the command there (`npx`, `npm run`) | npm hands that file's settings on as variables and does not say which they are. In a project with a `.npmrc` (other than the user's `~/.npmrc`) nothing is checked or installed, and `upgrade` ends with exit 1 and says so. |
 | A place for the cache | Passes over a relative `XDG_CACHE_HOME`, `HOME` or `LOCALAPPDATA`. |
 
 How a user's variable is told from a file's (`updateEnv` in `updates.mjs`):
@@ -411,21 +412,48 @@ How a user's variable is told from a file's (`updateEnv` in `updates.mjs`):
   (see "The launcher's environment" in [npm-distribution.md](npm-distribution.md)).
   A binary that loads `.env` files into its own environment calls
   `update_check::remember_environment()` first thing in `main`, and works out
-  the package's `root` before loading them too.
+  the package's `root` before loading them too. Afterwards it sets the
+  variable `update_check::mark()` returns, for the processes it starts.
+
+**Processes a program starts for itself** (a daemon, a supervisor, a worker)
+inherit the file's values as ordinary variables, so for them even Linux's
+starting environment holds both. The variable `UPDATES_ENV` says which are
+not the user's: `-NAME` is left out by the next process; `?NAME` could be
+either's, or replaced a value of the user's, and stops its updates. It holds
+names only, the values stay as they are, and it is handed on from process to
+process, between the JavaScript and the binary too.
+
+| How the process is started | What to do |
+|---|---|
+| `node:child_process`, `Bun.$` | Nothing: importing `updates.mjs` marks `process.env`. If `env` is given, build it from `process.env`. |
+| `Bun.spawn`, `Bun.spawnSync` | Pass `env: markEnv()`. Without `env`, bun hands on the variables it started with and the file's, and not the mark. |
+| After the program loaded a settings file itself | Call `markEnv()` after loading it. |
+| From a Rust binary that loads `.env` files | Set `mark()`'s variable right after loading them. |
+| By a service manager (systemd, a scheduled task, oxmgr) | Write none of the variables that `steers` into its definition, or write `UPDATES_ENV` with them. |
+
+`watch` has a second guard: a `.env` file in the directory the process started
+in that names a set variable which steers stops its checks, on Linux too.
 
 `upgrade` asks the registry from a second process when its own holds a file's
 values, because bun's `fetch` takes proxies and certificates from them.
 
-Not covered, because the project's own code or tooling is then already
-running: a tool started by a project's script (`bun run` hands its `.env`
-values on as ordinary variables) or a `preload` in its `bunfig.toml`. A `.env`
-may still set the switches (`<TOOL>_UPDATES`, `CI`, `NODE_ENV`): they decide
-whether to check and to install, not what or from where.
+Not covered:
+- What a project's own code or tooling does once it runs: a tool started by a
+  project's script (`bun run` hands its `.env` values on as ordinary
+  variables), or a `preload` in its `bunfig.toml`.
+- A process the program starts with `Bun.spawn` and no `env: markEnv()`, in
+  another directory than the one with the `.env`: it cannot tell.
+
+A `.env` may still set the switches (`<TOOL>_UPDATES`, `CI`, `NODE_ENV`): they
+decide whether to check and to install, not what or from where.
 
 **Moving a copy from v4 or v5 to v6:** copy the files over. Nothing the
 functions take or return has changed, but `stateFile` now throws when there is
-no home directory, and `check` returns `{}` where it must not ask. A project
-that has its own guard for `.env` files can drop it.
+no home directory, and `check` returns `{}` where it must not ask. Then go
+through every place where the program starts a process of its own (the table
+above). A project that has its own guard for `.env` files keeps it until all
+of those hand the mark on, with a test that starts the daemon from a directory
+with a `.env`.
 
 **State** lives in `<cache>/<tool>/update-check-<copyId>.txt` (`%LOCALAPPDATA%`
 on Windows, else `$XDG_CACHE_HOME` or `~/.cache`), one file per copy, so a

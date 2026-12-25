@@ -27,8 +27,17 @@ export function ownPath(value: string, platform?: string): string;
  */
 export function updateEnv(
   env?: Env,
-  options?: { own?: Record<string, string> | null; loaded?: Env; dir?: string | null },
+  options?: { own?: Record<string, string> | null; loaded?: Env; dir?: string | null; beside?: boolean },
 ): { env: Env; blocked: string | null };
+/**
+ * Marks in `env` (process.env) which variables are not the user's own, and returns it: the
+ * environment to start the program's own processes with. Needed for Bun.spawn, and after the
+ * program loaded a settings file; for node:child_process importing updates.mjs is enough.
+ */
+export function markEnv(
+  env?: Env,
+  options?: { own?: Record<string, string> | null; loaded?: Env; dir?: string | null },
+): Env;
 /** `env` with only the variables that pass, and `ownPath` for PATH. */
 export function childEnv(env?: Env): Record<string, string>;
 

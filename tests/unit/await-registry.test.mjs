@@ -278,6 +278,21 @@ test("never served: gives up when the time is up and names what is missing, in o
   assert.equal(registry.askedPackuments(), 181);
 });
 
+test("a registry that accepts and never answers holds the wait no longer than its limit", { timeout: 20_000 }, async () => {
+  const server = http.createServer(() => {});
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const started = Date.now();
+    const result = await awaitRegistry({ wanted: WANTED, registry: `http://127.0.0.1:${server.address().port}`, timeoutMs: 1500, intervalMs: 100 });
+    assert.equal(result.ok, false);
+    assert.equal(result.missing.length, WANTED.length);
+    assert.ok(Date.now() - started < 10_000, `took ${Date.now() - started} ms`);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
 test("a wait shorter than the interval still ends on time", async () => {
   const registry = standIn({});
   const result = await awaitRegistry({ wanted: [{ name: "toy", version: "1.2.3" }], registry: "http://registry.test", timeoutMs: 4_000, ...registry });

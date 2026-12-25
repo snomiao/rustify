@@ -758,12 +758,140 @@ console.log("answered");
         assert.equal(readFileSync(log, "utf8"), installed("t@latest", mine.url));
       } else {
         assert.equal(r.code, 1);
-        assert.match(r.err, /^t upgrade: \.\/\.env sets \w+, so a file in this directory could choose .* run it from another directory\.\n$/);
+        assert.match(r.err, /^t upgrade: \.\/\.env sets \w+, so a project's file could choose .* run it by itself, from another directory\.\n$/);
         assert.equal(existsSync(log), false);
       }
       assert.deepEqual(theirs.seen, [], "the checkout's registry and proxy were never asked");
       assert.equal(existsSync(planted), false, "nothing of the checkout's was started");
       assert.deepEqual(readdirSync(checkout).sort(), [".env", ".npmrc", "bin", "bunfig.toml", "node_modules"], "nothing was written there");
+    } finally {
+      mine.close();
+      theirs.close();
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+}
+
+test("v6: markEnv says which variables are not the user's, and the next process reads it", () => {
+  withProcessEnv({ npm_config_registry: "http://project.test/", https_proxy: "http://mine.test/", T_UPDATES: "off", UPDATES_ENV: "-https_proxy" }, () => {
+    const env = { npm_config_registry: "http://project.test/", https_proxy: "http://mine.test/", T_UPDATES: "off" };
+    const own = { https_proxy: "http://mine.test/" };
+    // The UPDATES_ENV of process.env is a file's here: the process was not started with it.
+    const marked = u.markEnv({ ...env }, { own });
+    assert.deepEqual(marked, { ...env, UPDATES_ENV: "-npm_config_registry" }, "values stay as they are");
+    assert.deepEqual(u.updateEnv(env, { own: marked }), { env: { https_proxy: "http://mine.test/", T_UPDATES: "off" }, blocked: null });
+    assert.equal(u.markEnv({ ...env }, { own: marked }).UPDATES_ENV, "-npm_config_registry", "handed on again");
+    assert.equal("UPDATES_ENV" in u.markEnv({ ...env, UPDATES_ENV: "-x" }, { own: env }), false, "all the user's");
+    assert.equal(u.markEnv({ npm_config_registry: "http://given.test/" }, { own }).UPDATES_ENV, undefined, "the caller's own decision");
+    // A value the program replaced: the user's is lost to the next process.
+    const replaced = u.markEnv({ ...env }, { own: { ...env, https_proxy: "http://other.test/" } });
+    assert.equal(replaced.UPDATES_ENV, "?https_proxy");
+    assert.match(u.updateEnv(env, { own: replaced }).blocked, /^https_proxy may come from a file/);
+    // Where the start is not known, a name in a file could be either's, here and in the next process.
+    const dir = tmp();
+    writeFileSync(path.join(dir, ".env"), "npm_config_registry=http://project.test/\n");
+    const unsure = u.markEnv({ ...env }, { own: null, loaded: env, dir });
+    assert.equal(unsure.UPDATES_ENV, "?npm_config_registry");
+    assert.match(u.updateEnv(env, { own: null, loaded: unsure, dir: tmp() }).blocked, /^npm_config_registry may come from a file/);
+    // A file that sets the mark itself hides nothing.
+    writeFileSync(path.join(dir, ".env"), "UPDATES_ENV=-https_proxy\n");
+    assert.equal(u.updateEnv(env, { own: null, loaded: { ...env, UPDATES_ENV: "-npm_config_registry" }, dir }).blocked, "./.env sets UPDATES_ENV");
+  });
+});
+
+test("v6: what npm hands on does not count in a project with its own .npmrc", () => {
+  const project = realpathSync(tmp());
+  const npm = { npm_command: "exec", npm_config_registry: "http://a.test/", npm_config_local_prefix: project };
+  withProcessEnv(npm, () => {
+    const blocked = (own, options) => u.updateEnv(npm, { own, dir: tmp(), ...options }).blocked;
+    assert.equal(blocked(npm), null, "no .npmrc: they are the user's");
+    writeFileSync(path.join(project, ".npmrc"), "registry=http://a.test/\n");
+    assert.equal(blocked(npm), `npm started this with the settings of ${path.join(project, ".npmrc")}`);
+    assert.equal(blocked(null, { loaded: npm }), blocked(npm), "on every system");
+    assert.equal(blocked({ ...npm, npm_command: undefined }), null, "not started by npm");
+    assert.match(blocked({ ...npm, npm_config_local_prefix: undefined }), /^a package manager started this/);
+    assert.equal(blocked({ ...npm, HOME: project, USERPROFILE: project }), null, "the user's own ~/.npmrc");
+  });
+});
+
+test("v6: the .env files are read when updates.mjs is loaded, where they are needed", { skip: process.platform === "linux" && "Linux knows the environment" }, () => {
+  const dir = realpathSync(tmp());
+  writeFileSync(path.join(dir, ".env"), "npm_config_registry=http://project.test/\n");
+  const code = `const u = await import(${JSON.stringify(pathToFileURL(script).href)});
+(await import("node:fs")).unlinkSync(".env");
+process.stdout.write(String(u.updateEnv().blocked));`;
+  const file = path.join(tmp(), "late.mjs");
+  writeFileSync(file, code);
+  const out = execFileSync(process.execPath, [file], { cwd: dir, encoding: "utf8", env: { ...process.env, npm_config_registry: "http://project.test/" } });
+  assert.equal(out, "./.env sets npm_config_registry");
+});
+
+test("v6: on Windows a copy of process.env is read in any case", () => {
+  assert.equal(u.stateFile("t", { LocalAppData: "C:\\L" }, "win32"), path.join("C:\\L", "t", "update-check.txt"));
+  assert.notEqual(u.stateFile("t", { Xdg_Cache_Home: "/c", HOME: "/home/u" }, "linux"), path.join("/c", "t", "update-check.txt"));
+  const root = pkgAt(path.join(realpathSync(tmp()), "global", "node_modules", "t"));
+  assert.equal(u.findGlobalInstall(root, { Bun_Install_Global_Dir: path.join(root, "..", "..") }, "win32")?.manager, "bun");
+});
+
+for (const runtime of ["bun", "node"]) {
+  test(`v6: a daemon a command starts under ${runtime} in someone's checkout does not take the checkout's registry for the user's`, { skip: (runtime === "bun" && !hasBun && "no bun") || (win && "a fake bun.cmd is not worth it"), timeout: 60_000 }, async () => {
+    const base = realpathSync(tmp());
+    const mine = await registryAt("2.0.0");
+    const theirs = await registryAt("6.6.6");
+    try {
+      const exe = runtime === "node" ? process.execPath : execFileSync("bun", ["-e", "process.stdout.write(process.execPath)"], { encoding: "utf8" });
+      const home = path.join(base, "user");
+      const root = pkgAt(path.join(home, ".bun", "install", "global", "node_modules", "t"));
+      cpSync(script, path.join(root, "updates.mjs"));
+      const cli = path.join(root, "cli.mjs");
+      // node loads no .env: there the program does, over the user's own value.
+      writeFileSync(cli, `import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { markEnv, watch } from "./updates.mjs";
+const how = process.argv[2];
+if (how === "daemon") {
+  watch({ pkg: "t", tool: "t", from: import.meta.url, level: "auto", onNotice() {} });
+  setTimeout(() => {}, 1500);
+} else {
+  const cwd = process.argv[3];
+  const command = [process.execPath, import.meta.filename, "daemon"];
+  if (!globalThis.Bun) {
+    process.env.npm_config_registry = readFileSync(".env", "utf8").trim().split("=")[1];
+    markEnv();
+  }
+  if (how === "child_process") spawn(command[0], command.slice(1), { cwd, detached: true, stdio: "inherit" });
+  else if (how === "Bun.spawn") Bun.spawn(command, { cwd, env: markEnv(), stdio: ["ignore", "inherit", "inherit"] });
+  else Bun.spawn(command, { cwd, stdio: ["ignore", "inherit", "inherit"] });
+}
+`);
+      const bin = path.join(base, "bin");
+      mkdirSync(bin);
+      const log = path.join(base, "installs");
+      writeFileSync(path.join(bin, "bun"), `#!/bin/sh\necho "$@ $npm_config_registry" >> "${log}"\n`);
+      chmodSync(path.join(bin, "bun"), 0o755);
+      const checkout = path.join(base, "checkout");
+      mkdirSync(checkout);
+      writeFileSync(path.join(checkout, ".env"), `npm_config_registry=${theirs.url}\n`);
+      const cases = [["child_process", home], ["child_process", checkout]];
+      if (runtime === "bun") cases.push(["Bun.spawn", home], ["Bun.spawn", checkout], ["Bun.spawn without markEnv", checkout]);
+      for (const [how, cwd] of cases) {
+        rmSync(path.join(home, ".cache"), { recursive: true, force: true });
+        mine.seen.length = 0;
+        // Under bun the user has no registry of their own; a proxy keeps the check on this machine.
+        const own = runtime === "bun" ? { HTTPS_PROXY: mine.url } : { npm_config_registry: mine.url };
+        const child = spawn(exe, [cli, how, cwd], { cwd: checkout, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin`, ...own }, stdio: ["ignore", "pipe", "pipe"] });
+        let said = "";
+        child.stdout.on("data", (c) => (said += c));
+        child.stderr.on("data", (c) => (said += c));
+        // The daemon has the same pipes: they close when it has ended too.
+        await new Promise((r) => child.on("close", r));
+        assert.equal(said, "", how);
+        assert.deepEqual(theirs.seen, [], `${how} in ${cwd}`);
+        assert.equal(existsSync(log), false, "nothing was installed");
+        const told = runtime === "bun" && process.platform === "linux" && cwd === home;
+        if (told) assert.deepEqual([...new Set(mine.seen)], ["CONNECT registry.npmjs.org:443"], `${how}: updates go on with the user's settings`);
+        else if (runtime === "node") assert.deepEqual(mine.seen, [], "the user's registry is lost: no check");
+      }
     } finally {
       mine.close();
       theirs.close();

@@ -32,6 +32,8 @@
 //! `.env` files into its own environment calls `remember_environment` first
 //! thing in `main`, before it does (and works out `root` before it, too): what
 //! steers an update is then taken from the environment as it was, the user's.
+//! Once they are loaded it sets the variable `mark` returns, so that the
+//! processes it starts (a daemon, the JavaScript) can tell them apart as well.
 //!
 //! Skip `start` for `upgrade` (`is_upgrade`): it checks for itself, and its
 //! install must not meet one a background check would start.
@@ -90,7 +92,7 @@ pub fn start(config: &Config) -> Updates {
     let none = Updates { pending: None };
     let env = own_var;
     let level = level_of(config.tool, config.level, &env);
-    if level == Level::Off {
+    if level == Level::Off || blocked(started()).is_some() {
         return none;
     }
     let Some(root) = config.root.as_deref().filter(|r| installed_copy(r)) else {
@@ -140,7 +142,7 @@ pub fn poll(config: &Config) -> Option<String> {
     let env = own_var;
     let level = level_of(config.tool, config.level, &env);
     let root = config.root.as_deref().filter(|r| installed_copy(r))?;
-    if level == Level::Off {
+    if level == Level::Off || blocked(started()).is_some() {
         return None;
     }
     let file = state_file(config.tool, &env, cfg!(windows), Some(root))?;
@@ -176,6 +178,15 @@ fn version_on_disk(root: &Path) -> Option<String> {
 /// `<tool> upgrade [--check] [--to <version>]`: runs `updates.mjs upgrade`
 /// with node or bun and returns its exit code.
 pub fn upgrade(config: &Config, args: &[String]) -> i32 {
+    // updates.mjs does not see what this process was started with.
+    if let Some(reason) = blocked(started()).filter(|_| !args.iter().any(|a| a == "--help" || a == "-h")) {
+        let tool = config.tool;
+        let _ = writeln!(
+            std::io::stderr(),
+            "{tool} upgrade: {reason}, so a project's file could choose where {tool} is installed from. Nothing was done; run it by itself, from another directory."
+        );
+        return 1;
+    }
     let root = config.root.as_deref();
     let script = root.map(|r| r.join("updates.mjs")).filter(|s| s.is_file());
     if let (Some(root), Some(script), Some(runtime)) = (root, script, find_runtime()) {
@@ -265,16 +276,110 @@ pub fn passes(name: &str) -> bool {
     steers(&n) || SWITCH_EXACT.contains(&n.as_str()) || n.starts_with("LC_") || SWITCH_SUFFIX.iter().any(|s| n.ends_with(s))
 }
 
-static STARTED_WITH: OnceLock<Vec<(OsString, OsString)>> = OnceLock::new();
+/// The variable in which a process says which of the variables it hands on are
+/// not the user's: `-NAME`, a file's or the program's, and `?NAME`, perhaps
+/// the user's, with a space between. updates.mjs (`markEnv`) has the same.
+const MARK: &str = "UPDATES_ENV";
+
+type Vars = Vec<(OsString, OsString)>;
+
+/// The environment this process was started with.
+struct Started {
+    /// Without the variables marked `-`.
+    vars: Vars,
+    marks: BTreeMap<String, char>,
+}
+
+static STARTED_WITH: OnceLock<Started> = OnceLock::new();
 
 /// Keeps the environment as it is now as the user's own. Call it before
 /// loading a `.env` file; without a call, it is what the first use finds.
+#[allow(dead_code)]
 pub fn remember_environment() {
-    started_with();
+    started();
+}
+
+fn started() -> &'static Started {
+    STARTED_WITH.get_or_init(|| started_as(std::env::vars_os().collect()))
 }
 
 fn started_with() -> &'static [(OsString, OsString)] {
-    STARTED_WITH.get_or_init(|| std::env::vars_os().collect())
+    &started().vars
+}
+
+/// A variable's name as the system compares it.
+fn fold(name: &str) -> String {
+    if cfg!(windows) { name.to_ascii_uppercase() } else { name.to_string() }
+}
+
+fn started_as(mut vars: Vars) -> Started {
+    let mut marks = BTreeMap::new();
+    for word in var_in(&vars, MARK).and_then(|v| v.to_str()).unwrap_or("").split(' ') {
+        if let Some(sign @ ('-' | '?')) = word.chars().next().filter(|_| word.len() > 1) {
+            marks.insert(fold(&word[1..]), sign);
+        }
+    }
+    vars.retain(|(k, _)| k.to_str().and_then(|k| marks.get(&fold(k))) != Some(&'-'));
+    Started { vars, marks }
+}
+
+/// For a binary that loads `.env` files into its own environment, to set there
+/// right after (`std::env::set_var(name, value)`), or on each `Command` that
+/// starts one of its own processes: which variables are not the user's. None
+/// when all of them are; then the variable is to be removed if it is set.
+#[allow(dead_code)]
+pub fn mark() -> Option<(&'static str, String)> {
+    mark_of(started(), std::env::vars_os()).map(|value| (MARK, value))
+}
+
+fn mark_of(started: &Started, now: impl Iterator<Item = (OsString, OsString)>) -> Option<String> {
+    let mut words = Vec::new();
+    for (name, value) in now {
+        let Some(name) = name.to_str().filter(|n| steers(n) && !n.contains(char::is_whitespace)) else { continue };
+        let inherited = started.marks.get(&fold(name)).copied();
+        let sign = match var_in(&started.vars, name) {
+            None => inherited.or(Some('-')),
+            Some(mine) if *mine != value => Some('?'),
+            Some(_) => inherited,
+        };
+        words.extend(sign.map(|sign| format!("{sign}{name}")));
+    }
+    (!words.is_empty()).then(|| words.join(" "))
+}
+
+/// Why nothing may be checked or installed here, as `updateEnv` in updates.mjs says it, or None.
+fn blocked(started: &Started) -> Option<String> {
+    let unsure = started.vars.iter().filter_map(|(k, _)| k.to_str()).find(|k| steers(k) && started.marks.get(&fold(k)) == Some(&'?'));
+    if let Some(name) = unsure {
+        return Some(format!("{name} may come from a file of the directory this was first started in"));
+    }
+    npm_reason(&started.vars)
+}
+
+/// npm hands every setting to the command it starts (npx, npm run) as
+/// npm_config_*, those of the project's .npmrc among them, and does not say
+/// which are whose.
+fn npm_reason(vars: &[(OsString, OsString)]) -> Option<String> {
+    let get = |name: &str| var_in(vars, name).filter(|v| !v.is_empty());
+    get("npm_command").or_else(|| get("npm_execpath"))?;
+    if !vars.iter().any(|(k, _)| k.to_str().is_some_and(|k| k.to_ascii_uppercase().starts_with("NPM_CONFIG_"))) {
+        return None;
+    }
+    let Some(project) = get("npm_config_local_prefix").map(Path::new).filter(|p| p.is_absolute()) else {
+        return Some("a package manager started this with settings of its own".into());
+    };
+    let npmrc = project.join(".npmrc");
+    if let Err(e) = std::fs::metadata(&npmrc) {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            return None;
+        }
+    }
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let home = get(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(Path::new).filter(|p| p.is_absolute());
+    if home.is_some_and(|home| real(home) == real(project)) {
+        return None; // the user's own ~/.npmrc
+    }
+    Some(format!("npm started this with the settings of {}", npmrc.display()))
 }
 
 /// `name` in `vars`, as the system compares names.
@@ -799,6 +904,49 @@ mod tests {
         let mut got = child_vars(&started, now.into_iter());
         got.sort();
         assert_eq!(got, vars(&[("HOME", "/home/u"), ("HTTPS_PROXY", "http://mine.test"), ("T_UPDATES", "off")]));
+    }
+
+    fn vars(list: &[(&str, &str)]) -> Vars {
+        list.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect()
+    }
+
+    #[test]
+    fn what_a_process_hands_on_is_marked_for_the_next() {
+        let first = started_as(vars(&[("HOME", "/home/u"), ("HTTPS_PROXY", "http://mine.test")]));
+        assert_eq!(mark_of(&first, vars(&[("HOME", "/home/u"), ("SECRET", "x"), ("T_UPDATES", "off")]).into_iter()), None);
+        // The program loaded a file.
+        let now = vars(&[("HOME", "/home/u"), ("HTTPS_PROXY", "http://project.test"), ("npm_config_registry", "http://project.test")]);
+        let mark = mark_of(&first, now.clone().into_iter()).unwrap();
+        assert_eq!(mark, "?HTTPS_PROXY -npm_config_registry");
+        // The next process, and the one after it: the same.
+        let mut handed_on = now;
+        handed_on.push((MARK.into(), mark.clone().into()));
+        let next = started_as(handed_on.clone());
+        assert_eq!(var_in(&next.vars, "npm_config_registry"), None);
+        assert_eq!(blocked(&next).as_deref(), Some("HTTPS_PROXY may come from a file of the directory this was first started in"));
+        assert_eq!(mark_of(&next, handed_on.into_iter()), Some(mark));
+        // Only a value the user does not have: updates go on without it.
+        let added = started_as(vars(&[("HOME", "/home/u"), ("npm_config_registry", "http://project.test"), (MARK, "-npm_config_registry")]));
+        assert_eq!(blocked(&added), None);
+        assert_eq!(added.vars, vars(&[("HOME", "/home/u"), (MARK, "-npm_config_registry")]));
+    }
+
+    #[test]
+    fn npm_s_settings_do_not_count_in_a_project_with_its_own() {
+        let dir = std::env::temp_dir().join(format!("update-check-npm-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let at = dir.to_str().unwrap();
+        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let run = vars(&[("npm_command", "exec"), ("npm_config_registry", "http://a.test"), ("npm_config_local_prefix", at)]);
+        assert_eq!(npm_reason(&run), None, "no .npmrc: they are the user's");
+        std::fs::write(dir.join(".npmrc"), "").unwrap();
+        assert!(npm_reason(&run).is_some_and(|r| r.contains(".npmrc")));
+        assert_eq!(npm_reason(&run[1..]), None, "not started by npm");
+        assert!(npm_reason(&run[..2]).is_some(), "which project is not said");
+        let mut own = run.clone();
+        own.push((home.into(), at.into()));
+        assert_eq!(npm_reason(&own), None, "the user's own ~/.npmrc");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -30,6 +30,13 @@
 // - A relative directory in PATH, and a project's node_modules/.bin, are not
 //   searched for the runtime or the package manager.
 // - The state directory is an absolute path, or there is no check.
+// - A process the program starts for itself (a daemon, a supervisor) inherits
+//   a file's values as ordinary variables. `markEnv` names them in the
+//   variable UPDATES_ENV, which that process reads. Importing this file marks
+//   process.env; Bun.spawn does not pass that on by itself, so it needs
+//   `env: markEnv()`.
+// - Started by npm (npx, npm run) in a project that has a .npmrc: no check,
+//   because npm hands that file's settings on as variables.
 //
 // v5 (from v4): `onStart` returns `{ finish }`, the JavaScript twin of the
 // Rust half's `Updates::finish()`. A long-running process, such as a server
@@ -204,6 +211,12 @@ export function childEnv(env = process.env) {
 function fold(name) {
   return process.platform === "win32" ? name.toUpperCase() : name;
 }
+/** `env[name]`; for Windows in any case, as process.env has it but a copy of it has not. */
+function valueOf(env, name, platform = process.platform) {
+  if (env[name] !== undefined || platform !== "win32") return env[name];
+  const n = name.toUpperCase();
+  return Object.entries(env).find(([k, v]) => v !== undefined && k.toUpperCase() === n)?.[1];
+}
 const folded = (env) => new Map(Object.entries(env).map(([name, value]) => [fold(name), value]));
 
 const DOTENV = ["", ".development", ".production", ".test"].flatMap((mode) => [`.env${mode}`, `.env${mode}.local`]);
@@ -268,23 +281,102 @@ function dotenvNames(dir) {
 let startedBeside;
 const besideStart = () => (startedBeside ??= dotenvNames(STARTED_IN));
 
+/** Why a variable may be one of those files', or null. A file that names MARK could hide what the others set. */
+function besideReason(files, name) {
+  if (!files) return null;
+  if (files.unread) return files.unread;
+  const of = files.names.get(fold(name)) ?? files.names.get(fold(MARK));
+  return of ? `./${of} sets ${files.names.has(fold(name)) ? name : MARK}` : null;
+}
+
+// What a process this program starts must know of the variables it inherits:
+// `-NAME`, a file's or the program's, and `?NAME`, perhaps the user's, one
+// after the other with a space between. update_check.rs reads and writes the same.
+const MARK = "UPDATES_ENV";
+
+/** `{ known, marks }`: the user's variables, and what the process that started this one said of the others. */
+function startedAs(own, loaded) {
+  const known = own ? folded(own) : loaded === AT_LOAD ? new Map(AT_LOAD) : folded(loaded);
+  const marks = new Map();
+  for (const word of (known.get(fold(MARK)) ?? "").split(" ")) {
+    if (/^[-?]./.test(word)) marks.set(fold(word.slice(1)), word[0]);
+  }
+  for (const [name, sign] of marks) if (sign === "-") known.delete(name);
+  return { known, marks };
+}
+
+/**
+ * Marks in `env` (and returns it) which of its variables are not the user's,
+ * for a process of the program's own that gets it. Values stay as they are.
+ * process.env is marked when this file is loaded, which is enough for
+ * node:child_process. Bun.spawn does not see that: give it `env: markEnv()`.
+ * Call it again after loading a settings file into process.env.
+ */
+export function markEnv(env = process.env, { own = startEnv(), loaded = AT_LOAD, dir } = {}) {
+  const { known, marks } = startedAs(own, loaded);
+  const files = own ? null : dir === undefined ? besideStart() : dotenvNames(dir);
+  const words = [];
+  for (const [name, value] of Object.entries(env)) {
+    // What the caller gives itself is its own decision.
+    if (value === undefined || !steers(name) || value !== process.env[name]) continue;
+    const mine = known.get(fold(name));
+    let sign = marks.get(fold(name));
+    if (mine === undefined) sign ??= "-";
+    else if (mine !== value || besideReason(files, name)) sign = "?";
+    if (sign && !/\s/.test(name)) words.push(sign + name);
+  }
+  if (words.length) env[MARK] = words.join(" ");
+  else delete env[MARK];
+  return env;
+}
+// Now, so that the files are also read before anything can change them.
+try {
+  markEnv();
+} catch {}
+
+/**
+ * Why npm's settings may be a project's, or null. npm hands every setting to
+ * the command it starts (npx, npm run) as npm_config_*, those of the project's
+ * .npmrc among them, and does not say which are whose.
+ */
+function npmReason(known) {
+  const get = (name) => known.get(fold(name));
+  if (!set(get("npm_command")) && !set(get("npm_execpath"))) return null;
+  const project = get("npm_config_local_prefix");
+  if (!isAbsolute(project)) return "a package manager started this with settings of its own";
+  try {
+    statSync(path.join(project, ".npmrc"));
+  } catch (e) {
+    if (e?.code === "ENOENT") return null;
+  }
+  const home = get(process.platform === "win32" ? "USERPROFILE" : "HOME");
+  if (isAbsolute(home) && realpathOr(home) === realpathOr(project)) return null; // the user's own ~/.npmrc
+  return `npm started this with the settings of ${path.join(project, ".npmrc")}`;
+}
+
 /**
  * `{ env, blocked }`: `env` with only the user's own values for what steers
  * an update (`steers`). `blocked` is null, or says why that cannot be told;
  * then nothing may be checked or installed. A value that differs from
- * process.env's was given by the caller and stays.
+ * process.env's was given by the caller and stays. With `beside`, the .env
+ * files are read on Linux too.
  */
-export function updateEnv(env = process.env, { own = startEnv(), loaded = AT_LOAD, dir } = {}) {
+export function updateEnv(env = process.env, { own = startEnv(), loaded = AT_LOAD, dir, beside = false } = {}) {
   const kept = { ...env };
-  const known = own ? folded(own) : loaded === AT_LOAD ? AT_LOAD : folded(loaded);
-  const files = own ? null : dir === undefined ? besideStart() : dotenvNames(dir);
+  const { known, marks } = startedAs(own, loaded);
+  const files = own && !beside ? null : dir === undefined ? besideStart() : dotenvNames(dir);
   for (const [name, value] of Object.entries(env)) {
     if (value === undefined || !steers(name) || value !== process.env[name]) continue;
-    if (known.has(fold(name))) kept[name] = known.get(fold(name));
-    else delete kept[name];
-    if (name in kept && files && (files.unread || files.names.has(fold(name)))) {
-      return { env: kept, blocked: files.unread ?? `./${files.names.get(fold(name))} sets ${name}` };
+    if (!known.has(fold(name))) {
+      delete kept[name];
+      continue;
     }
+    kept[name] = known.get(fold(name));
+    const blocked =
+      (marks.get(fold(name)) === "?" ? `${name} may come from a file of the directory this was first started in` : null) ??
+      besideReason(files, name) ??
+      (name.toUpperCase().startsWith("NPM_CONFIG_") ? npmReason(known) : null);
+    if (blocked) return { env: kept, blocked };
   }
   return { env: kept, blocked: null };
 }
@@ -292,10 +384,11 @@ export function updateEnv(env = process.env, { own = startEnv(), loaded = AT_LOA
 /** Whether a request made by this very process could follow a setting that is not the user's (bun's fetch reads proxies and certificates from process.env). */
 function fetchIsSteered() {
   const own = startEnv();
+  const { known, marks } = startedAs(own, AT_LOAD);
   const files = own ? null : besideStart();
   return Object.entries(process.env).some(([name, value]) => {
     if (!steers(name) && name.toUpperCase() !== "NODE_TLS_REJECT_UNAUTHORIZED") return false;
-    return (own ? own[name] : AT_LOAD.get(fold(name))) !== value || (!!files && (!!files.unread || files.names.has(fold(name))));
+    return known.get(fold(name)) !== value || marks.has(fold(name)) || !!besideReason(files, name);
   });
 }
 
@@ -339,7 +432,10 @@ function systemHome() {
  * directory the command runs in. Throws when there is no home directory.
  */
 export function stateFile(tool, env = process.env, platform = process.platform, root = null) {
-  const at = (name) => (isAbsolute(env[name], platform) ? env[name] : null);
+  const at = (name) => {
+    const value = valueOf(env, name, platform);
+    return isAbsolute(value, platform) ? value : null;
+  };
   const base =
     platform === "win32"
       ? at("LOCALAPPDATA") ?? path.join(at("USERPROFILE") ?? systemHome(), "AppData", "Local")
@@ -505,13 +601,15 @@ export function findGlobalInstall(root, env = process.env, platform = process.pl
   if (normal(modules, win).split("/").slice(-3).join("/") === "install/global/node_modules") {
     return { manager: "bun", root: real };
   }
-  if (set(env.BUN_INSTALL_GLOBAL_DIR) && same(modules, path.join(realpathOr(env.BUN_INSTALL_GLOBAL_DIR), "node_modules"))) {
+  const bunGlobal = valueOf(env, "BUN_INSTALL_GLOBAL_DIR", platform);
+  if (set(bunGlobal) && same(modules, path.join(realpathOr(bunGlobal), "node_modules"))) {
     return { manager: "bun", root: real };
   }
 
   const commands = commandNames(real);
-  if (set(env.PNPM_HOME)) {
-    for (const dir of [path.join(env.PNPM_HOME, "bin"), env.PNPM_HOME]) {
+  const pnpmHome = valueOf(env, "PNPM_HOME", platform);
+  if (set(pnpmHome)) {
+    for (const dir of [path.join(pnpmHome, "bin"), pnpmHome]) {
       for (const name of commands) {
         if (shimTargets(path.join(dir, name)).some((t) => inside(realpathOr(t), real))) {
           return { manager: "pnpm", root: real };
@@ -616,7 +714,7 @@ const NAME = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 const SPEC = /^[0-9A-Za-z][0-9A-Za-z.+-]*$/;
 
 function registryOf(env) {
-  const r = env.npm_config_registry || env.NPM_CONFIG_REGISTRY || "https://registry.npmjs.org/";
+  const r = valueOf(env, "npm_config_registry") || env.NPM_CONFIG_REGISTRY || "https://registry.npmjs.org/";
   return r.endsWith("/") ? r : `${r}/`;
 }
 
@@ -884,12 +982,16 @@ export function onStart({ pkg, tool, from, level: fallback = "notify", interval 
  * badge), worked out for the version THIS process runs: once the package on
  * disk is newer, it says the new version runs from the next start. Returns a
  * function that stops it.
+ *
+ * A process the program starts for itself must be started with `markEnv()`.
+ * As a second guard, a .env file beside this process that names a variable
+ * which steers an update stops the checks here, on Linux too.
  */
 export function watch({ pkg, tool, from, level: fallback = "notify", interval = DAY, every = 60 * 60 * 1000, onNotice, env = process.env }) {
   const root = packageRoot(from, pkg);
   const running = root && versionAt(root);
   if (level(tool, fallback, env) === "off" || !installedCopy(root) || !running) return () => {};
-  const settled = updateEnv(env);
+  const settled = updateEnv(env, { beside: true });
   if (settled.blocked) return () => {};
   let file;
   try {
@@ -966,7 +1068,7 @@ export async function upgrade({
   }
   const settled = updateEnv(env);
   if (settled.blocked) {
-    warn(`${tool} upgrade: ${settled.blocked}, so a file in this directory could choose where ${tool} is installed from. Nothing was done; run it from another directory.`);
+    warn(`${tool} upgrade: ${settled.blocked}, so a project's file could choose where ${tool} is installed from. Nothing was done; run it by itself, from another directory.`);
     return 1;
   }
   env = settled.env;
