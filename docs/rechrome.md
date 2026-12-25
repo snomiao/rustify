@@ -1,6 +1,8 @@
 # rechrome
 
-State of `snomiao/rechrome` at `d5fa55c` (2026-12-08).
+State of `snomiao/rechrome` at `d5fa55c` (2026-12-08), with two later changes:
+Windows (PR #178) and when bun is started to redact (PR #192), as of `34be790`
+(2026-12-25). Other changes since `d5fa55c` are not covered yet.
 
 ## Size
 
@@ -17,29 +19,35 @@ files.
 
 ## State
 
-- npm: `rechrome` 1.57.0 on `latest` (2026-12-08), with six platform
+- npm: `rechrome` 1.63.1 on `latest` (2026-12-25), with six platform
   packages. `rech` and `rechrome` are `rechrome-cli.mjs`, which runs
   `rechrome.ts` under bun and answers `--version` and the help under node.
   `bun i -g rechrome` installs the native binary on all six platforms.
 - Native since snomiao/rechrome PR #157 (squash-merged as `d5fa55c`,
-  2026-12-08), on Linux and macOS: `rech --version`, the not-connected
-  message, and browser commands (`open`, `goto`, `click`, `fill`,
+  2026-12-08) on Linux and macOS, and since PR #178 (`a19811e`, 1.61.0) on
+  Windows: `rech --version`, the not-connected message, and browser commands (`open`, `goto`, `click`, `fill`,
   `screenshot`, `eval`, `snapshot`, `tab-*`, `rech pw ...`, `rech -- ...`)
   sent over plain HTTP to an IPv4 daemon that this machine does not run.
   That covers where `RECHROME_URL` comes from, the session identity,
   `--profile`, `--isolate`, the unknown-command hint, the open retry, the
   401 and non-daemon messages, and downloads into `.rechrome/output`.
-  Redaction is native only where no rule can match; text that may hold a
-  secret is still redacted by `redact.ts` under bun.
-- Proof: `rs/parity.json`, written by `rs/parity/cases.mjs` (354 cases),
-  each run behind a stub daemon whose request log is compared too. The
-  parity job runs them on linux-x64, darwin-arm64 and win32-x64 in three
+- Redaction: the binary prints text itself only where no rule can match;
+  text that may hold a secret is still redacted by `redact.ts` under bun.
+  Since PR #192 (`34be790`, 1.63.1) it runs each rule's expression to decide
+  that, not only its keywords, so a page that merely mentions a key or a
+  token no longer starts bun. What it cannot decide exactly goes to bun.
+- Proof: `rs/parity.json`, written by `rs/parity/cases.mjs` (354 cases
+  then, 399 now), each run behind a stub daemon whose request log is
+  compared too. The parity job runs them on linux-x64, darwin-arm64 and win32-x64 in three
   passes: TypeScript against Rust, `--handback` (which cases reach the
-  JavaScript on each system) and `--tty`. On the merged tree 238 cases were
-  answered by the binary on Linux and 234 on macOS; on Windows all 301 that
-  run there went back, as they should.
+  JavaScript on each system) and `--tty`. In the release run of 1.63.1 the binary answered 278 cases on Linux, 274 on macOS
+  and 253 on Windows; 77, 75 and 57 went back, as the cases say, and 44, 50
+  and 89 were skipped. `win32-arm64` has only the release's smoke test.
 - Timings (linux-x64, installed from npm, medians of 10): `rech --version`
   96.8 ms → 2.5 ms; `rech snapshot` against a stub daemon 123.1 ms → 6.4 ms.
+  From PR #192, medians of 15 on a busy machine, a made-up page full of rule
+  keywords and without a secret: 10 KB 51.4 ms → 7.7 ms, 1 MB 422 ms →
+  81.6 ms. A page with a key in it still starts bun (56.5 ms → 64.9 ms).
 - Owner decision, 2026-12-07: where the daemon's HTTP answer is malformed or
   unusual (bad or duplicate Content-Length, odd chunking or
   Transfer-Encoding, Content-Encoding failures, zstd, redirects,
@@ -48,10 +56,12 @@ files.
   way. Well-formed answers stay byte for byte identical. The ledger records
   this as a `partial` entry, not as `dropped`.
 - What goes back to the JavaScript, each with its own ledger entry:
-  - Windows, for every command;
+  - on Windows, a `USERPROFILE` or working directory that is not a plain
+    drive path, a variable rech reads spelt in other letters, and a `git.cmd`
+    found before `git.exe`;
   - `audio`, `read-cookie`, `read-storage`, `read-secret`, `read-headers`,
-    `network`, `fill-secret`, `upload` and `record`, wherever the word
-    appears in the arguments;
+    `network`, `fill-secret`, `upload`, `drop`, `record` and `paste`,
+    wherever the word appears in the arguments;
   - a daemon this machine runs (`listeners.json`, or a profile registry
     with a `127.0.0.1` link): the usual case on the machine with Chrome;
   - https, host names, IPv6 and WebRTC share links;
@@ -65,41 +75,42 @@ files.
   - files that are not regular files where either side would read them;
   - a machine without bun (only `--version` is native there);
   - rech's own commands and the help.
-- Ledger: `parity/rechrome.toml`, 380 features: 23 verified, 1 ported,
-  11 partial, 345 missing (328, all missing, before). Reconciled at
-  `d5fa55c`: the TypeScript that changed since `c4ef27e` was reread, and
+- Ledger: `parity/rechrome.toml`, 381 features: 24 verified, 1 ported,
+  11 partial, 345 missing (328, all missing, before the first
+  slice). Reconciled at `d5fa55c`: the TypeScript that changed since `c4ef27e` was reread, and
   eight entries for the hand-back situations and those for the new
   modules (client daemon, network capture, audit trail, settings API, admin
-  access, settings window, share page) were added. The first pass at
+  access, settings window, share page) were added. The entries on Windows and
+  redaction were checked again at `34be790`; the other TypeScript changed
+  since `d5fa55c` still has to be reread. The first pass at
   `c4ef27e` read all of the code and ran nothing. The statuses above
   `missing` rest on the parity job of the merged tree, seen passing.
 
 ## What to port next
 
-Done in PR #157, for another machine's daemon over plain HTTP on Linux and
-macOS: `rech --version`, where `RECHROME_URL` comes from and how it is
-parsed (bun's start-up inputs are handed back, not imitated), the session
+Done in PR #157 for Linux and macOS and in PR #178 for Windows, for another
+machine's daemon over plain HTTP: `rech --version`, where `RECHROME_URL`
+comes from and how it is parsed (bun's start-up inputs are handed back, not imitated), the session
 identity, the client's argument handling, the `rech1_` bearer of an HTTP
 link, and browser commands with their messages and downloads.
 
-Next, in this order. The first three widen who gets the native path today;
+Next, in this order. The first two widen who gets the native path today;
 the rest need the ones before them.
 
 1. **The terminal.** Every interactive use goes back because bun colours
    `console.error` on a terminal. Matching that colouring makes the native
    path reach people, not only agents.
-2. **Windows.** The binary hands back everything there. The cases already
-   run on win32-x64, so the proof is ready once the code is.
-3. **Read-only local state**: the profile registry, `listeners.json`, the
+2. **Read-only local state**: the profile registry, `listeners.json`, the
    extension-token readers, so that a daemon on this machine, the usual case
    where Chrome runs, stays native. They read Chrome's files and must stay
    read-only and lock-free.
-4. **Redaction in Rust.** Today the binary only decides when no rule can
-   match and hands any other text to `redact.ts` under bun. About 200
-   gitleaks expressions with JavaScript regex semantics: record a
-   comparison corpus from the TypeScript first.
-5. **https, host names, IPv6**, then WebRTC links through the local bridge.
-6. **`rech status`, then the commands that only edit files** under
+3. **Redaction in Rust.** The binary decides when no rule can match, by the
+   rules' expressions since PR #192, and hands any other text to `redact.ts`
+   under bun. What is left is to replace exactly what the 224 rules replace.
+   `rs/gen/corpus.json` and `rs/gen/redact-fuzz.ts` are there to compare with.
+   Worth less now: only pages where a rule may match still start bun.
+4. **https, host names, IPv6**, then WebRTC links through the local bridge.
+5. **`rech status`, then the commands that only edit files** under
    `~/.rechrome` (`listener …`, `share …`, `session ls`). They have to write
    those files exactly as the TypeScript does, because the JavaScript daemon
    keeps reading them.
