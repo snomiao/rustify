@@ -19,7 +19,7 @@ plain IPv4 address, and similar. `rs/parity.gen.mjs` gives each reason.
 
 - **Parity:** 234 cases, all the same on linux-x64, linux-arm64,
   darwin-arm64 and darwin-x64 (144 answered by the binary, 90 handed back);
-  162 on win32-x64, all handed back. `rs/parity/limits.mjs` adds 10
+  163 on win32-x64, all handed back. `rs/parity/limits.mjs` adds 10
   resource checks (sessions freed, clients that stop reading, idle
   connections, the 128 MiB body cap, large JSON, running out of
   descriptors) on the four native platforms.
@@ -31,6 +31,7 @@ plain IPv4 address, and similar. `rs/parity.gen.mjs` gives each reason.
   waits 20 ms between accepts where bun spins; `Number()` of arrays nested
   about 4,250 deep follows two measured limits, since bun's depends on the
   stack in use.
+- **Ledger:** [parity/wtx.toml](../parity/wtx.toml), reconciled at 0.4.0.
 - **0.3.5** (snomiao/wtx#8) fixed the TypeScript faults listed under "For
   the owner" below, before the port copied them.
 
