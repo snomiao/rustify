@@ -298,7 +298,7 @@ U4 then brings most members across without anyone acting.
 ## Reference implementation
 
 [`templates/updates/`](../templates/updates/) holds one implementation of U1,
-U2, U3 and U4 that a project copies (template v6). Like every template here,
+U2, U3 and U4 that a project copies (template v7). Like every template here,
 the copy is the project's own: nothing refers back to rustify.
 
 | File | Copy to | What it does |
@@ -343,7 +343,8 @@ the copy is the project's own: nothing refers back to rustify.
   - The check and every install start in the state directory, with only the
     variables they need (`childEnv`): the switches, where the cache and the
     installs are, npm/bun/pnpm settings, proxies, and what a runtime needs to
-    start. Keys and tokens never reach them.
+    start. Keys and tokens do not reach them, with one exception (v7): an
+    install gets the variables that the user's own npm configuration names.
   - The native side reaps the background check, so a long-running process
     keeps no zombie of it.
 - **Notices:**
@@ -376,18 +377,19 @@ the copy is the project's own: nothing refers back to rustify.
   CI, when `NODE_ENV=test`, and under sudo (`SUDO_USER` set), where root would
   write into the user's cache.
 
-**Whose settings count (v6).** The directory a command runs in may be
+**Whose settings count (v6, v7).** The directory a command runs in may be
 anybody's, so it never decides where an update comes from, which program
 installs it, or where it is written. The user's own registry, proxy,
 certificate and package manager settings, from their shell or `~/.npmrc`, keep
-working.
+working. That includes a setting in `~/.npmrc` that takes its value from the
+shell, such as a registry token written as `${NPM_TOKEN}` (v7, below).
 
 | What a project could hold | What the updater does |
 |---|---|
 | A `.env` file, which bun loads into `process.env` before the program starts | Takes every variable that `steers` an update from the user alone: `HOME`, `XDG_*`, `PATH`, temporary directories, `npm_config_*`, `BUN_CONFIG_*`, `BUN_INSTALL*`, `PNPM_HOME`, version managers' settings, proxies and certificates. See below for how. |
 | A `.npmrc`, `bunfig.toml` or version manager's file | Starts the check and the install in the state directory, never in the current one. No state directory, no check. |
 | A program named `npm`, `bun`, `pnpm` or `node` | Leaves relative and empty entries, and any `node_modules/.bin`, out of the `PATH` it searches and passes on. |
-| A `.npmrc`, when npm starts the command there (`npx`, `npm run`) | npm hands that file's settings on as variables and does not say which they are. In a project with a `.npmrc` (other than the user's `~/.npmrc`) nothing is checked or installed, and `upgrade` ends with exit 1 and says so. |
+| A `.npmrc`, when a package manager starts the command there (`npx`, `bunx`, a package script) | Goes on when nothing of that file was handed on that could matter. Otherwise nothing is checked or installed, and `upgrade` ends with exit 1, names the file and the setting, and asks to be run by itself from another directory. See "What a package manager hands on" below. |
 | A place for the cache | Passes over a relative `XDG_CACHE_HOME`, `HOME` or `LOCALAPPDATA`. |
 
 How a user's variable is told from a file's (`updateEnv` in `updates.mjs`):
@@ -415,6 +417,45 @@ How a user's variable is told from a file's (`updateEnv` in `updates.mjs`):
   the package's `root` before loading them too. Afterwards it sets the
   variable `update_check::mark()` returns, for the processes it starts.
 
+**Variables the user's npm configuration names (v7).** `~/.npmrc` may take a
+value from the shell, as in `//registry.example/:_authToken=${NPM_TOKEN}`. An
+install gets exactly the variables named that way:
+
+- The names come from the user's own files only: `~/.npmrc`, or the file the
+  user's `npm_config_userconfig` gives, and the one their
+  `npm_config_globalconfig` gives. A project's `.npmrc` is never read for
+  this, and a name in a comment does not count.
+- The values are those the user started the program with. Such a variable is
+  treated like one that steers: on Linux a `.env` file's value is dropped;
+  elsewhere a `.env` file that sets it too stops the update, and `upgrade`
+  names the file and the variable. `UPDATES_ENV` covers it as well.
+- Never passed, even when named: what a package manager or a shell sets from
+  the project or the directory (`npm_package_*`, `npm_lifecycle_*`,
+  `INIT_CWD`, `PWD`), and options that run code (`NODE_OPTIONS`,
+  `BUN_OPTIONS`). Case counts, except on Windows: `NPM_TOKEN` is passed.
+- A check that installs nothing does not get them, and they are not printed.
+
+**What a package manager hands on (v7).** Measured on Linux with a project
+whose `.npmrc` and `bunfig.toml` set a registry and more. The template's tests
+repeat it with the npm, bun and pnpm they find, so CI has npm and bun on Linux,
+macOS and Windows (`bunx` not on Windows), and no pnpm:
+
+| Started by | What the command gets of the project's settings | What the updater does |
+|---|---|---|
+| npm 9.2, 10.9, 11.19 (`npx`, `npm run`) | Every setting of the `.npmrc` that differs from npm's default, as `npm_config_*`. Not those of one scope or one registry (names that begin with `@`, `/` or `_`). | Reads the names in that file. A setting that was not handed on does not count. One that says nothing about source, program or place (`engine-strict`, `fund`, `save-exact` and the like; `NPM_INERT`) is left out, and the update goes on. Any other one stops it, and so does a line that is not plainly `name=value`. |
+| bun 1.3.14, 1.4.0, 1.4.5 (`bunx`, `bun run`) | Nothing of `.npmrc` or `bunfig.toml` | Goes on: an `npm_config_*` is the user's. |
+| pnpm 11.7 (`pnpm run`, `pnpm exec`) | Nothing of `.npmrc` | Goes on when there is no `npm_config_*` but pnpm's own and harmless ones. Older versions were not measured, so any other one stops it, the user's own among them. |
+| Anything else (yarn, npm 6) | Not measured | Stops. |
+
+An npm script may start another npm, npx or bun in another directory. That
+one names only its own project, but still hands on the settings of the first.
+So the updater reads the `.npmrc` of every project that npm leaves a trace of:
+its own (`npm_config_local_prefix`), those whose `node_modules/.bin` is in
+`PATH`, and the one in `npm_config_prefix`. The rules of the npm row hold for
+each. npm also puts the directories above a project in `PATH`, so a `.npmrc`
+there can stop an update that it had no part in; the message then says "may
+have started".
+
 **Processes a program starts for itself** (a daemon, a supervisor, a worker)
 inherit the file's values as ordinary variables, so for them even Linux's
 starting environment holds both. The variable `UPDATES_ENV` says which are
@@ -438,16 +479,58 @@ in that names a set variable which steers stops its checks, on Linux too.
 values, because bun's `fetch` takes proxies and certificates from them.
 
 Not covered:
-- What a project's own code or tooling does once it runs: a tool started by a
-  project's script (`bun run` hands its `.env` values on as ordinary
-  variables), or a `preload` in its `bunfig.toml`.
+- What a project's own code or tooling does once it runs: variables that a
+  project's script sets for the tool it starts (`bun --env-file` hands a
+  file's values on as ordinary variables), or a `preload` in its
+  `bunfig.toml`. This includes a script that takes the entries npm added out
+  of `PATH` before it starts another npm.
+- A package manager that was not measured (yarn, an older pnpm) and starts npm
+  or bun: of its project, only a `.npmrc` is looked at.
+- An npm started with `--prefix` for a project it is not in, when a command of
+  it starts another npm with another `--prefix`: the first project may leave
+  no trace.
+- `BUN_OPTIONS`. bun reads options from it when it starts. It never reaches the
+  check or an install, but a `.env` file can put it into `process.env`, and a
+  bun that the program itself starts would follow it. A program that starts
+  bun leaves it out of the `env` it gives.
+- bun fetching a missing package by itself. When a program imports a package
+  that is not installed, bun may fetch it while the program runs, with the
+  settings of the current directory. `updates.mjs` imports nothing but node's
+  own modules; a program ships, or lists in its `dependencies`, everything it
+  imports.
+- Variables that other configuration takes from the shell: a `bunfig.toml`,
+  pnpm's own files, and npm's global file when no `npm_config_globalconfig`
+  says where it is.
+- Settings of the user's shell that are left out on purpose: `NODE_OPTIONS`
+  (npm sets it from a project's `.npmrc`) and `NODE_TLS_REJECT_UNAUTHORIZED`
+  (an update is not installed with certificate checks off). Certificates go in
+  `NODE_EXTRA_CA_CERTS`, `NODE_USE_SYSTEM_CA`, `SSL_CERT_FILE`, `SSL_CERT_DIR`
+  or `NIX_SSL_CERT_FILE`, or in npm's `cafile`.
 - A process the program starts with `Bun.spawn` and no `env: markEnv()`, in
   another directory than the one with the `.env`: it cannot tell.
 
 A `.env` may still set the switches (`<TOOL>_UPDATES`, `CI`, `NODE_ENV`): they
 decide whether to check and to install, not what or from where.
 
-**Moving a copy from v4 or v5 to v6:** copy the files over. Nothing the
+**Moving a copy from v6 to v7:**
+
+1. Copy all the files the project has over: `updates.mjs`, `updates.d.mts` and
+   `update_check.rs`. The two halves must be the same version, and the
+   package's own bundle, if it holds a copy, must be built again.
+2. A program that installs something itself with `childEnv(updateEnv().env)`
+   changes nothing: its installs get the named variables too. For a process
+   that installs nothing, pass `childEnv(env, { install: false })`.
+3. On Windows, `childEnv` now always spells the variable `PATH`. Code that
+   looked for `Path` in its result reads `PATH`.
+4. A test or a page that quotes the text of a refusal needs the new one. Pages
+   that say updates stop in any project with a `.npmrc` need correcting.
+5. `steers` now includes `NODE_USE_SYSTEM_CA` and `NIX_SSL_CERT_FILE`: a
+   service definition the program writes leaves them out, or marks them.
+
+Nothing else the functions take or return has changed. A release is needed for
+users to get it.
+
+**Moving a copy from v4 or v5:** take v7, and do this as well. Copy the files over. Nothing the
 functions take or return has changed, but `stateFile` now throws when there is
 no home directory, and `check` returns `{}` where it must not ask. Then go
 through every place where the program starts a process of its own (the table
@@ -478,8 +561,9 @@ halves are held to the same versions, levels and notice texts.
 
 The levels chosen above are in place in these projects, each carrying the
 updates template v4 or v5 (`templates/updates/`; v5 only adds the `finish`
-that `onStart` returns) and its own peer-version code. Each has v6, above, to
-take up; the copies are the projects' own, so this page does not do it.
+that `onStart` returns) and its own peer-version code. Each has v7, above, to
+take up, and so has a project that moved to v6 since; the copies are the
+projects' own, so this page does not do it.
 
 | Project | What it exposes, how fast it changes | Update level | Peer level | PRs |
 |---|---|---|---|---|
