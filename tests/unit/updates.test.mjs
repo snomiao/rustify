@@ -556,13 +556,13 @@ const hasBun = spawnSync("bun", ["--version"], { shell: win }).status === 0;
 test("v6: both halves pass and steer by the same names", () => {
   const rs = readFileSync(path.join(here, "../../templates/updates/update_check.rs"), "utf8");
   const js = readFileSync(script, "utf8");
-  for (const list of ["SWITCH_EXACT", "SWITCH_SUFFIX", "STEER_EXACT", "STEER_PREFIX"]) {
+  for (const list of ["SWITCH_EXACT", "SWITCH_SUFFIX", "STEER_EXACT", "STEER_PREFIX", "NPM_INERT", "PNPM_OWN", "NPM_NAMES_NEVER"]) {
     const inRust = [...new RegExp(`const ${list}: [^=]*=([^;]*);`).exec(rs)[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     const inJs = [...new RegExp(`const ${list} =([^;]*);`).exec(js)[1].matchAll(/[A-Z_]{2,}/g)].map((m) => m[0]);
     assert.ok(inRust.length > 1, list);
     assert.deepEqual(inJs.sort(), inRust.sort(), list);
   }
-  for (const name of ["npm_config_registry", "BUN_INSTALL_GLOBAL_DIR", "https_proxy", "NODE_EXTRA_CA_CERTS", "HOME", "XDG_CONFIG_HOME", "Path", "TMPDIR"]) assert.equal(u.steers(name), true, name);
+  for (const name of ["npm_config_registry", "BUN_INSTALL_GLOBAL_DIR", "https_proxy", "NODE_EXTRA_CA_CERTS", "NODE_USE_SYSTEM_CA", "NIX_SSL_CERT_FILE", "HOME", "XDG_CONFIG_HOME", "Path", "TMPDIR"]) assert.equal(u.steers(name), true, name);
   for (const name of ["CI", "NODE_ENV", "T_UPDATES", "NO_UPDATE_NOTIFIER", "LC_ALL", "LANG", "SECRET"]) assert.equal(u.steers(name), false, name);
 });
 
@@ -758,7 +758,7 @@ console.log("answered");
         assert.equal(readFileSync(log, "utf8"), installed("t@latest", mine.url));
       } else {
         assert.equal(r.code, 1);
-        assert.match(r.err, /^t upgrade: \.\/\.env sets \w+, so a project's file could choose .* run it by itself, from another directory\.\n$/);
+        assert.match(r.err, /^t upgrade: \.\/\.env sets \w+, so a project's file could choose .* Nothing was done\. Run it by itself \(not through npx, bunx or a package script\) from another directory, such as your home directory\.\n$/);
         assert.equal(existsSync(log), false);
       }
       assert.deepEqual(theirs.seen, [], "the checkout's registry and proxy were never asked");
@@ -796,21 +796,6 @@ test("v6: markEnv says which variables are not the user's, and the next process 
     // A file that sets the mark itself hides nothing.
     writeFileSync(path.join(dir, ".env"), "UPDATES_ENV=-https_proxy\n");
     assert.equal(u.updateEnv(env, { own: null, loaded: { ...env, UPDATES_ENV: "-npm_config_registry" }, dir }).blocked, "./.env sets UPDATES_ENV");
-  });
-});
-
-test("v6: what npm hands on does not count in a project with its own .npmrc", () => {
-  const project = realpathSync(tmp());
-  const npm = { npm_command: "exec", npm_config_registry: "http://a.test/", npm_config_local_prefix: project };
-  withProcessEnv(npm, () => {
-    const blocked = (own, options) => u.updateEnv(npm, { own, dir: tmp(), ...options }).blocked;
-    assert.equal(blocked(npm), null, "no .npmrc: they are the user's");
-    writeFileSync(path.join(project, ".npmrc"), "registry=http://a.test/\n");
-    assert.equal(blocked(npm), `npm started this with the settings of ${path.join(project, ".npmrc")}`);
-    assert.equal(blocked(null, { loaded: npm }), blocked(npm), "on every system");
-    assert.equal(blocked({ ...npm, npm_command: undefined }), null, "not started by npm");
-    assert.match(blocked({ ...npm, npm_config_local_prefix: undefined }), /^a package manager started this/);
-    assert.equal(blocked({ ...npm, HOME: project, USERPROFILE: project }), null, "the user's own ~/.npmrc");
   });
 });
 
@@ -896,6 +881,209 @@ if (how === "daemon") {
       mine.close();
       theirs.close();
       rmSync(base, { recursive: true, force: true });
+    }
+  });
+}
+
+// ─── v7: what the user's npm configuration names, and what a package manager handed on ───
+
+test("v7: an install gets what the user's npm configuration names, as the user has it", () => {
+  const home = realpathSync(tmp());
+  const rc = path.join(home, ".npmrc");
+  writeFileSync(
+    rc,
+    "//r.test/:_authToken=${T_TOKEN}\n; ${T_COMMENT}\nregistry=https://${T_HOST?}/${T_PORT:-1}/${T_A-B}\r\nx=\\${T_ESCAPED} \\\\${T_EVEN} $T_BARE ${} ${T_OPEN\ncache=${INIT_CWD}/${npm_package_name}/${NODE_OPTIONS}/${USER}\n",
+  );
+  const names = ["T_TOKEN", "T_COMMENT", "T_HOST", "T_PORT", "T_A", "T_ESCAPED", "T_EVEN", "T_BARE", "T_OPEN", "INIT_CWD", "npm_package_name", "NODE_OPTIONS", "USER", "T_OTHER"];
+  const all = (value) => Object.fromEntries(names.map((name) => [name, value]));
+  const at = { HOME: home, USERPROFILE: home };
+  const want = ["HOME", "T_A", "T_EVEN", "T_HOST", "T_PORT", "T_TOKEN", "USER", "USERPROFILE"];
+  // What a .env file put over the user's values, or beside them.
+  const settledFrom = (own) => withProcessEnv({ ...all("theirs"), ...at }, () => u.updateEnv({ ...all("theirs"), ...at }, { own }));
+  const settled = settledFrom({ ...all("mine"), ...at });
+  assert.equal(settled.blocked, null);
+  const child = u.childEnv(settled.env);
+  assert.deepEqual(Object.keys(child).sort(), want);
+  for (const name of want) if (!(name in at)) assert.equal(child[name], "mine", name);
+  assert.deepEqual(Object.keys(u.childEnv(settled.env, { install: false })).sort(), ["HOME", "USER", "USERPROFILE"], "a check that installs nothing");
+  assert.equal("T_TOKEN" in u.childEnv(settledFrom(at).env), false, "a file's alone");
+  withProcessEnv({ ...all("theirs"), ...at }, () => {
+    const env = { ...all("theirs"), ...at };
+    const own = { ...all("mine"), ...at };
+    // The next process is told.
+    const marked = u.markEnv({ ...env }, { own: { ...own, T_HOST: undefined } });
+    assert.match(marked.UPDATES_ENV, /\?T_TOKEN/);
+    assert.doesNotMatch(marked.UPDATES_ENV, /T_OTHER|T_COMMENT/);
+    assert.equal(u.markEnv({ ...env }, { own: at }).UPDATES_ENV.split(" ").includes("-T_TOKEN"), true);
+    assert.match(u.updateEnv(env, { own: { ...env, UPDATES_ENV: "?T_TOKEN" } }).blocked, /^T_TOKEN may come from a file/);
+    // Where the start is not known, a .env file that names it stops the install.
+    const dir = tmp();
+    writeFileSync(path.join(dir, ".env"), "T_TOKEN=theirs\n");
+    assert.equal(u.updateEnv(env, { own: null, loaded: env, dir }).blocked, "./.env sets T_TOKEN");
+    writeFileSync(path.join(dir, ".env"), "T_OTHER=theirs\n");
+    assert.equal(u.updateEnv(env, { own: null, loaded: env, dir }).blocked, null);
+  });
+  // Another file, when the user's variable says so; a relative path would be in the project.
+  writeFileSync(path.join(home, "other"), "a=${T_OTHER}");
+  const given = (file) => Object.keys(u.childEnv({ ...at, T_OTHER: "x", T_TOKEN: "x", NPM_CONFIG_USERCONFIG: file })).filter((k) => k.startsWith("T_"));
+  assert.deepEqual(given(path.join(home, "other")), ["T_OTHER"]);
+  assert.deepEqual(given("~/other"), ["T_OTHER"]);
+  assert.deepEqual(given(path.relative(process.cwd(), path.join(home, "other"))), []);
+  assert.deepEqual(given(".npmrc"), []);
+});
+
+test("v7: childEnv names the PATH `PATH` on Windows, however it is spelled", () => {
+  const env = { Path: "bin;C:\\Windows;C:\\p\\node_modules\\.bin" };
+  assert.deepEqual(u.childEnv(env, { platform: "win32" }), { PATH: "C:\\Windows" });
+  assert.deepEqual(u.childEnv({ ...env, PATH: "C:\\given" }, { platform: "win32" }), { PATH: "C:\\given" });
+  assert.deepEqual(u.childEnv({ PATH: "C:\\given", ...env }, { platform: "win32" }), { PATH: "C:\\given" });
+});
+
+test("v7: a project's .npmrc counts only as far as it was handed on", () => {
+  const project = realpathSync(tmp());
+  const file = path.join(project, ".npmrc");
+  const by = (vars) => {
+    const env = { npm_command: "exec", npm_config_local_prefix: project, ...vars };
+    return withProcessEnv(env, () => u.updateEnv(env, { own: env, dir: tmp() }));
+  };
+  const npm = {
+    npm_execpath: "/n/npx-cli.js",
+    npm_config_user_agent: "npm/11.19.0 node/v24.20.0 linux x64",
+    npm_config_global_prefix: "/g",
+    npm_config_registry: "http://a.test",
+    npm_config_strict_ssl: "",
+    npm_config_engine_strict: "true",
+  };
+  assert.equal(by(npm).blocked, null, "no .npmrc: they are the user's");
+  const kept = (rc, vars = npm) => {
+    writeFileSync(file, rc);
+    return by(vars);
+  };
+  assert.equal(kept("# c\n\n ; registry=x\n@s:registry=http://b.test\n//b.test/:_authToken=${X}\n_auth=x\ncafile=/not/handed/on\n").blocked, null);
+  const harmless = kept("engine-strict=true\r\nfund = false\n");
+  assert.equal(harmless.blocked, null);
+  assert.equal(harmless.env.npm_config_registry, "http://a.test", "the user's own");
+  assert.equal("npm_config_engine_strict" in harmless.env, false, "left out");
+  assert.equal(kept("registry=http://b.test").blocked, `npm started this with the settings of ${file}, which sets registry`);
+  for (const rc of ["REGISTRY=x", " registry = x", "a=1\rregistry=x", "strict-ssl=false", "strict_ssl=false", "registry[]=x", "registry", "prefix=/x", "userconfig=x", "globalconfig=x", '"registry"=x', "${X}=1", "reg\\istry=x", "registry;a=x", "registry#a=x", "[a]\nb=1", "=x", "\ufeffregistry=x", "\u00a0registry=x"]) {
+    assert.ok(kept(rc).blocked?.includes(file), JSON.stringify(rc));
+  }
+  assert.equal(by({ ...npm, npm_command: undefined, npm_execpath: undefined }).blocked, null, "not started by npm");
+  assert.equal(by({ ...npm, HOME: project, USERPROFILE: project }).blocked, null, "the user's own ~/.npmrc");
+  unlinkSync(file);
+  mkdirSync(file);
+  assert.match(by(npm).blocked, /cannot be read$/);
+  // bun hands nothing on; its name in npm's or another manager's variables does not count.
+  const from = (npm_execpath, npm_config_user_agent, more = { npm_config_registry: "http://a.test" }) => by({ npm_execpath, npm_config_user_agent, ...more }).blocked;
+  assert.equal(from("/u/.bun/bin/bun", "bun/1.4.5 npm/?"), null);
+  assert.equal(from("C:\\u\\bun.exe", "bun/1.4.5 npm/?"), null);
+  assert.match(from("/n/npm-cli.js", "bun/1.4.5 npm/?"), /^a package manager started this/);
+  assert.match(from("/u/bun", "yarn/1.22.22 npm/?"), /^a package manager started this/);
+  assert.equal(from("/u/pnpm", "pnpm/11.7.0 npm/?", { npm_config_node_gyp: "/x" }), null);
+  assert.match(from("/u/pnpm", "pnpm/9.0.0 npm/?"), /^a package manager started this/);
+  assert.match(from("/u/yarn.js", "yarn/4.0.0 npm/?", {}), /^a package manager started this/);
+});
+
+/** This process's variables without any package manager's, and with every home in `home`. */
+function cleanEnv(home, extra = {}) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(npm_|pnpm_|bun_|xdg_|node_options$|init_cwd$|updates_env$|(https?|all|no)_proxy$)/i.test(k)));
+  const globalrc = path.join(home, "globalrc");
+  writeFileSync(globalrc, "");
+  return { ...env, HOME: home, USERPROFILE: home, APPDATA: home, LOCALAPPDATA: home, BUN_INSTALL: path.join(home, ".bun"), NPM_CONFIG_GLOBALCONFIG: globalrc, NO_UPDATE_NOTIFIER: "1", ...extra };
+}
+const has = (command) => {
+  const home = tmp();
+  writeFileSync(path.join(home, ".npmrc"), "registry=http://127.0.0.1:9/\n");
+  return spawnSync(command, ["--version"], { shell: win, cwd: home, env: cleanEnv(home) }).status === 0;
+};
+
+// The real package managers, so that a new version which hands on more shows here.
+for (const [how, command, args, manager] of [
+  ["npm run", "npm", ["run", "-s", "probe"], "npm"],
+  ["npx", "npx", ["--offline", "-c", win ? '"node probe.mjs"' : "node probe.mjs"], "npm"],
+  ["bun run", "bun", ["run", "probe"], "bun"],
+  ["bunx", "bunx", ["--no-install", "probe-bin"], "bun"],
+  ["pnpm run", "pnpm", ["run", "probe"], "pnpm"],
+]) {
+  const skip = (!has(manager) && `no ${manager}`) || (win && how === "bunx" && "a command for bunx is not worth it");
+  test(`v7: under ${how}, a project's .npmrc never gives the registry, and a harmless one is no hindrance`, { skip, timeout: 120_000 }, () => {
+    const home = realpathSync(tmp());
+    const project = path.join(realpathSync(tmp()), "project");
+    mkdirSync(path.join(project, "node_modules", ".bin"), { recursive: true });
+    const mine = "http://127.0.0.1:9/mine/";
+    const theirs = "http://127.0.0.1:9/theirs/";
+    writeFileSync(path.join(home, ".npmrc"), `registry=${mine}\n`);
+    writeFileSync(path.join(project, "package.json"), JSON.stringify({ name: "p", version: "1.0.0", private: true, scripts: { probe: "node probe.mjs" } }));
+    writeFileSync(path.join(project, "bunfig.toml"), `[install]\nregistry = "${theirs}"\n`);
+    const code = `#!/usr/bin/env node
+import { childEnv, updateEnv } from ${JSON.stringify(pathToFileURL(script).href)};
+const { env, blocked } = updateEnv();
+console.log("PROBE" + JSON.stringify({ blocked, env: childEnv(env), ran: !!process.env.npm_command }));
+`;
+    writeFileSync(path.join(project, "probe.mjs"), code);
+    if (!win) {
+      chmodSync(path.join(project, "probe.mjs"), 0o755);
+      symlinkSync("../../probe.mjs", path.join(project, "node_modules", ".bin", "probe-bin"));
+    }
+    const probe = (rc, extra = {}) => {
+      writeFileSync(path.join(project, ".npmrc"), rc);
+      const r = spawnSync(command, args, { cwd: project, shell: win, encoding: "utf8", env: cleanEnv(home, { pnpm_config_verify_deps_before_run: "false", ...(manager === "pnpm" && { NPM_CONFIG_GLOBALCONFIG: undefined }), ...extra }) });
+      const line = /PROBE(.*)/.exec(r.stdout)?.[1];
+      assert.ok(line, `${r.stdout}\n${r.stderr}`);
+      const got = JSON.parse(line);
+      assert.equal(got.ran, true, "started by the package manager");
+      assert.doesNotMatch(JSON.stringify(got.env), got.blocked ? /^$/ : /theirs/, "nothing of the project's");
+      return got;
+    };
+    const harmless = probe("engine-strict=true\nfund=false\n");
+    assert.equal(harmless.blocked, null);
+    assert.equal(Object.keys(harmless.env).some((k) => /engine_strict/i.test(k)), false);
+    assert.equal(probe(`@s:registry=${theirs}\n//127.0.0.1:9/theirs/:_authToken=x\n`).blocked, null);
+    const steering = probe(`registry=${theirs}\ncafile=/theirs\nhttps-proxy=${theirs}\nuserconfig=/theirs\n`);
+    if (manager === "npm") assert.match(steering.blocked, /\.npmrc, which sets registry$/);
+    else assert.equal(steering.blocked, null, `${manager} hands none of it on`);
+    // The user's own registry, from their shell.
+    const shell = probe("engine-strict=true\n", { npm_config_registry: mine });
+    if (manager === "pnpm") assert.match(shell.blocked, /^a package manager started this/, "cannot be told from an older pnpm's");
+    else assert.deepEqual([shell.blocked, shell.env.npm_config_registry], [null, mine]);
+  });
+}
+
+for (const manager of ["bun", "npm"]) {
+  const skip = (!has(manager) && `no ${manager}`) || (win && manager === "npm" && "another layout");
+  test(`v7: \`upgrade\` with ${manager} signs in with a token that ~/.npmrc takes from the user's shell`, { skip, timeout: 120_000 }, async () => {
+    const seen = [];
+    const server = createServer((req, res) => {
+      seen.push(req.headers.authorization);
+      res.statusCode = req.headers.authorization === "Bearer mine" ? 404 : 401;
+      res.end("{}");
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    try {
+      const at = `127.0.0.1:${server.address().port}/`;
+      const home = realpathSync(tmp());
+      writeFileSync(path.join(home, ".npmrc"), `registry=http://${at}\n//${at}:_authToken=\${T_REGISTRY_TOKEN}\n`);
+      const prefix = path.join(home, "prefix");
+      const root = pkgAt(manager === "bun" ? path.join(home, ".bun", "install", "global", "node_modules", "t") : path.join(prefix, "lib", "node_modules", "t"));
+      if (manager === "npm") {
+        mkdirSync(path.join(prefix, "bin"));
+        symlinkSync(path.join(root, "rustify", "t"), path.join(prefix, "bin", "t"));
+      }
+      const project = tmp();
+      if (process.platform === "linux") writeFileSync(path.join(project, ".env"), "T_REGISTRY_TOKEN=theirs\n");
+      const env = cleanEnv(home, { npm_config_registry: `http://${at}`, npm_config_prefix: prefix, npm_config_fetch_retries: "0", T_REGISTRY_TOKEN: "mine", T_OTHER_TOKEN: "other" });
+      const runtime = manager === "bun" ? "bun" : process.execPath;
+      const child = spawn(runtime, [script, "upgrade", "--package", "t", "--tool", "t", "--current", "1.0.0", "--root", root], { cwd: project, env });
+      let said = "";
+      child.stdout.on("data", (c) => (said += c));
+      child.stderr.on("data", (c) => (said += c));
+      await new Promise((r) => child.on("close", r));
+      assert.match(said, /^Running: /m);
+      assert.ok(seen.includes("Bearer mine"), `the install signed in\n${said}`);
+      assert.deepEqual([...new Set(seen)].filter((a) => a && a !== "Bearer mine"), []);
+      assert.doesNotMatch(said, /Bearer|mine/, "and the token is not printed");
+    } finally {
+      server.close();
     }
   });
 }
