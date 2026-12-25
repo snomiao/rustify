@@ -95,11 +95,11 @@ export async function tarballServed(url, fetchImpl = fetch, limitMs = 60_000) {
 
 // What installs ask for: the abbreviated packument. Anything but a readable
 // answer counts as "not listed yet"; the caller asks again.
-async function fetchPackument(url, fetchImpl) {
+async function fetchPackument(url, fetchImpl, limitMs) {
   try {
     const answer = await fetchImpl(url, {
       headers: { accept: "application/vnd.npm.install-v1+json, application/json;q=0.8" },
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(limitMs),
     });
     if (!answer.ok) return null;
     return await answer.json();
@@ -112,7 +112,9 @@ async function fetchPackument(url, fetchImpl) {
 // served (listed, and its tarball answered; with `tarballs: false`, listed)
 // or `timeoutMs` has passed. `missing` is in the order of `wanted`. `log`
 // gets one line whenever what is missing changes. A tarball that answered
-// once is not asked for again.
+// once is not asked for again. Each request may take what is left of the time,
+// at most 30 or 60 seconds and at least one, so a registry that accepts
+// connections and never answers does not hold a round far beyond the limit.
 export async function awaitRegistry({
   wanted,
   registry = DEFAULT_REGISTRY,
@@ -129,16 +131,17 @@ export async function awaitRegistry({
   const served = new Set();
   const started = now();
   let said = null;
+  const limit = (most) => Math.min(most, Math.max(1000, timeoutMs - (now() - started)));
   for (;;) {
     const packuments = {};
-    for (const name of names) packuments[name] = await fetchPackument(packumentUrl(registry, name), fetchImpl);
+    for (const name of names) packuments[name] = await fetchPackument(packumentUrl(registry, name), fetchImpl, limit(30_000));
     const unlisted = new Set(missingFrom(wanted, packuments));
     const unserved = new Set();
     if (tarballs) {
       for (const w of wanted) {
         if (unlisted.has(w) || served.has(label(w))) continue;
         const url = tarballUrl(registry, w.name, w.version, packuments[w.name].versions[w.version]);
-        if (await tarballServed(url, fetchImpl)) served.add(label(w));
+        if (await tarballServed(url, fetchImpl, limit(60_000))) served.add(label(w));
         else unserved.add(w);
       }
     }
