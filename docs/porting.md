@@ -971,4 +971,9 @@ A project is ready when:
 - its release workflow publishes through the pipeline (see
   [npm-distribution.md](npm-distribution.md)) and passes the same `parity:`,
   rehearsed once with nothing published;
+- its publish job has `timeout-minutes: 20` or more: `actions/publish` waits up
+  to 15 minutes (`await-platforms`, 900 seconds) for npm to serve every
+  platform build before it publishes the package users install, and needs about
+  5 more for the rest. When the wait runs out the job fails and the main
+  package is not published; run the job again, it skips what is there;
 - the owner has decided to switch it on. Publishing is never an agent's call.

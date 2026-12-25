@@ -298,7 +298,7 @@ U4 then brings most members across without anyone acting.
 ## Reference implementation
 
 [`templates/updates/`](../templates/updates/) holds one implementation of U1,
-U2, U3 and U4 that a project copies (template v5). Like every template here,
+U2, U3 and U4 that a project copies (template v6). Like every template here,
 the copy is the project's own: nothing refers back to rustify.
 
 | File | Copy to | What it does |
@@ -343,9 +343,7 @@ the copy is the project's own: nothing refers back to rustify.
   - The check and every install start in the state directory, with only the
     variables they need (`childEnv`): the switches, where the cache and the
     installs are, npm/bun/pnpm settings, proxies, and what a runtime needs to
-    start. A project's `.env`, which bun loads from the working directory, and
-    keys or tokens never reach them. A setting the shell itself exports, such
-    as `npm_config_registry`, still does.
+    start. Keys and tokens never reach them.
   - The native side reaps the background check, so a long-running process
     keeps no zombie of it.
 - **Notices:**
@@ -378,6 +376,57 @@ the copy is the project's own: nothing refers back to rustify.
   CI, when `NODE_ENV=test`, and under sudo (`SUDO_USER` set), where root would
   write into the user's cache.
 
+**Whose settings count (v6).** The directory a command runs in may be
+anybody's, so it never decides where an update comes from, which program
+installs it, or where it is written. The user's own registry, proxy,
+certificate and package manager settings, from their shell or `~/.npmrc`, keep
+working.
+
+| What a project could hold | What the updater does |
+|---|---|
+| A `.env` file, which bun loads into `process.env` before the program starts | Takes every variable that `steers` an update from the user alone: `HOME`, `XDG_*`, `PATH`, temporary directories, `npm_config_*`, `BUN_CONFIG_*`, `BUN_INSTALL*`, `PNPM_HOME`, version managers' settings, proxies and certificates. See below for how. |
+| A `.npmrc`, `bunfig.toml` or version manager's file | Starts the check and the install in the state directory, never in the current one. No state directory, no check. |
+| A program named `npm`, `bun`, `pnpm` or `node` | Leaves relative and empty entries, and any `node_modules/.bin`, out of the `PATH` it searches and passes on. |
+| A place for the cache | Passes over a relative `XDG_CACHE_HOME`, `HOME` or `LOCALAPPDATA`. |
+
+How a user's variable is told from a file's (`updateEnv` in `updates.mjs`):
+
+- **On Linux**, exactly: the kernel keeps the environment the process was
+  started with (`/proc/self/environ`), and bun does not write a file's values
+  there. The file's are dropped, the user's are used, and updates go on.
+- **On macOS and Windows** (and where `/proc` cannot be read), by reading the
+  `.env` files bun would load, in the directory the process started in. A
+  variable that steers, is set, and is named in one of them could be either's.
+  Then it fails closed: no background check, no install, no notice, and
+  `upgrade` ends with exit 1, names the file and the variable, and asks to be
+  run from another directory. A file that cannot be read, or is not a regular
+  file, counts as naming them all. Whether bun or node runs the JavaScript
+  makes no difference, though node loads no such file by itself.
+- **What the program loads itself** into `process.env` does not count either.
+  Import `updates.mjs` before it does, so that the difference shows on every
+  system. An `env` passed to these functions with other values is taken as the
+  program's own decision.
+- **In the native binary**, the environment is the user's: launcher v3 and
+  later hand it on without the files' values, except where they cannot read it
+  (see "The launcher's environment" in [npm-distribution.md](npm-distribution.md)).
+  A binary that loads `.env` files into its own environment calls
+  `update_check::remember_environment()` first thing in `main`, and works out
+  the package's `root` before loading them too.
+
+`upgrade` asks the registry from a second process when its own holds a file's
+values, because bun's `fetch` takes proxies and certificates from them.
+
+Not covered, because the project's own code or tooling is then already
+running: a tool started by a project's script (`bun run` hands its `.env`
+values on as ordinary variables) or a `preload` in its `bunfig.toml`. A `.env`
+may still set the switches (`<TOOL>_UPDATES`, `CI`, `NODE_ENV`): they decide
+whether to check and to install, not what or from where.
+
+**Moving a copy from v4 or v5 to v6:** copy the files over. Nothing the
+functions take or return has changed, but `stateFile` now throws when there is
+no home directory, and `check` returns `{}` where it must not ask. A project
+that has its own guard for `.env` files can drop it.
+
 **State** lives in `<cache>/<tool>/update-check-<copyId>.txt` (`%LOCALAPPDATA%`
 on Windows, else `$XDG_CACHE_HOME` or `~/.cache`), one file per copy, so a
 project's copy never silences the global copy or shows it the wrong command.
@@ -401,7 +450,8 @@ halves are held to the same versions, levels and notice texts.
 
 The levels chosen above are in place in these projects, each carrying the
 updates template v4 or v5 (`templates/updates/`; v5 only adds the `finish`
-that `onStart` returns) and its own peer-version code.
+that `onStart` returns) and its own peer-version code. Each has v6, above, to
+take up; the copies are the projects' own, so this page does not do it.
 
 | Project | What it exposes, how fast it changes | Update level | Peer level | PRs |
 |---|---|---|---|---|

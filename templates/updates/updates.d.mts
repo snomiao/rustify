@@ -1,4 +1,4 @@
-// rustify updates template v5: types for updates.mjs. Copy beside it as
+// rustify updates template v6: types for updates.mjs. Copy beside it as
 // `updates.d.mts` when the package's TypeScript imports updates.mjs.
 
 export type Level = "off" | "notify" | "auto";
@@ -17,12 +17,24 @@ export function level(tool: string, fallback?: Level, env?: Env): Level;
 export function isUpgrade(args: string[]): boolean;
 /** Whether the variable `name` reaches the background check and the package manager. */
 export function passes(name: string): boolean;
-/** `env` with only the variables that pass. */
+/** Whether the variable `name` can decide where an update comes from, what installs it, or where it goes. */
+export function steers(name: string): boolean;
+/** PATH without relative entries and a project's node_modules/.bin. */
+export function ownPath(value: string, platform?: string): string;
+/**
+ * `env` with only the user's own values for what steers an update, not those of a .env file in
+ * the current directory. When `blocked` says why the two cannot be told apart, check and install nothing.
+ */
+export function updateEnv(
+  env?: Env,
+  options?: { own?: Record<string, string> | null; loaded?: Env; dir?: string | null },
+): { env: Env; blocked: string | null };
+/** `env` with only the variables that pass, and `ownPath` for PATH. */
 export function childEnv(env?: Env): Record<string, string>;
 
 /** A short id for the copy at `root` (FNV-1a of its real path), the same as update_check.rs's `copy_id`. */
 export function copyId(root: string, platform?: string): string;
-/** <cache>/<tool>/update-check-<copyId>.txt, or update-check.txt without `root`. */
+/** <cache>/<tool>/update-check-<copyId>.txt, or update-check.txt without `root`. Throws when there is no home directory. */
 export function stateFile(tool: string, env?: Env, platform?: string, root?: string | null): string;
 export function readState(file: string): State;
 export function writeState(file: string, state: State): void;
