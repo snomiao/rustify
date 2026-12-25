@@ -928,7 +928,8 @@ test("v7: an install gets what the user's npm configuration names, as the user h
   const given = (file) => Object.keys(u.childEnv({ ...at, T_OTHER: "x", T_TOKEN: "x", NPM_CONFIG_USERCONFIG: file })).filter((k) => k.startsWith("T_"));
   assert.deepEqual(given(path.join(home, "other")), ["T_OTHER"]);
   assert.deepEqual(given("~/other"), ["T_OTHER"]);
-  assert.deepEqual(given(path.relative(process.cwd(), path.join(home, "other"))), []);
+  const relative = path.relative(process.cwd(), path.join(home, "other"));
+  if (!path.isAbsolute(relative)) assert.deepEqual(given(relative), []); // absolute on Windows when it is on another drive
   assert.deepEqual(given(".npmrc"), []);
 });
 
