@@ -17,7 +17,9 @@
 # #12 (merged as 11e6291, released as 0.5.0) also, on all three: `--help`,
 # `--version` and usage errors, `read`, `pages content` and every command that
 # changes something (`create`, `rename`, `append`, `update`, `rm`, `cp`), and
-# on Linux and macOS `export` of a page or a section.
+# on Linux and macOS `export` of a page or a section. Since PR #14 (merged as
+# 4e442db, released as 0.6.0) also, on all three: refreshing the sign-in and
+# `auth logout`.
 # Everything else is handed to src/index.ts, the file the published package
 # runs (`npm view onenote-cli bin`), before anything is printed. Status
 # below is what the binary does on its own, so what is handed back is
@@ -87,6 +89,19 @@
 # as a set). An independent review of the pull request ran about 850 commands
 # of its own side by side and found one medium and five low differences; what
 # is left of them is in the notes of `cp` and `Microsoft Graph requests`.
+#
+# As of PR #14 (4e442db, released as 0.6.0) rs/parity-graph.json has 510 cases
+# (459 the binary, 51 the JavaScript; Windows 431 and 78, 1 not run), 99 of
+# them new for `sign-in` and `auth logout`; rs/parity-graph-handback.json is
+# gone, its situations now run on both sides against a stand-in for the
+# sign-in service. rs/parity/refresh.mjs has 30 tests (23 on Windows). Last run
+# on the pull request (51755063994, bun 1.5.0): all the same on linux-x64,
+# darwin-arm64 and win32-x64, on pipes and, on the first two, on a terminal,
+# and every --handback check as marked. `cargo test`: 87 and 4 (Windows 64 and
+# 2). An independent review ran 78 sign-in cases of its own and found one
+# medium and seven low differences; each was reproduced and fixed with a
+# test, except the malformed answers named in the entry `signing in:
+# refreshing …`.
 #
 # What follows, to `reconciled`, is the record of the earlier rounds, with
 # the counts of then.
@@ -335,7 +350,7 @@
 # whether a search with much output into a pipe should go back to the
 # JavaScript so that it keeps losing lines is the owner's decision).
 
-reconciled = "11e6291"
+reconciled = "4e442db"
 
 # ───────────────────────────── Ported ─────────────────────────────
 
@@ -421,7 +436,7 @@ status = "verified"
 ts = "src/index.ts:173; src/index.ts:85 printList; src/index.ts:97 toListItem"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/auth.rs; rs/src/main.rs"
 proof = "rs/parity-graph.json the cases that run `ls` or `list` that are not marked handback for the system (25 on Linux and macOS, 25 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "Notebooks, sections or pages by the depth of the path, printed as the TypeScript prints them: `- [name](url) date` on pipes, clickable titles and the type and date dimmed on a terminal, `No results found.` for none, and for a notebook outside Documents/Notebooks the folder it is in. A path three deep fails before signing in, with yargs's help and the error; the install smoke test checks that on all six platforms (`[1] [native] onenote ls Work/Meetings/Retro`). A path whose lookup Graph answers with 404 goes back: the TypeScript then looks through the files of `onenote sync` (see `<ref> arguments`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "Notebooks, sections or pages by the depth of the path, printed as the TypeScript prints them: `- [name](url) date` on pipes, clickable titles and the type and date dimmed on a terminal, `No results found.` for none, and for a notebook outside Documents/Notebooks the folder it is in. A path three deep fails before signing in, with yargs's help and the error; the install smoke test checks that on all six platforms (`[1] [native] onenote ls Work/Meetings/Retro`). A path whose lookup Graph answers with 404 goes back: the TypeScript then looks through the files of `onenote sync` (see `<ref> arguments`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "notebooks list / ls"
@@ -429,7 +444,7 @@ status = "verified"
 ts = "src/index.ts:207; src/graph.ts:174 listNotebooks; src/index.ts:125 outputList"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/auth.rs; rs/src/main.rs"
 proof = "rs/parity-graph.json the cases that run `notebooks list` or `notebooks ls` that are not marked handback for the system (32 on Linux and macOS, 31 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "--json (pretty JSON of the list), --limit in plain digits. The error cases are this command's: 401, 403, 404, 429 with and without Retry-After and six times over, 5xx with an HTML page or an empty body, errors without a message or with one that is not text, null. The notice for the placeholder client id is native on Linux and macOS and handed back on Windows, where the path in it was not compared (1 case each for this command and `auth whoami`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "--json (pretty JSON of the list), --limit in plain digits. The error cases are this command's: 401, 403, 404, 429 with and without Retry-After and six times over, 5xx with an HTML page or an empty body, errors without a message or with one that is not text, null. The notice for the placeholder client id is native on Linux and macOS and handed back on Windows, where the path in it was not compared (1 case each for this command and `auth whoami`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "notebooks get <ref>"
@@ -437,7 +452,7 @@ status = "verified"
 ts = "src/index.ts:219; src/graph.ts:180 getNotebook"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/auth.rs; rs/src/main.rs"
 proof = "rs/parity-graph.json the cases that run `notebooks get` that are not marked handback for the system (11 on Linux and macOS, 11 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "The notebook as pretty JSON, for a path, an ID or an address. Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "The notebook as pretty JSON, for a path, an ID or an address. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "sections list / ls [ref]"
@@ -445,7 +460,7 @@ status = "verified"
 ts = "src/index.ts:260; src/graph.ts:202 listSections"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/auth.rs; rs/src/main.rs"
 proof = "rs/parity-graph.json the cases that run `sections list` or `sections ls` that are not marked handback for the system (6 on Linux and macOS, 6 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "-n/--notebook/--notebook-id or a positional notebook, --json, --limit. Beyond Graph's 5,000-item limit the TypeScript lists the notebook's folder in OneDrive instead; that goes back (its own entry). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "-n/--notebook/--notebook-id or a positional notebook, --json, --limit. Beyond Graph's 5,000-item limit the TypeScript lists the notebook's folder in OneDrive instead; that goes back (its own entry). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "sections get <ref>"
@@ -453,7 +468,7 @@ status = "verified"
 ts = "src/index.ts:275; src/graph.ts:229 getSection"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/auth.rs; rs/src/main.rs"
 proof = "rs/parity-graph.json the cases that run `sections get` that are not marked handback for the system (8 on Linux and macOS, 8 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "The section as pretty JSON. Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "The section as pretty JSON. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "section-groups list / ls [ref]"
@@ -461,7 +476,7 @@ status = "verified"
 ts = "src/index.ts:322; src/graph.ts:246 listSectionGroups"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/auth.rs; rs/src/main.rs"
 proof = "rs/parity-graph.json the cases that run `section-groups list` or `section-groups ls` that are not marked handback for the system (4 on Linux and macOS, 4 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "-n/--notebook/--notebook-id, --json, --limit. Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "-n/--notebook/--notebook-id, --json, --limit. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "pages list / ls [ref]"
@@ -469,7 +484,7 @@ status = "verified"
 ts = "src/index.ts:347; src/graph.ts:274 listPages"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/auth.rs; rs/src/main.rs"
 proof = "rs/parity-graph.json the cases that run `pages list` or `pages ls` that are not marked handback for the system (4 on Linux and macOS, 4 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "-s/--section/--section-id, --json, --limit. Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "-s/--section/--section-id, --json, --limit. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "pages get <ref>"
@@ -477,12 +492,12 @@ status = "verified"
 ts = "src/index.ts:362; src/graph.ts:285 getPage"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/auth.rs; rs/src/main.rs"
 proof = "rs/parity-graph.json the cases that run `pages get` that are not marked handback for the system (10 on Linux and macOS, 10 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "The page's metadata as pretty JSON (not its content). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "The page's metadata as pretty JSON (not its content). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "auth list / ls"
 status = "verified"
-ts = "src/index.ts:1091; src/auth.ts:123 listAccounts"
+ts = "src/index.ts:1091; src/auth.ts:125 listAccounts"
 rs = "rs/src/auth.rs; rs/src/commands.rs"
 proof = "rs/parity-graph.json the cases that run `auth list` or `auth ls` that are not marked handback for the system (6 on Linux and macOS, 6 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
 note = "The accounts in ~/.onenote-cli/msal-cache.json as MSAL's getAllAccounts gives them: one for each tenant profile, with the tenant and name its ID token gives. No token and no network needed, so this is native also when the token has expired. Handed back: a cache MSAL would migrate or rewrite (accounts without tenant profiles, an ID token that is not a JWT, keys that are not as MSAL writes them, anything not ASCII where MSAL lower-cases), no config.json (the TypeScript writes one), another authority in it."
@@ -490,7 +505,7 @@ note = "The accounts in ~/.onenote-cli/msal-cache.json as MSAL's getAllAccounts 
 [[feature]]
 name = "auth whoami"
 status = "verified"
-ts = "src/index.ts:1106; src/auth.ts:348 whoami"
+ts = "src/index.ts:1106; src/auth.ts:351 whoami"
 rs = "rs/src/auth.rs; rs/src/commands.rs"
 proof = "rs/parity-graph.json the cases that run `auth whoami` that are not marked handback for the system (13 on Linux and macOS, 12 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
 note = "As `auth list`: one account, two in either order, no ID token, no name, an expired token (still native: no token is needed), an empty cache and one that is not JSON (`Not logged in.`), the placeholder client id (handed back on Windows)."
@@ -498,10 +513,18 @@ note = "As `auth list`: one account, two in either order, no ID token, no name, 
 # ─────────────── Situations a ported command hands back ───────────────
 
 [[feature]]
-name = "Graph commands: a token MSAL would refresh or ask for"
+name = "signing in: refreshing an expired access token, and the device code after a refusal"
+status = "verified"
+ts = "src/auth.ts:281 getAccessToken; src/auth.ts:137 deviceCodeFlow"
+rs = "rs/src/login.rs; rs/src/auth.rs store, held; rs/src/persist.rs"
+proof = "rs/parity-graph.json the `sign-in: …` cases that are not marked handback (66 of 78): TypeScript against the binary, both behind the stand-in for Graph and for the sign-in service (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in, comparing the requests with every field and the token cache byte for byte (times that depend on the run normalised), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/refresh.mjs, 30 tests (23 on Windows), for what the TypeScript does not do or what takes several commands. rs/parity/proof.sh runs them in the parity job on linux-x64, darwin-arm64 and win32-x64"
+note = "Since PR #14. When the access token is missing or good for less than five more minutes (MSAL's margin), the binary sends the request msal-node 2.16.3 sends, merges the answer into msal-cache.json as MSAL does and goes on; after a refusal it shows a device code and asks until it is used. Everything that can hand back is settled before the request, and nothing is handed back until the new refresh token is in the file. A lock (binaries only; the TypeScript takes none), a new file with room on the disk, fsync and rename; Ctrl-C, SIGTERM and SIGHUP wait between answer and file (not on Windows). refresh.mjs covers eight commands at once, binary and TypeScript in turn on one cache, a cache changed, damaged or removed during the refresh, a killed command, a full disk, a read-only file or directory (not as root). Different on purpose: with a full disk or a cache nobody can write it ends with an error before anything is asked, where the TypeScript trades the refresh token in and loses the new one; an answer without an access token ends the command; it waits up to 150 s for another command's refresh, and says so after 3 s; malformed answers of the service, which Microsoft does not send, keep a new refresh token that MSAL drops. A TypeScript and a binary refresh at the same instant can still overlap, as two TypeScript commands can. linux-arm64, darwin-x64 and win32-arm64 have only the install smoke lines. Never run against Microsoft's real sign-in service."
+
+[[feature]]
+name = "signing in: token caches the binary leaves to the TypeScript"
 status = "missing"
-ts = "src/auth.ts:278 getAccessToken"
-note = "The ported Graph commands use the access token MSAL cached for the first account only when it is good for more than ten more minutes (MSAL's own margin is five) and not due to be refreshed. Otherwise the TypeScript runs, and MSAL refreshes it with the refresh token or starts the device-code flow, both at login.microsoftonline.com, which no case reaches: expired, expiring, due to be refreshed, missing, two that fit, another client's, too few scopes, written in the future, another authority. 12 cases in rs/parity-graph-handback.json, run against the binary only. The common case: Microsoft's access tokens live about an hour, so the first command after an hour or more goes back (and refreshes the cache), and the ones after it are native."
+ts = "src/auth.ts:281 getAccessToken"
+note = "Handed back before anything is asked: no account, no refresh token, two access tokens that fit, a good token that is due for MSAL's background refresh (refresh_on), a client id of Microsoft's own family, another authority, an account in MSAL's format before tenant profiles, a cache with fields where the binary does not know them, FORCE_COLOR, a cache the TypeScript can write but the binary cannot replace (another owner, a second name, a read-only directory). 11 cases marked handback."
 
 [[feature]]
 name = "Graph commands: terminals and variables under which an error is not printed here"
@@ -513,7 +536,7 @@ note = "A command that fails prints yargs's help for it and `Error: …`, since 
 [[feature]]
 name = "Graph commands: proxies, CA files and .env files"
 status = "missing"
-ts = "src/auth.ts:15 autoLoadEnv; src/graph.ts:110 graphFetch"
+ts = "src/auth.ts:16 autoLoadEnv; src/graph.ts:110 graphFetch"
 note = "Any of HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, SSL_CERT_FILE or SSL_CERT_DIR, in any case, sends a ported Graph command back: bun's fetch reads them and the binary's client does not. So does a .env* file in the working directory, or .env.local/.env in the package, in which ONENOTE, PROXY, SSL, CERT, HOME, PROFILE, LANG or LC_ appears (they could set the client id, a proxy, the home directory or the language), on top of the machine states under `search: machine states that go back`. Cases for each."
 
 [[feature]]
@@ -551,7 +574,7 @@ note = "The search lower-cases the query, every line of a page it cuts an excerp
 [[feature]]
 name = "search: machine states that go back"
 status = "partial"
-ts = "src/auth.ts:15 autoLoadEnv"
+ts = "src/auth.ts:16 autoLoadEnv"
 rs = "rs/src/runtime.rs; rs/src/time.rs; rs/src/main.rs machine, loadable"
 note = "Handed back. (1) Any variable in the environment whose name begins with BUN_, NODE_, MIMALLOC_ or ICU_, whatever its value, except BUN_INSTALL: the runtime and the libraries inside it read these for themselves (NODE_DEBUG prints a warning, BUN_JSC_* and MIMALLOC_VERBOSE report on stderr, BUN_RUNTIME_TRANSPILER_CACHE_PATH leaves files behind, NODE_ENV and BUN_ENV choose the .env files, BUN_OPTIONS and NODE_OPTIONS add options), and none of it is imitated. Worth knowing: this includes NODE_EXTRA_CA_CERTS and NODE_TLS_REJECT_UNAUTHORIZED, which machines behind a company proxy often have set, and NODE_PATH; with them every search goes back although the output would be the same (compared for 50 such names by hand, not kept as cases). BUN_INSTALL, which bun's installer puts into the shell's profile, is compared and answered natively, and so is what `bun run` and `npm run` add (NODE, npm_*). 15 cases. (2) A .env* file in the current directory, or .env.local/.env in the package directory, in which the letters TZ, BUN, NODE or ICU appear anywhere, or which is not a plain file (bun and src/auth.ts load those files, and TZ changes the printed time; files without those letters are ignored, ONENOTE_CLIENT_ID and the like included). 10 cases. (3) A bunfig.toml in the directory, the home directory or XDG_CONFIG_HOME. 4 cases. (4) No HOME (no case: the runner always sets one). (5) A TZ that is a rule, a path, lower-case or empty (the runtime reads those its own way). 14 cases. (6) A zone and time for which the two time zone databases differ: see the entry on the time of the last sync; this one is the common case in Western Canada, Cuba and Morocco. 25 cases. (7) An index last written in the last millisecond of a second: the runtime turns the file's time into milliseconds in floating point and bun 1.4.0 shows the next second from 122 ns before it; Rust leaves the whole last millisecond to it, one index in a thousand. 3 cases. (8) A package directory with `?` or a backslash in its path, or reached through a link from one: bun cannot load a program from there and the TypeScript ends with `Module not found`. 4 cases, which cannot be marked (the --handback check gives every case a stand-in directory). For the system's own time zone see its entry. On Windows the names of variables are the same in any case, so there `node_debug` is NODE_DEBUG (a case). ONENOTE_CACHE_DIR is not read by Rust at all: with an index that has pages the TypeScript never looks at the cache directory either (a case)."
 
@@ -569,7 +592,7 @@ status = "verified"
 ts = "src/index.ts:227; src/graph.ts:192"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs"
 proof = "rs/parity-graph.json the cases named `notebooks create` that are not marked handback for the system (34 on Linux and macOS, 33 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "The answers to a change are tried with this command: 400, 403, 409, 429 (once and six times), 500, 503, a dropped connection, half an answer, no body, not JSON in ten ways, redirects. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "The answers to a change are tried with this command: 400, 403, 409, 429 (once and six times), 500, 503, a dropped connection, half an answer, no body, not JSON in ten ways, redirects. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "notebooks rename <ref> <name>"
@@ -577,7 +600,7 @@ status = "verified"
 ts = "src/index.ts:237; src/graph.ts:352"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs"
 proof = "rs/parity-graph.json the cases named `notebooks rename` that are not marked handback for the system (6 on Linux and macOS, 6 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "On SharePoint the notebook's folder is renamed through its drive item; an ID goes to the OneNote API. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "On SharePoint the notebook's folder is renamed through its drive item; an ID goes to the OneNote API. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "sections create"
@@ -585,7 +608,7 @@ status = "verified"
 ts = "src/index.ts:283; src/graph.ts:235"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs"
 proof = "rs/parity-graph.json the cases named `sections create` that are not marked handback for the system (3 on Linux and macOS, 3 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "-n/--notebook, --name. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "-n/--notebook, --name. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "sections rename <ref> <name>"
@@ -593,7 +616,7 @@ status = "verified"
 ts = "src/index.ts:299; src/graph.ts:340"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs"
 proof = "rs/parity-graph.json the cases named `sections rename` that are not marked handback for the system (2 on Linux and macOS, 2 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "By path and by ID. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "By path and by ID. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "pages content <ref> (deprecated)"
@@ -601,7 +624,7 @@ status = "verified"
 ts = "src/index.ts:370; src/graph.ts:291"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs"
 proof = "rs/parity-graph.json the cases named `pages content` that are not marked handback for the system (5 on Linux and macOS, 5 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "The page's HTML, with the deprecation line on stderr. Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "The page's HTML, with the deprecation line on stderr. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "pages create"
@@ -609,7 +632,7 @@ status = "verified"
 ts = "src/index.ts:380; src/graph.ts:426"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs; rs/src/markdown.rs"
 proof = "rs/parity-graph.json the cases named `pages create` that are not marked handback for the system (12 on Linux and macOS, 12 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "-s, -t, -b/--body, --md. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "-s, -t, -b/--body, --md. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "pages delete <ref> / rm <ref> / delete <ref>"
@@ -617,7 +640,7 @@ status = "verified"
 ts = "src/index.ts:399; src/index.ts:519; src/graph.ts:447"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs; rs/src/read.rs"
 proof = "rs/parity-graph.json the cases named `rm`, `delete` or `pages delete` that are not marked handback for the system (11 on Linux and macOS, 11 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "Dry run without --sha. Known difference: when the DELETE gets no answer on a connection that was used before, bun's fetch sends it a second time by itself and the binary does not; output and exit code are the same, and that one case compares the requests as a set and says so in its name. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "Dry run without --sha. Known difference: when the DELETE gets no answer on a connection that was used before, bun's fetch sends it a second time by itself and the binary does not; output and exit code are the same, and that one case compares the requests as a set and says so in its name. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "pages rename <ref> <title>"
@@ -625,7 +648,7 @@ status = "verified"
 ts = "src/index.ts:417; src/graph.ts:322"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs"
 proof = "rs/parity-graph.json the cases named `pages rename` that are not marked handback for the system (2 on Linux and macOS, 2 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "By path and by address. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "By path and by address. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "pages append <ref>"
@@ -633,7 +656,7 @@ status = "verified"
 ts = "src/index.ts:432; src/graph.ts:331"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs; rs/src/markdown.rs"
 proof = "rs/parity-graph.json the cases named `pages append` that are not marked handback for the system (8 on Linux and macOS, 8 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "-c, --md. A `-c` text that starts with a dash is yargs's to read, and goes back. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "-c, --md. A `-c` text that starts with a dash is yargs's to read, and goes back. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "pages update <ref>"
@@ -641,14 +664,14 @@ status = "verified"
 ts = "src/index.ts:448; src/graph.ts:310"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs; rs/src/read.rs; rs/src/markdown.rs"
 proof = "rs/parity-graph.json the cases named `pages update` that are not marked handback for the system (6 on Linux and macOS, 6 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "--target, --action, --position, --content, --md, --sha, with the checks yargs runs on them (the `usage:` cases). The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "--target, --action, --position, --content, --md, --sha, with the checks yargs runs on them (the `usage:` cases). The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "cp <src> <dst>"
 status = "partial"
 ts = "src/index.ts:539; src/graph.ts:384 copySectionToNotebook; src/graph.ts:407 waitForOperation"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs"
-note = "Proven by the 14 cases named `cp` of rs/parity-graph.json, on all three systems: the copy, its state asked for every two seconds, a failed copy, a question for the state that is dropped (sent once more on a connection used before, as bun's fetch does), cut off or redirected. Different on purpose, and the owner's to bless: when Graph names a host other than its own in Operation-Location, the TypeScript asks there with the token; the binary does not, says that the copy was started, and exits 1. Not compared: the five-minute limit. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "Proven by the 14 cases named `cp` of rs/parity-graph.json, on all three systems: the copy, its state asked for every two seconds, a failed copy, a question for the state that is dropped (sent once more on a connection used before, as bun's fetch does), cut off or redirected. Different on purpose, and the owner's to bless: when Graph names a host other than its own in Operation-Location, the TypeScript asks there with the token; the binary does not, says that the copy was started, and exits 1. Not compared: the five-minute limit. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "rename <ref> <name>"
@@ -656,7 +679,7 @@ status = "verified"
 ts = "src/index.ts:566"
 rs = "rs/src/commands.rs; rs/src/refs.rs; rs/src/graph.rs; rs/src/args.rs"
 proof = "rs/parity-graph.json the cases named `rename` that are not marked handback for the system (6 on Linux and macOS, 6 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "Notebook, section or page by the depth of the path; an ID or an address is refused. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "Notebook, section or page by the depth of the path; an ID or an address is refused. The change is sent once; nothing is handed back after it (see `Microsoft Graph requests`). Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "open <ref>"
@@ -670,14 +693,14 @@ status = "verified"
 ts = "src/index.ts:644; src/graph.ts:991 readOneNoteUrl"
 rs = "rs/src/read.rs; rs/src/render.rs; rs/src/commands.rs; rs/src/refs.rs"
 proof = "rs/parity-graph.json the cases named `read` or `read --html` that are not marked handback for the system (33 on Linux and macOS, 24 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "--html; prints the content sha on stderr. A page, the pages of a section or the sections of a notebook, by path, ID or address, and a media file by its address. On Windows a page with media, and one with a link to another page once there is a search index, go back; so does, everywhere, a link that cannot be decoded and a page with `İ` in it. Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "--html; prints the content sha on stderr. A page, the pages of a section or the sections of a notebook, by path, ID or address, and a media file by its address. On Windows a page with media, and one with a link to another page once there is a search index, go back; so does, everywhere, a link that cannot be decoded and a page with `İ` in it. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "export <ref> <output>"
 status = "partial"
 ts = "src/index.ts:674; src/export.ts:308 exportRef"
 rs = "rs/src/export.rs; rs/src/render.rs; rs/src/paths.rs"
-note = "Page, section, section group or notebook to Markdown or HTML with media; --assets-dir, --format, the [date] token, the walk through OneDrive when a library is over Graph's 5,000-item limit. Rust exports a page and a section on Linux and macOS: 14 cases named `export` of rs/parity-graph.json, which compare the files written too (and the requests as a set, as media are downloaded side by side). Handed back: a notebook, a section group, a section in which a page fails, and everything on Windows. Different: the progress lines come at the end, not as they happen; whether to accept that is the owner's decision. Handed back as for every Graph command: a token MSAL would refresh or ask for, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+note = "Page, section, section group or notebook to Markdown or HTML with media; --assets-dir, --format, the [date] token, the walk through OneDrive when a library is over Graph's 5,000-item limit. Rust exports a page and a section on Linux and macOS: 14 cases named `export` of rs/parity-graph.json, which compare the files written too (and the requests as a set, as media are downloaded side by side). Handed back: a notebook, a section group, a section in which a page fails, and everything on Windows. Different: the progress lines come at the end, not as they happen; whether to accept that is the owner's decision. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "sync"
@@ -706,14 +729,16 @@ note = "Signs in if needed. No case runs it."
 [[feature]]
 name = "auth login"
 status = "missing"
-ts = "src/index.ts:1061; src/auth.ts:249 login; src/auth.ts:177 interactiveFlow"
+ts = "src/index.ts:1061; src/auth.ts:251 login; src/auth.ts:179 interactiveFlow"
 note = "Browser sign-in with a local server, or a pasted redirect URL. No case runs it."
 
 [[feature]]
 name = "auth logout [email] / --all"
-status = "missing"
-ts = "src/index.ts:1076; src/auth.ts:304 logout; src/auth.ts:338 logoutAll"
-note = "No case runs it."
+status = "verified"
+ts = "src/index.ts:1076; src/auth.ts:307 logout; src/auth.ts:341 logoutAll"
+rs = "rs/src/commands.rs logout; rs/src/auth.rs remove; rs/src/persist.rs discard"
+proof = "rs/parity-graph.json the `auth logout: …` cases that are not marked handback (19 of 21 on Linux and macOS, 18 on Windows): TypeScript against the binary, both behind the stand-in for Graph and for the sign-in service (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in, comparing the requests with every field and the token cache byte for byte (times that depend on the run normalised), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/refresh.mjs for a sign-out during a refresh and for what a killed command left. rs/parity/proof.sh runs them in the parity job on linux-x64, darwin-arm64 and win32-x64"
+note = "Since PR #14. With an address it writes the cache as a refresh does, under the same lock; if that is not free in 5 s, or the cache cannot be replaced, it goes back, and with a full disk or a read-only cache it ends with an error. --all does not wait: it removes the cache and a new file a killed command may have left beside it. Handed back: an address that is not ASCII, a cache that is not JSON (not for --all), the placeholder client id on Windows."
 
 [[feature]]
 name = "upgrade [--check] [--to <version>], and the update notice"
@@ -727,9 +752,9 @@ note = "Added with rustify's updates template (level U1), not by the port. The b
 [[feature]]
 name = "credentials: ~/.onenote-cli/config.json, msal-cache.json, ONENOTE_CLIENT_ID, ONENOTE_AUTHORITY, the package's .env.local"
 status = "partial"
-ts = "src/auth.ts:15 autoLoadEnv; src/auth.ts:61 loadConfig; src/auth.ts:81 createPca; src/auth.ts:278 getAccessToken"
+ts = "src/auth.ts:16 autoLoadEnv; src/auth.ts:62 loadConfig; src/auth.ts:82 createPca; src/auth.ts:281 getAccessToken"
 rs = "rs/src/auth.rs"
-note = "Rust reads config.json (or ONENOTE_CLIENT_ID, with ONENOTE_AUTHORITY only if it is the default) and the MSAL cache as msal-node 2.16 does, for the accounts and for a cached access token, and never writes either. Proven through the Graph commands' cases (the made-up sign-in of rs/parity/auth.mjs, 17 variants). Not ported: refreshing a token, the device-code flow, login and logout, writing config.json on a first run, another authority, .env files that set any of it (each goes back; see the entries above)."
+note = "Rust reads config.json (or ONENOTE_CLIENT_ID, with ONENOTE_AUTHORITY only if it is the default) and the MSAL cache as msal-node 2.16 does, for the accounts and for a cached access token, and writes the cache after a refresh, a sign-in with a device code and `auth logout` (PR #14); never config.json. Proven through the Graph commands' cases (the made-up sign-in of rs/parity/auth.mjs). ONENOTE_LOGIN_BASE (src/login-base.ts, tests only) points both sides at a stand-in for the sign-in service: only http://127.0.0.1:<port>, and only in a parity run's home directory, so that a .env file cannot send the refresh token elsewhere. On Windows the TypeScript writes an empty `.keep` into the working directory whenever it saves the cache, and so does the binary. Not ported: `auth login`, writing config.json on a first run, another authority, .env files that set any of it (each goes back; see the entries above)."
 
 [[feature]]
 name = "Microsoft Graph requests (retries on 429, error text)"
