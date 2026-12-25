@@ -48,7 +48,7 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
   prefix: `auth setup`, `auth logout --all`, `--help` and `ls` of a path that
   is too deep were answered by the binary, and the published binary passes
   the 28 tests of `rs/parity/refresh.mjs` that can run as root.
-- **Merged, not released yet: PR #15** (`9a3ba64`, 2026-12-25). `auth login`,
+- **0.7.0: PR #15** (`9a3ba64`, 2026-12-25). `auth login`,
   `init` and `search --online` on all three systems, `open` on Linux and macOS
   (on Windows the binary finds the address and the TypeScript opens it).
   Changed in both implementations: `auth login` accepts only the redirect of

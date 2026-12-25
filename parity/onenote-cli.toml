@@ -19,7 +19,7 @@
 # changes something (`create`, `rename`, `append`, `update`, `rm`, `cp`), and
 # on Linux and macOS `export` of a page or a section. Since PR #14 (merged as
 # 4e442db, released as 0.6.0) also, on all three: refreshing the sign-in and
-# `auth logout`. Since PR #15 (merged as 9a3ba64, not released yet) also:
+# `auth logout`. Since PR #15 (merged as 9a3ba64, released as 0.7.0) also:
 # `auth login`, `init` and `search --online` on all three, and `open` on
 # Linux and macOS.
 # Everything else is handed to src/index.ts, the file the published package
