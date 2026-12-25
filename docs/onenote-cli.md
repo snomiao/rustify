@@ -2,7 +2,8 @@
 
 snomiao/onenote-cli PR #4 (the crate and the pipeline), PR #5 (the first
 ported commands), read at `6a410da` (TypeScript at `9af05e1`), and PR #11
-(the commands that read from Graph), merged as `2861ca0`.
+(the commands that read from Graph), merged as `2861ca0`, and PR #12 (help,
+`read`, `export` and the commands that change something), merged as `11e6291`.
 
 onenote-cli reads and searches OneNote notebooks through Microsoft Graph:
 about 5,700 lines of TypeScript, a yargs CLI with a local cache and a SQLite
@@ -24,12 +25,39 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
   ls Work/Meetings/Retro` was answered by the binary on each. Installed by
   hand on Linux x64 into a throwaway prefix: `ls` and `auth whoami` against
   the stand-in answered natively, from the first run on.
+- **Released: 0.5.0, 2026-12-25** (PR #12, release run 51708273824). New in
+  the binary: `--help`, `--version` and usage errors in every language yargs
+  has; `read`, `pages content`, and `export` of a page or a section (Linux and
+  macOS); `notebooks|sections|pages create`, `rename`, `pages append|update`,
+  `rm`, `cp`. npm `latest` is 0.5.0. The release run's `verify` jobs are red
+  on all six platforms for one reason: `release.yml` has its own copy of the
+  smoke lines, which still said that `--help` is handed back. Every other
+  check in them passed. PR #13 corrects the copy; the corrected lines were run
+  by hand against the published 0.5.0 on Linux x64 (bun, npm, node only, bun
+  only) and pass. The part of `verify` for machines with only one runtime did
+  not run on the other systems against npm; the same lines passed there before
+  publishing.
 - Native: `onenote search <query>` from the local index, on Linux and
-  macOS; `onenote auth setup` on every platform; and since 0.4.0 the
-  read-only Graph commands while MSAL's cached access token is good for ten
-  more minutes (`auth whoami` and `auth list` need no token). Everything
-  else is handed to `src/index.ts` before anything is printed.
-- Graph proof: a stand-in for Graph on 127.0.0.1 (`rs/parity/graph.mjs`)
+  macOS; `onenote auth setup`, help and usage errors on every platform; and
+  the Graph commands above while MSAL's cached access token is good for ten
+  more minutes (`auth whoami` and `auth list` need no token). Still
+  JavaScript: `sync`, `reindex`, `open`, `init`, `search --online`, `auth
+  login|logout`, `export` of a notebook or a section group.
+- Changes: whatever could hand a command back is settled before the first
+  POST, PATCH or DELETE; after it nothing goes back, or the change would be
+  made twice. The stand-in writes down every request and the cases compare the
+  list. 411 Graph cases (374 answered by the binary on Linux and macOS, 348 on
+  Windows), all the same on pipes and on a pseudo-terminal, in run 51705222131
+  under bun 1.5.0. Never run against the real Graph.
+- An independent review of PR #12 (about 850 commands side by side) found one
+  medium and five low differences. Fixed with cases: `cp` gave up when a
+  question for the state was dropped, though the copy was under way (bun asks
+  again by itself); offline, a first change got other words than the
+  TypeScript's (it is handed back now, as nothing was sent); redirects were
+  not followed; bun's messages for bad JSON; pages with thousands of tags never
+  closed took up to 74 s (now under half a second, the TypeScript 14 s).
+- Graph proof, as of PR #11: a stand-in for Graph on 127.0.0.1
+  (`rs/parity/graph.mjs`)
   and a made-up MSAL sign-in (`rs/parity/auth.mjs`); the TypeScript is
   pointed at it by `ONENOTE_GRAPH_BASE`, which PR #11 added and which takes
   only `http://127.0.0.1:<port>`. 142 cases TypeScript against the binary
@@ -64,9 +92,8 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
   systems). A second intermittent difference on macOS, a doubled carriage
   return in the TypeScript's own terminal output, is folded by one normalize
   rule (CR CR LF as CR LF) for the terminal run only.
-- Ledger: 62 features, 16 verified, 7 partial, 39 missing (58, 6, 3 and
-  49 before PR #11, which added four entries for what the Graph commands
-  hand back).
+- Ledger: 63 features, 31 verified, 11 partial, 21 missing (62, 16, 7 and
+  39 before PR #12).
 - One search measured by hand: 142 ms in TypeScript, 7 ms in Rust.
   `onenote notebooks list` against the stand-in, 20 runs each on a busy
   Linux x64 machine: 139 ms in TypeScript, 4.8 ms in Rust (medians); `onenote
@@ -98,25 +125,40 @@ full-text index, MSAL login and an ink terminal UI for `sync`.
   hour goes back (and the TypeScript refreshes the cache); the ones after it
   are native. Porting the refresh (a POST to login.microsoftonline.com and
   writing MSAL's cache) is what would make them native nearly always.
-- A failure on a terminal or under a non-English locale (bun colours yargs's
-  help; yargs translates it). Failures on pipes in English are native. On a
-  terminal a 429 goes back at once.
+- A failure where only one of stdout and stderr is a terminal, on a terminal
+  narrower than 80 columns, or with `FORCE_COLOR`. (Since 0.5.0 failures are
+  native on pipes and on a terminal, in every language.)
 - A proxy or CA variable (`HTTP(S)_PROXY`, `ALL_PROXY`, `SSL_CERT_FILE`,
   `SSL_CERT_DIR`), or a `.env` file that could set one, the client id, the
   home directory or the language.
-- Graph answers the binary does not reproduce: not JSON, a dropped
+- For a command that only reads, Graph answers the binary does not reproduce:
+  not JSON, a dropped
   connection, a redirect, the 5,000-item limit (the OneDrive fallback), and
   a path lookup Graph answers with 404 (the TypeScript then searches the
   files of `onenote sync`).
 - Windows: the notice for the placeholder client id; any command on a
-  console.
+  console; `export`, and `read` of a page with media.
+- `export` of a notebook, a section group, or a section in which a page fails.
 
 A command handed back after asking Graph is asked again by the TypeScript
-(GETs only). Writes, `sync`, `read`, `export`, `--md`, `auth login` and
-`auth logout` are still JavaScript.
+(GETs only).
 
 ## For the owner
 
+- **The sign-in token.** Every command with an expired token (an hour old)
+  still runs the TypeScript. Whether the binary may refresh it and write MSAL's
+  cache is the owner's decision.
+- **`cp` and a foreign address.** When Graph names a host other than its own
+  for the state of a copy, the TypeScript asks there and sends the token
+  along. The binary does not: it says that the copy was started and exits 1.
+  Bless it, or have the TypeScript do the same.
+- **`export` prints its progress at the end**, not as it happens. Accept or
+  fix.
+- `--version` prints `unknown` for a global install, as in the TypeScript;
+  fixing it would be a TypeScript change first.
+- PR #12 changed the TypeScript once: `graphAddress()` in
+  `src/graph-base.ts`, which leads whole Graph addresses to the stand-in when
+  `ONENOTE_GRAPH_BASE` is set, and does nothing without it.
 - **PR #11 changed the TypeScript once**: `src/graph-base.ts`, the
   `ONENOTE_GRAPH_BASE` seam for the stand-in (loopback only; any other value
   is ignored).
