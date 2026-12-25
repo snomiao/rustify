@@ -1,7 +1,8 @@
 # qqdocs
 
 snomiao/qqdocs PR #2 (the crate and the pipeline), PR #3 (the ported
-commands) and PR #9 (terminals, zones, projects), read at `ddb765a`.
+commands), PR #9 (terminals, zones, projects) and PR #10 (the commands that
+write, help, failures), read at `@MERGE@`.
 
 qqdocs is a CLI for Tencent Docs: about 2,300 lines of TypeScript, a yargs
 CLI that talks to one MCP endpoint over HTTPS and keeps a call counter and a
@@ -14,10 +15,13 @@ document cache under `~/.qqdocs`.
   platforms; the install test against npm passed on each. Installed by hand
   on Linux x64 with `TZ=UTC` and no terminal: `qqdocs usage` takes 14 ms and
   is answered by the binary; `--help` is handed back and works.
-- Native: every command that only reads — `tools`, `ls`, `search`, `read`,
-  `info`, `usage`, `usage calibrate`, `perm get`, `space list`, `space ls`,
-  `canvas read`, `canvas find`, `sync`, and `raw` for the tools the
-  TypeScript itself reads with.
+- **Since @VERSION@ (snomiao/qqdocs PR #10, merged as `@MERGE@`, release run
+  @RUN@) every command but `open` is native on Linux and macOS**: those that
+  create, change or delete (`rename`, `cp`, `create`, `flowchart`,
+  `canvas edit`, `perm set`, `delete`, `import`, `space create`, `mkdir`,
+  `mkdoc`, `link`, `rm`, `move`, `raw` for any tool), `--help` on every page
+  but `sync`'s, `--version`, `completion` and the commonest mistakes on the
+  command line. Windows still gets the JavaScript for every command.
 - **Since 1.28.0 (snomiao/qqdocs PR #9, merged as `ddb765a`, release run
   49054593882, 2026-12-13) on a person's own Linux or Mac too.** The install
   test against npm passed on all six platforms. Until 1.27.1 the binary answered only with no terminal, in
@@ -41,11 +45,11 @@ document cache under `~/.qqdocs`.
   the service first and prints the `ls` list at once, where the TypeScript
   prints the cached rows before it asks. The bytes and the final screen are
   the same.
-- The parity job runs on Linux x64, macOS arm64 and Windows x64. Linux x64
-  and macOS arm64, each: 1619 cases the same (931 through pipes, 664 on a
-  terminal, and the 3 cases without TZ in eight system zones); 614, 652 and
-  24 of them answered by the binary. Windows x64: 924 the same, all handed
-  back, 7 skipped. cargo test: 51, 13 and 4 (Windows 50 and 3).
+- The parity job at PR #10 (final head `f2b497a`): 1,697 cases through pipes
+  and 1,423 on a terminal. Linux x64: all the same, 1,373 and 1,407 answered
+  by the binary. macOS arm64: 1,696 and 1,422 the same (one of each skipped),
+  1,371 and 1,405 by the binary. Windows x64: 1,690 the same, all handed
+  back, 7 skipped, no terminal cases.
 - Proof: every request goes to a stand-in server on 127.0.0.1 that records
   it; the real service was never contacted.
 - After the port an independent verifier added 304 cases and fuzzed the
@@ -55,18 +59,41 @@ document cache under `~/.qqdocs`.
   zone data, and requests repeated after a hand-back. Two were made to behave
   the same, three were handed back; PR #9 replaced two of those hand-backs
   (project files, zones) by rules proven against bun.
-- Ledger: 54 features, 25 verified, 2 ported, 2 partial, 25 missing (was 51:
-  20 verified, 1 ported, 2 partial, 28 missing).
+- Ledger: 58 features, 42 verified, 2 ported, 4 partial, 10 missing (was 54:
+  25 verified, 2 ported, 2 partial, 25 missing).
 
-## Why the commands that write stay JavaScript
+## How the commands that write became native
 
 Without a `.fail()` handler, yargs answers every error a command throws with
-the command's whole help followed by bun's error report and stack trace. That
-cannot be reproduced, and a write cannot be handed back after its request was
-sent. A one-line error handler in the TypeScript would unlock them.
+the command's whole help followed by bun's report, with source lines and a
+stack trace. A write cannot be handed back once its request is out, so the
+binary has to say exactly that itself.
+
+- The texts are recorded, not composed: `rs/spoken.gen.mjs` makes each call of
+  each command fail in each way against the stand-in and writes what the
+  TypeScript says into a table (165 help pages, 259 failures, five languages,
+  plain and coloured). The parity job records them again and compares.
+- The binary uses the table only where `src/index.ts` is the very file it was
+  taken from and yargs is the version compared (18.2.1). Otherwise the command
+  goes to the JavaScript before anything is sent.
+- Everything that could hand back is decided before the first request that may
+  change something; a watch on the connection notes the first byte that
+  leaves, and from then on nothing goes back, not even a panic.
+- bun words a failed connection differently from version to version (1.3.12,
+  1.4.0, 1.4.3 and 1.5.0 each changed something), so the binary asks
+  `bun --version` when a connection has failed, and only then.
 
 ## For the owner
 
+- package.json allows yargs `^18.0.0` and there is no lockfile: a new yargs
+  sends help and every command that writes back to the JavaScript, and fails
+  the parity job, until it has been compared. Pinning 18.2.1 would avoid it.
+- One deliberate difference to bless: where the outcome of a change cannot be
+  reported in the TypeScript's words (a connection refused after the first
+  request, a broken TLS connection, an address of an unusual form), the binary
+  says so in its own, asks the user to look at the document, and exits 1.
+- `flowchart --perm <unknown word>` fails only after the chart has been
+  created, in the TypeScript and so in the binary.
 - `QQDOCS_PARITY_MCP_URL` is compiled into the release binary so that the
   parity cases run against the binary that ships. It accepts only
   `http://127.0.0.1:<port>/…`; when set, native commands send the real token

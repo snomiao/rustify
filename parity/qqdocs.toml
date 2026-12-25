@@ -5,11 +5,11 @@
 # worktree>`). The TypeScript was read in full at ea064c4 and is untouched:
 # bin/qqdocs.ts, src/index.ts, src/env.ts, src/config.ts.
 #
-# How the two fit together. The Rust binary is meant to be the installed
-# command. It answers the commands that only read (and `usage`), in the plain
-# spellings of their arguments; every other invocation goes to bin/qqdocs.ts,
-# which bun runs as before. Status here is what the binary does on its own,
-# so what goes back is `missing`.
+# How the two fit together. The Rust binary is the installed command. On
+# Linux and macOS it answers every command but `open`, in the plain spellings
+# of their arguments; every other invocation goes to bin/qqdocs.ts, which bun
+# runs as before. Status here is what the binary does on its own, so what
+# goes back is `missing`.
 #
 # The hand-back is rs/src/js_fallback.rs, rustify's helper v6 since ebeebe3
 # (templates/rust/js_fallback.rs at rustify d9f603c, with QQDOCS_PACKAGE_ROOT
@@ -65,7 +65,7 @@
 # A terminal no longer matters: the binary prints the links, colours and
 # the redrawn `ls` list the TypeScript prints there. So: a person's own
 # Linux or Mac, in their own zone, in or out of a project, gets the binary
-# for the commands that read. Windows gets the JavaScript for every
+# for everything but `open`. Windows gets the JavaScript for every
 # command. Each situation that still goes back has its own entry below.
 #
 # Per system. Linux x64 and macOS arm64: native as above, and proven there by
@@ -75,20 +75,41 @@
 # there. Windows x64 and arm64: every invocation is handed back; the parity
 # job on win32-x64 shows that it is (see "the ported commands on Windows").
 #
-# What stays in the JavaScript, and why. Every command that creates, changes
-# or deletes something. The TypeScript reports a failed call through yargs:
-# the command's help, then the error as bun prints it, with a source excerpt
-# and a stack trace of the installed files. That text cannot be reproduced,
-# and after a write the invocation can no longer be handed back (the
-# JavaScript would write a second time). For a command that reads, handing
-# back is safe: nothing has been printed, counted or stored, and the
-# JavaScript asks the service again (see "errors" for what that costs).
+# What stays in the JavaScript, and why. `open`, `sync --help`, most mistakes
+# on the command line, errors found on this machine (no token, no such file),
+# and the failure of a command that only reads: it is handed back, nothing
+# having been printed, counted or stored, and the JavaScript asks the service
+# again (see "errors" for what that costs). Until 1.28.0 also every command
+# that creates, changes or deletes something, as the TypeScript's report of a
+# failed call (yargs's help, then bun's error with source lines and a stack)
+# was thought not to be reproducible, and a write cannot be handed back once
+# it is out. PR #10 records those reports from the TypeScript instead
+# (rs/spoken.gen.mjs) and checks the recording in CI.
 #
 # Proofs. The parity job runs them on linux-x64, darwin-arm64 and win32-x64
 # (parity-platforms), through rs/parity/proof.mjs, against the binary built
 # for each.
+# At PR #10 (merged as @MERGE@; release run @RUN@ for @VERSION@,
+# 2026-12-25, bun 1.5.0 in CI), as they are now:
+# - rs/parity.json: 1697 cases. Linux: all the same, 1373 answered by the
+#   binary, 324 handed back. macOS: 1696 the same, 1371 and 325, 1 skipped.
+#   Windows: 1690 the same, all handed back, 7 skipped.
+# - rs/parity-tty.json: 1423 cases on a terminal. Linux: all the same, 1407
+#   answered by the binary, 16 handed back. macOS: 1422 the same, 1405 and 17,
+#   1 skipped. Not run on Windows.
+# - rs/spoken.gen.mjs --check (new, Linux and macOS): 165 help pages and 259
+#   failure reports are what the TypeScript says on that machine.
+# - cargo test: 66 unit tests, rs/tests/changes.rs (4, new), handback.rs (13)
+#   and updates.rs (4) on Linux.
+# - The cases without TZ in eight zones of the runner, as below.
+# - An independent review ran more than 2,000 cases of its own and found six
+#   small differences (the words of older buns, a progress that is not a
+#   number, odd upload addresses, redirects, silence, malformed answers); all
+#   were reproduced and repaired before the merge, and 114 hand-made answers
+#   run against bun 1.4.5 then differed only as the entry "a change whose
+#   outcome cannot be reported" says.
 # At PR #9 (merged as ddb765a; release run 49054593882 for 1.28.0,
-# 2026-12-13, bun 1.4.5), as they are now:
+# 2026-12-13, bun 1.4.5):
 # - rs/parity.json: 931 cases. Linux and macOS: all the same; 614 answered
 #   by the binary, 317 handed back. Windows: 924 the
 #   same, all 924 handed back, 7 skipped (5 that need a symbolic link, and
@@ -259,7 +280,7 @@
 #   usage.json (see "errors").
 # - The first call ever does not wait two seconds (see "the call counter").
 
-reconciled = "ddb765a"
+reconciled = "@MERGE@"
 
 # ───────────────────────────── Commands ─────────────────────────────
 
@@ -281,9 +302,11 @@ note = "Taken by name for the twelve tools the TypeScript itself reads with: get
 
 [[feature]]
 name = "raw <tool>, for every other tool"
-status = "missing"
+status = "verified"
 ts = "src/index.ts:1119 cmdRaw"
-note = "Goes back at once (5 cases). A failed call is handed to the JavaScript, which calls again; that must not happen to a tool that creates or deletes, and Rust cannot know what a tool it has never heard of does. A new reading tool has to be added to the list in rs/src/commands/raw.rs."
+rs = "rs/src/commands/raw.rs change"
+proof = "rs/parity.json the `raw:` cases (45 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10. Any tool the TypeScript does not read with counts as one that may change something: its request is never handed back once it is out (see `a request that changes something`)."
 
 [[feature]]
 name = "ls / list [folder], in a pipe or a file"
@@ -319,27 +342,33 @@ note = "The info and the content call go out at the same time, as in the TypeScr
 
 [[feature]]
 name = "rename / mv <ref> <title>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:81; src/index.ts:838 cmdDocsRename"
-note = "Changes the document. Handed back (2 cases, and rs/tests/handback.rs)."
+rs = "rs/src/commands/documents.rs rename"
+proof = "rs/parity.json the `rename:` cases (77 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10. By id, address or title (searched for first). Every way the service can answer a call is among the cases, also redirects and closed connections."
 
 [[feature]]
 name = "open <ref>"
 status = "missing"
 ts = "bin/qqdocs.ts:85; src/index.ts:860 cmdDocsOpen; src/index.ts:1612 openUrlInBrowser"
-note = "Starts the default browser. Handed back; no parity case runs it. That it reaches the JavaScript with its arguments is checked by rs/tests/handback.rs and by a unit test of rs/src/commands/mod.rs."
+note = "Starts the default browser. The one command that is not ported. Handed back; no parity case runs it. That it reaches the JavaScript with its arguments is checked by rs/tests/handback.rs and by a unit test of rs/src/commands/mod.rs."
 
 [[feature]]
 name = "cp / copy <ref> [--title]"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:88; src/index.ts:848 cmdDocsCopy"
-note = "Creates a document. Handed back (2 cases)."
+rs = "rs/src/commands/documents.rs copy"
+proof = "rs/parity.json the `cp:` cases (31 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10. --title renames the copy with a second call."
 
 [[feature]]
 name = "delete / rm <ref> (confirm code, then --confirm)"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:92; src/index.ts:870 cmdDocsDelete; src/index.ts:314 createDeleteConfirmCode"
-note = "Handed back (2 cases), the first step too, although it only reads: the two steps share the document cache and belong together."
+rs = "rs/src/commands/documents.rs delete_check, confirm_code, delete"
+proof = "rs/parity.json the `delete:` cases (31 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10. The first step reads the document (or the cache) and shows the code; --confirm deletes, once the code fits what the document says now. On macOS the first step goes back for a document of 1,000 characters or more, as the size is grouped by the Mac's language: the document is then read twice and nothing is deleted."
 
 [[feature]]
 name = "info <ref>"
@@ -351,9 +380,11 @@ note = "With --json. An answer that is not an object goes back unless --json pri
 
 [[feature]]
 name = "import / upload <path>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:100; src/index.ts:997 cmdDocsImport; src/index.ts:422 importLocalFile; src/index.ts:1489 uploadImportBytes"
-note = "Creates a document; uploads the file to an address the service names. Handed back (2 cases)."
+rs = "rs/src/commands/import.rs"
+proof = "rs/parity.json the `import:` cases (79 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10. Markdown and MDX in one call; the other kinds announced, uploaded with a PUT, and asked after until done (--poll, --timeout). The upload address is corrected as fetch corrects it (rs/src/url.rs; 200,000 made-up addresses compared with bun 1.4.5 by hand, none written differently); one with a name and password or an unusual host is refused in the binary's own words, exit 1, after the first call. Where --timeout is tested the requests are compared without their number, which depends on timing. Uploads above 3 MB were not tried."
 
 [[feature]]
 name = "perm get <ref>"
@@ -364,9 +395,11 @@ proof = "rs/parity.json the `perm get:` and `x perm get:` cases (25 run by Rust)
 
 [[feature]]
 name = "perm set <ref> <policy>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:120; src/index.ts:1086 cmdDocsSetPermission"
-note = "Changes the document. Handed back (1 case)."
+rs = "rs/src/commands/documents.rs set_permission; rs/src/commands/change.rs policy"
+proof = "rs/parity.json the `perm set:` cases (41 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10."
 
 [[feature]]
 name = "space list"
@@ -378,9 +411,11 @@ note = "-p/--page, --scope, --order, --asc."
 
 [[feature]]
 name = "space create <title>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:137; src/index.ts:1146 cmdSpaceCreate"
-note = "Creates a space. Handed back (1 case)."
+rs = "rs/src/commands/nodes.rs create"
+proof = "rs/parity.json the `space create:` cases (63 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10. Every way the service can answer a call that is not tried again."
 
 [[feature]]
 name = "space ls <space>"
@@ -392,33 +427,43 @@ note = "--parent, -p/--page."
 
 [[feature]]
 name = "space mkdir <space> <title>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:146; src/index.ts:1167 cmdSpaceMkdir"
-note = "Creates a node. Handed back (1 case)."
+rs = "rs/src/commands/nodes.rs node"
+proof = "rs/parity.json the `space mkdir` cases (28 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10. --parent, --before."
 
 [[feature]]
 name = "space mkdoc <space> <title>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:152; src/index.ts:1176 cmdSpaceMkdoc"
-note = "Creates a node. Handed back (1 case)."
+rs = "rs/src/commands/nodes.rs node"
+proof = "rs/parity.json the `space mkdoc` cases (27 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10. --type, --parent, --before."
 
 [[feature]]
 name = "space link <space> <title> <url>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:163; src/index.ts:1189 cmdSpaceLink"
-note = "Creates a node. Handed back (1 case)."
+rs = "rs/src/commands/nodes.rs node"
+proof = "rs/parity.json the `space link` cases (20 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10."
 
 [[feature]]
 name = "space rm <space> <node>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:175; src/index.ts:1203 cmdSpaceRm"
-note = "Deletes a node. Handed back (1 case)."
+rs = "rs/src/commands/nodes.rs remove"
+proof = "rs/parity.json the `space rm:` cases (21 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10."
 
 [[feature]]
 name = "space move <ref> <space>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:180; src/index.ts:1217 cmdSpaceMove"
-note = "Moves a document. Handed back (1 case)."
+rs = "rs/src/commands/nodes.rs move_file"
+proof = "rs/parity.json the `space move:` cases (21 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10."
 
 [[feature]]
 name = "canvas read <ref>"
@@ -437,15 +482,19 @@ proof = "rs/parity.json the `canvas find:` and `x canvas find:` cases (7 run by 
 
 [[feature]]
 name = "canvas edit <ref> <action>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:198; src/index.ts:1259 cmdCanvasEdit; src/index.ts:614 editCanvas"
-note = "Changes the document. Handed back (1 case)."
+rs = "rs/src/commands/documents.rs edit"
+proof = "rs/parity.json the `canvas edit:` cases (31 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10."
 
 [[feature]]
 name = "flowchart <title>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:205; src/index.ts:980 cmdFlowchart"
-note = "Creates a document. Handed back (2 cases)."
+rs = "rs/src/commands/documents.rs flowchart"
+proof = "rs/parity.json the `flowchart:` cases (30 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10. `--perm` with a word that is no policy fails only after the chart has been created, as in the TypeScript."
 
 [[feature]]
 name = "sync"
@@ -473,16 +522,33 @@ note = "--today, --month, --tier, as whole numbers written plainly."
 
 [[feature]]
 name = "create <title>"
-status = "missing"
+status = "verified"
 ts = "bin/qqdocs.ts:225; src/index.ts:950 cmdDocsCreate; src/index.ts:327 createDoc"
-note = "Creates a document. Handed back (1 case)."
+rs = "rs/src/commands/documents.rs create; rs/src/commands/change.rs policy_lines"
+proof = "rs/parity.json the `create` cases (69 run by Rust), and rs/parity-tty.json the same on a terminal"
+note = "Since PR #10. --type, --content, --format, --perm; the policy lines after it."
 
 [[feature]]
-name = "--help, --version, completion, usage errors, and the word `help`"
-status = "missing"
+name = "--help, --version, completion"
+status = "verified"
 ts = "bin/qqdocs.ts:240 demandCommand, completion, strict, help, showHelpOnFail"
-rs = "rs/src/args.rs; rs/src/commands/mod.rs parse"
-note = "yargs's, and they stay there: its text follows the user's locale and the terminal's width. Rust takes a command line only in the plain spellings (rs/src/args.rs: `--name value`, `--name=value`, `-n value`, bare flags, each once, numbers as plain digits) and hands back the rest: unknown or repeated options, `-n5`, `--no-json`, `--json=true`, values starting with a dash or a quote, empty arguments, options before the command or between a command and its subcommand. --version is handed back on purpose: yargs reads it from package.json (and prints `unknown` when installed with bun). yargs also prints a command's help when the last word that is not an option or an option's value is `help` (`qqdocs search help`, `qqdocs ls -d help`); which word that is depends on what yargs knows about the options at each of its passes, so Rust hands back every command line that has the word `help` as an argument anywhere (24 `help:` cases, 20 of them handed back; `Help`, `helpdesk` and `--parent=help` are ordinary). Before the verification the binary ran `search help` as a search. 91 cases are handed back as yargs's, these 20 among them."
+rs = "rs/src/commands/pages.rs; rs/src/spoken.rs; rs/src/spoken_table.rs"
+proof = "rs/parity.json the `speech:` cases (44 run by Rust), and rs/spoken.gen.mjs --check in the parity job, which records every page from the TypeScript again and compares it with the table (Linux and macOS)"
+note = "Since PR #10. Every page but that of `sync` (there yargs runs the command as well), with --help and -h, in the languages en, zh_CN, zh_TW, ja and ko (and those without a file, which are English), at 80 columns or more. The pages are recorded from the TypeScript, not composed. They are used only where src/index.ts is the very file they were taken from and yargs is 18.2.1 (18.0.0 to 18.2.0 print one page differently); package.json allows ^18.0.0, so a new yargs sends help and every command that writes back until it has been compared."
+
+[[feature]]
+name = "help and writes in another language, on a narrow terminal, with colour variables or another yargs"
+status = "missing"
+ts = "bin/qqdocs.ts:240"
+rs = "rs/src/spoken.rs Voice::find"
+note = "Goes back, before anything is sent: a language yargs has a file for and the table has not (de, fr, …), a terminal under 80 columns, FORCE_COLOR, NO_COLOR or no TERM on a terminal, any YARGS_* variable, a yargs other than 18.2.1. The commands that write need the same texts for their failure reports, so they go back too; the commands that read do not."
+
+[[feature]]
+name = "mistakes on the command line, and the word `help`"
+status = "partial"
+ts = "bin/qqdocs.ts:240 demandCommand, strict, showHelpOnFail"
+rs = "rs/src/commands/pages.rs; rs/src/args.rs; rs/src/commands/mod.rs parse"
+note = "Since PR #10 the binary answers the commonest: no command, a word too few, a plain word too many, an unknown command (`speech:` cases). It takes a command line only in the plain spellings (rs/src/args.rs: `--name value`, `--name=value`, `-n value`, bare flags, each once, numbers as plain digits) and hands back the rest: unknown or repeated options, `-n5`, `--no-json`, `--json=true`, bad values, values starting with a dash or a quote, empty arguments, options before the command or between a command and its subcommand. yargs also prints a command's help when the last word that is not an option or an option's value is `help` (`qqdocs search help`); which word that is depends on what yargs knows at each of its passes, so every command line with the word `help` as an argument goes back (20 cases)."
 
 # ───────────────────────── Shared behaviour ─────────────────────────
 
@@ -492,21 +558,36 @@ status = "verified"
 ts = "src/index.ts:98 mcpRequest; src/index.ts:127 mcpCall; src/index.ts:144 mcpListTools"
 rs = "rs/src/mcp.rs"
 proof = "rs/parity.json: the request log compared in every case, and the `service:` cases the binary answers (5)"
-note = "Method, address, Content-Type, Authorization and body are compared and equal. Not the same, and not compared: User-Agent, Accept-Encoding, Connection (see the top of this file). The client is ureq with rustls and Mozilla's roots, as bun brings its own roots; no proxy, no redirects. Never run against the real service."
+note = "Method, address, Content-Type, Authorization and body are compared and equal. Not the same, and not compared: User-Agent, Accept-Encoding, Connection (see the top of this file). The client is ureq with rustls and Mozilla's roots, as bun brings its own roots; no proxy; redirects are followed for the commands that change something (since PR #10), and hand a command that reads back. Never run against the real service."
 
 [[feature]]
-name = "errors from the service, and trying again with a back-off"
+name = "errors from the service in commands that read, and trying again with a back-off"
 status = "partial"
 ts = "src/index.ts:65 fetchWithRetry; src/index.ts:111; src/index.ts:1625 computeRetryDelayMs; src/index.ts:1637 parseRetryAfterMs"
 rs = "rs/src/mcp.rs fetch, request, retry_delay"
-note = "Reproduced only where the TypeScript catches the error and goes on: the dates of `ls --dates` and the title of `read` (35 cases the binary answers). There a JSON-RPC error, a status that is not 2xx, an answer that is not a JSON object and a result without content are the failure they are in the TypeScript (with the call counted or not as there), and 408, 425, 429, 500, 502, 503 and 504 are asked again up to four times, after the seconds Retry-After names or half a second doubled each time plus up to a quarter at random. Everywhere else the error ends the command and the TypeScript reports it in bun's words: Rust makes one attempt and hands the invocation back, and the JavaScript starts over (18 `service:` cases, and one or more per command). What that costs: the JavaScript repeats every call the binary had already made, so the service sees those twice plus the binary's one failed attempt, and only the JavaScript's calls are counted in usage.json. For a command of one call that is one request more; for `read` by title or `canvas read --all` it can be several calls that count against the day's quota twice. Common whenever the quota is used up or the token is wrong. Also handed back, in every place: no connection, a redirect, a Retry-After that is a date, a body that starts with a byte order mark."
+note = "For the commands that change something see the next entry. Reproduced only where the TypeScript catches the error and goes on: the dates of `ls --dates` and the title of `read` (35 cases the binary answers). There a JSON-RPC error, a status that is not 2xx, an answer that is not a JSON object and a result without content are the failure they are in the TypeScript (with the call counted or not as there), and 408, 425, 429, 500, 502, 503 and 504 are asked again up to four times, after the seconds Retry-After names or half a second doubled each time plus up to a quarter at random. Everywhere else the error ends the command and the TypeScript reports it in bun's words: Rust makes one attempt and hands the invocation back, and the JavaScript starts over (18 `service:` cases, and one or more per command). What that costs: the JavaScript repeats every call the binary had already made, so the service sees those twice plus the binary's one failed attempt, and only the JavaScript's calls are counted in usage.json. For a command of one call that is one request more; for `read` by title or `canvas read --all` it can be several calls that count against the day's quota twice. Common whenever the quota is used up or the token is wrong. Also handed back, in every place: no connection, a redirect, a Retry-After that is a date, a body that starts with a byte order mark."
+
+[[feature]]
+name = "a request that changes something: sent once, its failure reported in the TypeScript's words"
+status = "verified"
+ts = "src/index.ts:65 fetchWithRetry; src/index.ts:98 mcpRequest; src/index.ts:127 mcpCall; src/index.ts:1489 uploadImportBytes"
+rs = "rs/src/mcp.rs change, send_change, Client; rs/src/wire.rs; rs/src/commands/change.rs; rs/src/spoken.rs Voice::failure"
+proof = "rs/parity.json the `rename:` and `space create:` cases (77 and 63 run by Rust: about 60 ways to answer a call), and the shorter list for each other command that writes; rs/tests/changes.rs; rs/spoken.gen.mjs --check in the parity job"
+note = "Since PR #10. Everything that could hand back is decided before the first such request; from its first byte on neither a failure nor a panic reaches the JavaScript, and the ordered list of requests is compared in the cases. The TypeScript has no error handler, so yargs prints the help and bun the error with lines of src/index.ts and a stack: those texts are recorded from the TypeScript for each call of each command. Reproduced: every status, JSON-RPC errors, answers of any shape, redirects (301, 302, 303, 307, 308; the token stays with the host it was meant for), a closed connection, an answer that is not HTTP, a broken chunked body, and a silent server (six minutes, measured by hand with bun 1.4.5; the wait itself is no case). What bun says of a connection depends on its version: the binary asks `bun --version` when one has failed (1.3.0, 1.3.14, 1.4.0, 1.4.2, 1.4.3, 1.4.5 and 1.5.0 compared by hand; CI has the newest)."
+
+[[feature]]
+name = "a change whose outcome cannot be reported in the TypeScript's words"
+status = "partial"
+ts = "src/index.ts:98 mcpRequest"
+rs = "rs/src/spoken.rs unreported; rs/src/mcp.rs Fault::Other"
+note = "One deliberate difference, for the owner to bless: once the request is out, the binary says in its own words that it could not read what became of it, asks the user to look at the document, and exits 1, as the TypeScript does with bun's words. When: a connection refused after the first request, DNS or TLS failing then, a broken gzip body, a redirect or upload address with a name and password, another scheme or an unusual host, half a surrogate pair, a `toString` of the answer's own, status 1xx. rs/tests/changes.rs checks that nothing is sent twice (4 answers and a refused connection)."
 
 [[feature]]
 name = "answers of another shape than the TypeScript was written for"
 status = "partial"
 ts = "src/index.ts:127 mcpCall (typed as any, never checked)"
 rs = "rs/src/commands/mod.rs template, prop; rs/src/json.rs"
-note = "A null where an object is expected, a list that is not a list, a title that is an object: the TypeScript throws a TypeError in bun's words or prints JavaScript's own text for the value. Rust prints what a template literal makes of text, numbers, booleans, null and a missing field (`undefined`), and hands back everything else, after the calls it has made (see `errors` for what that costs; in some of these the TypeScript itself ends without an error). Covered per command by its `late` cases."
+note = "In the commands that read (for those that write, see `a request that changes something`): a null where an object is expected, a list that is not a list, a title that is an object: the TypeScript throws a TypeError in bun's words or prints JavaScript's own text for the value. Rust prints what a template literal makes of text, numbers, booleans, null and a missing field (`undefined`), and hands back everything else, after the calls it has made (see `errors` for what that costs; in some of these the TypeScript itself ends without an error). Covered per command by its `late` cases."
 
 [[feature]]
 name = "the token: TENCENT_DOCS_TOKEN, .env files in the current directory, ~/.qqdocs/.env.local"
@@ -619,7 +700,7 @@ name = "the second command name: qqdoc"
 status = "ported"
 ts = "bin/qqdocs.ts:8 resolveScriptName"
 rs = "rs/src/main.rs"
-note = "package.json installs bin/qqdocs.ts under both names. The TypeScript uses the name only for yargs's help text, which stays in the JavaScript, and under bun it sees its real path whichever name was typed. The binary does not look at its own name. No parity case runs it as `qqdoc`; rs/tests/handback.rs shows that the binary under both names answers the same and hands the same script back, and the install test runs `qqdoc --help` (marked as handed back everywhere) and `qqdoc usage` (marked as the binary's on Linux and macOS, handed back on Windows; since PR #9 in the runner's own zone, TZ not set)."
+note = "package.json installs bin/qqdocs.ts under both names. The TypeScript uses the name only for yargs's help text, and under bun it sees its real path whichever name was typed, so the text says `qqdocs` under both. The binary does not look at its own name. No parity case runs it as `qqdoc`; rs/tests/handback.rs shows that the binary under both names answers the same and hands the same script back, and the install test runs `qqdoc --help` (since PR #10 marked as the binary's on Linux and macOS) and `qqdoc usage` (marked as the binary's on Linux and macOS, handed back on Windows; since PR #9 in the runner's own zone, TZ not set)."
 
 [[feature]]
 name = "the zone of a Mac without TZ"
@@ -634,7 +715,7 @@ name = "the ported commands on Windows"
 status = "missing"
 ts = "src/index.ts:1519; src/index.ts:1606"
 rs = "rs/src/zone.rs local_zone; rs/src/env.rs Env::startup, home_dir"
-note = "Every invocation goes back on Windows, before anything is read: how bun maps Windows' zones is its own, and a Windows console was never compared (the parity runner opens a terminal with python3's pty, which Windows does not have). Every case says \"handback\" for win32, and the cases on a terminal (rs/parity-tty.json) are skipped there. The parity job on win32-x64 runs 924 of the 931 cases there (5 make a symbolic link, which Git Bash's ln -s cannot, and 2 count thirty calls at once, where the JavaScript's own lock loses counts at random on Windows; both skipped there): all reach the JavaScript, and through the hand-back they behave as the TypeScript does (output, exit code, requests, the home directory). Since ebeebe3 the JavaScript is started as npm's and bun's shims start it (helper v6, see the header): bun from PATH with PATHEXT, npm's bun.cmd included, never node; without bun the binary's own line and exit 1. Windows arm64 runs the same code and only the install test. Common for anyone on Windows: no speed-up there yet."
+note = "Every invocation goes back on Windows, before anything is read: how bun maps Windows' zones is its own, and a Windows console was never compared (the parity runner opens a terminal with python3's pty, which Windows does not have). Every case says \"handback\" for win32, and the cases on a terminal (rs/parity-tty.json) are skipped there. The parity job on win32-x64 runs 1690 of the 1697 cases there (5 make a symbolic link, which Git Bash's ln -s cannot, and 2 count thirty calls at once, where the JavaScript's own lock loses counts at random on Windows; both skipped there): all reach the JavaScript, and through the hand-back they behave as the TypeScript does (output, exit code, requests, the home directory). Since ebeebe3 the JavaScript is started as npm's and bun's shims start it (helper v6, see the header): bun from PATH with PATHEXT, npm's bun.cmd included, never node; without bun the binary's own line and exit 1. Windows arm64 runs the same code and only the install test. Common for anyone on Windows: no speed-up there yet."
 
 [[feature]]
 name = "upgrade, and the update notice"
