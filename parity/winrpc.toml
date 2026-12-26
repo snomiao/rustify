@@ -10,10 +10,9 @@
 # its first start, and what console.* prints passes through a redaction of
 # that token.
 #
-# Status at 8820488 (snomiao/winrpc#12, merged 2026-12-25). On main; npm's
-# latest was still 0.2.0 when this was written, which answers `lock show`,
-# the client's refusals and the plain --help pages and hands back the rest.
-# On main the binary answers the whole client side: every spelling of help,
+# Published as winrpc 0.3.0 from e198743 on 2026-12-25 (snomiao/winrpc
+# PRs #12 and #13). All six platform installs passed verification.
+# The binary handles every spelling of help,
 # --version, usage errors, `lock` with its four actions and `ahk-repl` from
 # and into anything but a terminal. `serve` and `tray` go to src/index.ts, and
 # so does every situation listed under "Situations the binary hands back",
@@ -32,7 +31,7 @@
 # moved, and entries added for updates.mjs and for versions between peers.
 # updates.mjs itself was not read again: it is rustify's update template.
 #
-# The proof is rs/parity/proof.sh in the project: rs/parity.json (639 cases,
+# The proof is rs/parity/proof.sh in the project: rs/parity.json (645 cases,
 # written by rs/parity.gen.mjs), every case behind a stand-in winrpc server on
 # 127.0.0.1 (rs/parity/with-mock.mjs, which also compares what each side asked
 # the server): TypeScript against the binary, the --handback check, and on
@@ -40,11 +39,11 @@
 # and rs/vectors.gen.mjs --check; and cargo test, which replays 9,966 command
 # lines as yargs reads them, some 3,600 URLs, 4,100 redactions and 2,005
 # numbers recorded from bun. No case starts `serve` or `tray` or runs
-# `upgrade`. CI at 5a2c242, the head that was merged (run 51735362748, bun
-# 1.5.0), all passing:
-#   linux-x64     527 answered by the binary, 112 handed back
-#   darwin-arm64  537 answered, 102 handed back
-#   win32-x64     511 answered, 102 handed back, 26 skipped (22 need a
+# `upgrade`. Release run 51809026011 used Bun 1.5.0 and passed on
+# all three platforms that compare Rust with TypeScript.
+#   linux-x64     533 answered by the binary, 112 handed back
+#   darwin-arm64  543 answered, 102 handed back
+#   win32-x64     517 answered, 102 handed back, 26 skipped (22 need a
 #                 terminal, 2 a symlink, 1 a directory opened as a file, 1 a
 #                 limit of open files)
 # The binary also answers natively on linux-arm64, darwin-x64 and win32-arm64,
@@ -52,10 +51,9 @@
 # words a dropped connection in ahk-repl without `ECONNRESET: ` and takes a
 # 204 or 205 there for a failed request; the binary does as 1.4.5 and 1.5.0.
 #
-# An independent review of #12 found that ahk-repl left lines out under a soft
-# limit of 256 open files or when no thread could be started, among smaller
-# differences; all were repaired before the merge. The repairs, which also
-# make the reader of HTTP answers more lenient, had no second review.
+# PR #13 changed the Rust client and its tests. One reader polls all open
+# sockets for completed replies. Unix reads and writes wait when a pipe
+# would block. The TypeScript client is unchanged since 8820488.
 #
 # Rust-only behaviour, for the owner to bless or have removed: the headers of
 # the binary's requests (note of `lock / lock show`); under a low hard limit
@@ -89,7 +87,7 @@
 # server on 127.0.0.1 for the clients, and `serve` cases need a port of
 # their own and a working directory of their own.
 
-reconciled = "8820488"
+reconciled = "e198743"
 
 # ───────────────────────────── Commands ─────────────────────────────
 
@@ -115,9 +113,9 @@ note = "On listening: `winrpc listening on http://<host>:<port>`, `  AHK_TEMPLAT
 name = "ahk-repl [url] [--lease]"
 status = "verified"
 ts = "src/index.ts:171; src/index.ts:122 ahkRepl"
-rs = "rs/src/client.rs ahk_repl, send_lines, said; rs/src/http.rs; rs/src/args.rs"
+rs = "rs/src/client.rs ahk_repl, Sender, Answers, said; rs/src/http.rs Answer; rs/src/args.rs"
 proof = "rs/parity.json ahk-repl: …, an odd answer: … ahk-repl, peer: …; rs/tests/ahk_repl.rs; rs/parity/proof.sh"
-note = "Native when neither standard input nor standard output is a terminal (at one: entry `ahk-repl at a terminal`). Each line of stdin, trimmed, if not empty, is POSTed as text/plain to <url>/ahk-eval without waiting for the one before, on a connection of its own, at most 256 under way as in bun. Proven: the order the requests are sent in (100 lines), that none is left out (300 lines, and 600 under a soft limit of 256 open files), how lines are cut, and what is printed: the answer's stdout and stderr with a newline added when missing, `[exit <exitCode or ?>]` for `ok: false` without stderr, `[request failed] <message>`, the lease-held line and exit 75 for a 423. A body that is not JSON is read twice in the TypeScript, so what shows is `[request failed] Body already used`; copied. These writes are not redacted, on either side. When nobody reads the output every line is still sent and the exit code is 1; bun then prints a code frame, the binary one line (the cases leave that text out). Differs, unproven: answers that come within about a millisecond of each other may be printed in another order than they came in (seen on a busy machine with a stand-in that answers in 1 ms, not with 10 ms); bun printed them in order. A read error of stdin in the middle ends the binary with exit 1 after the answers; bun's report was not compared."
+note = "Native when neither standard input nor standard output is a terminal (at one: entry `ahk-repl at a terminal`). Each line of stdin, trimmed, if not empty, is POSTed as text/plain to <url>/ahk-eval without waiting for the one before, on a connection of its own, at most 256 under way as in bun. Proven: the order the requests are sent in (100 lines), that none is left out (300 lines, and 600 under a soft limit of 256 open files), how lines are cut, and what is printed: the answer's stdout and stderr with a newline added when missing, `[exit <exitCode or ?>]` for `ok: false` without stderr, `[request failed] <message>`, the lease-held line and exit 75 for a 423. A body that is not JSON is read twice in the TypeScript, so what shows is `[request failed] Body already used`; copied. These writes are not redacted, on either side. When nobody reads the output every line is still sent and the exit code is 1; bun then prints a code frame, the binary one line (the cases leave that text out). Four cases check 100 serial replies at delays of 0, 1, 5 and 20 ms. Two more check a 423 after 50 replies at 0 and 5 ms. Rust tests also cover split replies, a second reply that finishes first, and nonblocking pipes on Unix. A read error of stdin in the middle ends the binary with exit 1 after the answers; bun's report was not compared."
 
 [[feature]]
 name = "lock / lock show"

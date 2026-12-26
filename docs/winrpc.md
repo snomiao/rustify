@@ -1,7 +1,8 @@
 # winrpc
 
-snomiao/winrpc PR #4 (the crate and the pipeline) and PR #12 (the whole client
-side), read at `8820488`.
+[winrpc 0.3.0](https://github.com/snomiao/winrpc/actions/runs/51809026011)
+shipped on 2026-12-25 from `e198743`. The release workflow verified the npm
+install on Linux, macOS and Windows, each on x64 and arm64.
 
 winrpc is a Windows remote-control server (AutoHotkey, PowerShell,
 screenshots, OCR, a UI lock shared with other programs) with a client for
@@ -10,40 +11,51 @@ HTTP.
 
 ## State
 
-- **Released natively: 0.2.0**, on all six platforms. It answers `lock show`,
-  the client's refusals and the plain `--help` pages; the rest is JavaScript.
-- **On main, not released yet:** PR #12, merged 2026-12-25 as `8820488`. New
-  in the binary:
-  - every spelling of help, `--version` and the usage errors, through a port
-    of what yargs does with this program's options;
-  - `lock acquire`, `lock renew` and `lock release`, each sent once;
-  - `ahk-repl` from and into pipes and files;
-  - `localhost` on Linux when nothing listens on `::1`, and bun's red errors
-    on Linux and macOS.
-- **Still JavaScript:**
-  - `serve` (all of the server) and `tray`. `upgrade` runs `updates.mjs`;
-  - `ahk-repl` at a terminal;
-  - a client that cannot connect, https, IPv6, proxies, and host names other
-    than `localhost`;
-  - languages other than English.
-- **Proof:** 639 parity cases, each behind a stand-in winrpc server on
-  127.0.0.1. No case reaches a real server, starts `serve` or runs
-  AutoHotkey. CI at the merged head, bun 1.5.0:
+[PR #12](https://github.com/snomiao/winrpc/pull/12) extended the native
+client. [PR #13](https://github.com/snomiao/winrpc/pull/13) fixed the order
+of replies in `ahk-repl`.
 
-  | | binary | handed back | skipped |
-  |---|---|---|---|
-  | linux-x64 | 527 | 112 | 0 |
-  | darwin-arm64 | 537 | 102 | 0 |
-  | win32-x64 | 511 | 102 | 26 |
+- **Native commands in 0.3.0**
+  - Help, usage errors and `--version` follow yargs. A global Bun install
+    can still print `unknown` when yargs sits beside winrpc.
+  - `lock show`, `lock acquire`, `lock renew` and `lock release` run in Rust
+    for supported HTTP connections. Each change is sent once.
+  - `ahk-repl` accepts input from pipes and files.
+  - The client handles `localhost` on Linux when nothing listens on `::1`
+    and matches Bun's red errors on Linux and macOS.
+- **Still handled by JavaScript**
+  - `serve` runs the server and `tray` runs the tray icon. `upgrade` uses
+    `updates.mjs`.
+  - `ahk-repl` uses readline at a terminal.
+  - The client hands back initial connection failures, HTTPS, IPv6,
+    proxies, hostnames other than `localhost` and non-English output.
 
-  On Linux and macOS the whole file runs again on a terminal. `cargo test`
-  replays 9,966 command lines as yargs reads them.
-- **Independent review of PR #12:** it found that `ahk-repl` left lines out
-  when it ran out of sockets (a soft limit of 256 open files) or threads, that
-  a closed output or an unreadable input ended with exit code 0, and that
-  after a POST the binary refused answers bun reads. All were repaired with
-  cases or tests before the merge. The repairs had no second review.
-- **Ledger:** 50 features: 12 verified, 1 ported, 4 partial, 33 missing.
+## Release checks
+
+The release compared Rust with Bun 1.5.0 using 645 cases and a local
+stand-in server on 127.0.0.1. No case starts `serve` or runs AutoHotkey.
+
+| Platform | Native | JavaScript | Skipped |
+|---|---:|---:|---:|
+| linux-x64 | 533 | 112 | 0 |
+| darwin-arm64 | 543 | 102 | 0 |
+| win32-x64 | 517 | 102 | 26 |
+
+Linux and macOS also run the comparison on a terminal. The Rust unit
+tests replay 9,966 command lines as yargs reads them. The ledger tracks
+50 features, with 12 verified, 1 ported, 4 partial and 33 missing.
+
+## Reply order in `ahk-repl`
+
+The client sends lines in input order and prints completed replies as the
+system reports them ready. A slow first reply can finish after the second.
+One reader handles all the sockets so a thread handling a 423 response
+cannot overtake an earlier reply and end the command before it prints.
+
+Six parity cases compare 100 serial replies at delays of 0, 1, 5 and 20 ms
+and a 423 after 50 replies at delays of 0 and 5 ms. Rust tests also cover
+split replies and, on Unix, nonblocking pipes and a low hard limit on open
+files.
 
 ## After a request that changes something
 
@@ -70,13 +82,10 @@ before they send, and then write all of it.
 
 - Fix the TypeScript's lost output (await the writes, no `process.exit`
   right after `process.stderr.write`), or have the binary copy the loss.
-- Release PR #12.
 - After a request that changes something, the binary's own words for answers
   no winrpc server gives (above). The JavaScript follows, unpacks or throws.
 - `ahk-repl` under a low hard limit of open files: bun reports the lines it
   has no socket for as failed, the binary waits and sends them all.
-- `ahk-repl` may print answers that come within about a millisecond of each
-  other in another order than they came in. bun printed them in order.
 - Request headers only the binary sends: `Accept: */*` and
   `Connection: close`, with no User-Agent and no Accept-Encoding. Bless or
   remove them.
