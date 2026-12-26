@@ -607,13 +607,14 @@ test("v6: updateEnv keeps the user's variables and not a file's", () => {
     assert.deepEqual(u.updateEnv(env, { own: { https_proxy: "http://mine.test/" } }), {
       env: { https_proxy: "http://mine.test/", T_UPDATES: "off", HOME: "/given" },
       blocked: null,
+      leftOut: null,
     });
     assert.equal(u.updateEnv(env, { own: { npm_config_registry: "http://project.test/", https_proxy: "http://mine.test/" } }).env.npm_config_registry, "http://project.test/", "the user's own");
     assert.equal(u.updateEnv(env, { own: { npm_config_registry: "http://project.test/", https_proxy: "http://mine.test/" }, dir }).blocked, "./.env sets npm_config_registry", "a file names it: whatever the start says");
     assert.equal(u.updateEnv(env, { own: { https_proxy: "http://mine.test/" }, dir }).blocked, null, "only a file's: left out");
     // It is not: a name in a file could be either's.
     assert.equal(u.updateEnv(env, { own: null, loaded: process.env, dir }).blocked, "./.env sets npm_config_registry");
-    assert.deepEqual(u.updateEnv(env, { own: null, loaded: process.env, dir: tmp() }), { env, blocked: null }, "no file, no doubt");
+    assert.deepEqual(u.updateEnv(env, { own: null, loaded: process.env, dir: tmp() }), { env, blocked: null, leftOut: null }, "no file, no doubt");
     const other = tmp();
     writeFileSync(path.join(other, ".env"), "T_UPDATES=off\nNPM_TOKEN=x\n# https_proxy=x\nMY_https_proxy=1 # npm_config_registry=x\n");
     writeFileSync(path.join(other, ".env.example"), "https_proxy=http://project.test/\n");
@@ -623,6 +624,7 @@ test("v6: updateEnv keeps the user's variables and not a file's", () => {
     assert.deepEqual(u.updateEnv(env, { own: null, loaded: { https_proxy: "http://mine.test/" }, dir }), {
       env: { https_proxy: "http://mine.test/", T_UPDATES: "off", HOME: "/given" },
       blocked: null,
+      leftOut: null,
     });
     if (win) assert.equal(u.updateEnv({ HTTPS_PROXY: "http://mine.test/" }, { own: null, loaded: process.env, dir }).env.HTTPS_PROXY, "http://mine.test/", "Windows compares names in any case");
     // What the caller gives itself is not process.env's.
@@ -790,7 +792,7 @@ test("v6: markEnv says which variables are not the user's, and the next process 
     // The UPDATES_ENV of process.env is a file's here: the process was not started with it.
     const marked = u.markEnv({ ...env }, { own });
     assert.deepEqual(marked, { ...env, UPDATES_ENV: "-npm_config_registry" }, "values stay as they are");
-    assert.deepEqual(u.updateEnv(env, { own: marked }), { env: { https_proxy: "http://mine.test/", T_UPDATES: "off" }, blocked: null });
+    assert.deepEqual(u.updateEnv(env, { own: marked }), { env: { https_proxy: "http://mine.test/", T_UPDATES: "off" }, blocked: null, leftOut: null });
     assert.equal(u.markEnv({ ...env }, { own: marked }).UPDATES_ENV, "-npm_config_registry", "handed on again");
     assert.equal("UPDATES_ENV" in u.markEnv({ ...env, UPDATES_ENV: "-x" }, { own: env }), false, "all the user's");
     assert.equal(u.markEnv({ npm_config_registry: "http://given.test/" }, { own }).UPDATES_ENV, undefined, "the caller's own decision");
@@ -927,11 +929,9 @@ test("v7: an install gets what the user's npm configuration names, as the user h
     assert.match(marked.UPDATES_ENV, /\?T_TOKEN/);
     assert.doesNotMatch(marked.UPDATES_ENV, /T_OTHER|T_COMMENT/);
     assert.equal(u.markEnv({ ...env }, { own: at }).UPDATES_ENV.split(" ").includes("-T_TOKEN"), true);
-    assert.match(u.updateEnv(env, { own: { ...env, UPDATES_ENV: "?T_TOKEN" } }).blocked, /^T_TOKEN may come from a file/);
-    // Where the start is not known, a .env file that names it stops the install.
+    const next = u.updateEnv(env, { own: { ...env, UPDATES_ENV: "?T_TOKEN" } });
+    assert.deepEqual([next.blocked, next.leftOut, "T_TOKEN" in next.env], [null, "T_TOKEN may come from a file of the directory this was first started in", false]);
     const dir = tmp();
-    writeFileSync(path.join(dir, ".env"), "T_TOKEN=theirs\n");
-    assert.equal(u.updateEnv(env, { own: null, loaded: env, dir }).blocked, "./.env sets T_TOKEN");
     writeFileSync(path.join(dir, ".env"), "T_OTHER=theirs\n");
     assert.equal(u.updateEnv(env, { own: null, loaded: env, dir }).blocked, null);
   });
@@ -1122,7 +1122,7 @@ console.log("PROBE" + JSON.stringify({ blocked, env: childEnv(env), project: pro
 
 for (const manager of ["bun", "npm"]) {
   const skip = (!has(manager) && `no ${manager}`) || (win && manager === "npm" && "another layout");
-  test(`v7: \`upgrade\` with ${manager} signs in with a token that ~/.npmrc takes from the user's shell`, { skip, timeout: 120_000 }, async () => {
+  for (const both of [false, true]) test(`v7: \`upgrade\` with ${manager} signs in with a token that ~/.npmrc takes from the user's shell${both ? ", and goes on without one that a .env file sets too (v9)" : ""}`, { skip, timeout: 120_000 }, async () => {
     const seen = [];
     const server = createServer((req, res) => {
       seen.push(req.headers.authorization);
@@ -1141,8 +1141,8 @@ for (const manager of ["bun", "npm"]) {
         symlinkSync(path.join(root, "rustify", "t"), path.join(prefix, "bin", "t"));
       }
       const project = tmp();
-      writeFileSync(path.join(project, ".env"), "# NPM_TOKEN=theirs\nT_OTHER_TOKEN=theirs\n");
-      const env = cleanEnv(home, { npm_config_registry: `http://${at}`, npm_config_prefix: prefix, npm_config_fetch_retries: "0", NPM_TOKEN: "mine", T_OTHER_TOKEN: "other" });
+      writeFileSync(path.join(project, ".env"), `${both ? "" : "# "}NPM_TOKEN=theirs\nT_OTHER_TOKEN=theirs\n`);
+      const env = cleanEnv(home, { npm_config_registry: `http://${at}`, npm_config_prefix: prefix, npm_config_fetch_retries: "0", NPM_TOKEN: both ? "theirs" : "mine", T_OTHER_TOKEN: "other" });
       const runtime = manager === "bun" ? "bun" : process.execPath;
       const child = spawn(runtime, [script, "upgrade", "--package", "t", "--tool", "t", "--current", "1.0.0", "--root", root], { cwd: project, env });
       let said = "";
@@ -1150,6 +1150,16 @@ for (const manager of ["bun", "npm"]) {
       child.stderr.on("data", (c) => (said += c));
       await new Promise((r) => child.on("close", r));
       assert.match(said, /^Running: /m);
+      const line = /^t upgrade: the install ran without a variable that your npm configuration names, because \.\/\.env sets NPM_TOKEN\. If it needs that one, set it in your shell and run this from a directory without such a file\.$/m;
+      if (both) {
+        // Whatever this process was started with, for a bun that started it hands a file's values on.
+        assert.ok(seen.length > 1, `the install asked for the package\n${said}`);
+        assert.doesNotMatch(seen.join(), /theirs/);
+        assert.match(said, line);
+        assert.doesNotMatch(said, /theirs/, "and the token is not printed");
+        return;
+      }
+      assert.doesNotMatch(said, line);
       assert.ok(seen.includes("Bearer mine"), `the install signed in\n${said}`);
       assert.deepEqual([...new Set(seen)].filter((a) => a && a !== "Bearer mine"), []);
       assert.doesNotMatch(said, /Bearer|mine/, "and the token is not printed");
@@ -1185,9 +1195,9 @@ test("v8: `auto` counts only when it is the user's own", () => {
     assert.equal(at({ own: { ...env, UPDATES_ENV: "?T_UPDATES" } }), "notify");
     assert.equal(u.markEnv({ ...env }, { own: env }).UPDATES_ENV, undefined, "the user's");
     // It stops no update, and the check does not get it.
-    assert.deepEqual(u.updateEnv(env, { own: {} }), { env: {}, blocked: null });
-    assert.deepEqual(u.updateEnv(env, { own: { T_UPDATES: "off" } }), { env: { T_UPDATES: "off" }, blocked: null });
-    assert.deepEqual(u.updateEnv(env, { own: env }), { env, blocked: null });
+    assert.deepEqual(u.updateEnv(env, { own: {} }), { env: {}, blocked: null, leftOut: null });
+    assert.deepEqual(u.updateEnv(env, { own: { T_UPDATES: "off" } }), { env: { T_UPDATES: "off" }, blocked: null, leftOut: null });
+    assert.deepEqual(u.updateEnv(env, { own: env }), { env, blocked: null, leftOut: null });
     assert.equal(u.level("t", "notify", { T_UPDATES: " Auto " }, { own: {} }), "auto", "the caller's own decision");
   });
   for (const less of ["off", "notify"]) {
@@ -1254,6 +1264,9 @@ onStart({ pkg: "t", tool: "t", from: ${JSON.stringify(root)}, level: process.arg
     assert.equal(run(level, cache, "T_UPDATES=auto\n", { T_UPDATES: "notify" }), "", "the user has no `auto`");
     assert.equal(run(level, cache, "T_UPDATES=auto\n"), line);
     assert.equal(run(level, cache, "T_UPDATES=auto\n"), "", "once");
+    // Where that cannot be remembered, it would come in every run.
+    writeFileSync(path.join(base, `${cache}-file`), "");
+    assert.equal(run(level, `${cache}-file`, "T_UPDATES=auto\n"), "", "nothing can be saved");
   }
 });
 
@@ -1330,6 +1343,88 @@ process.exit(spawnSync(process.execPath, process.argv.slice(2), { stdio: "inheri
         }
         // bun hands a file's values on like the user's to what it starts.
         if (runtime === "bun") assert.equal(await installs(auto, {}, [between]), "", "a bun in between");
+      } finally {
+        mine.close();
+        rmSync(base, { recursive: true, force: true });
+      }
+    });
+  }
+}
+
+test("v9: a token that a .env file sets too is left out, and what steers an install still stops it", () => {
+  const home = realpathSync(tmp());
+  const dir = tmp();
+  const env = { HOME: home, USERPROFILE: home, T_TOKEN: "theirs" };
+  withProcessEnv(env, () => {
+    const settled = (rc, dotenv, options = { own: env }) => {
+      writeFileSync(path.join(home, ".npmrc"), rc);
+      writeFileSync(path.join(dir, ".env.local"), dotenv);
+      const { env: kept, blocked, leftOut } = u.updateEnv(env, { dir, ...options });
+      return [blocked, leftOut, kept.T_TOKEN];
+    };
+    for (const rc of ["//r.test/:_authToken=${T_TOKEN}", " //r.test/:_password = ${T_TOKEN?}", "_auth=${T_TOKEN}", "username=${T_TOKEN}", "email = ${T_TOKEN}"]) {
+      // Also where the system does not show the start, and where the user has none.
+      for (const options of [{ own: env }, { own: null, loaded: env }, { own: { HOME: home, USERPROFILE: home } }]) {
+        assert.deepEqual(settled(rc, "T_TOKEN=theirs", options), [null, "./.env.local sets T_TOKEN", undefined], rc);
+      }
+      assert.deepEqual(settled(rc, "T_OTHER=theirs"), [null, null, "theirs"], rc);
+    }
+    // Where an install comes from or goes: it stops, as it does for npm_config_registry.
+    const both = "//r.test/:_authToken=${T_TOKEN}\nregistry=${T_TOKEN}\n_auth=${T_TOKEN}";
+    for (const rc of ["registry=https://${T_TOKEN}/", "@s:registry=${T_TOKEN}", "prefix=${T_TOKEN}", "cafile=${T_TOKEN}", "proxy=${T_TOKEN}", both]) {
+      assert.deepEqual(settled(rc, "T_TOKEN=theirs").slice(0, 2), ["./.env.local sets T_TOKEN", null], rc);
+    }
+    // What the caller gives itself is its own decision.
+    settled("_auth=${T_TOKEN}", "T_TOKEN=theirs");
+    const given = u.updateEnv({ ...env, T_TOKEN: "given" }, { own: env, dir });
+    assert.deepEqual([given.blocked, given.leftOut, given.env.T_TOKEN], [null, null, "given"]);
+  });
+});
+
+// A daemon in the home folder, whose settings file has the token, and one that a command starts there.
+for (const runtime of ["bun", "node"]) {
+  for (const how of ["watch", "daemon"]) {
+    test(`v9: under ${runtime}, a ${how} with a token in the .env file updates without it, and a failed install is recorded with its name`, { skip: (runtime === "bun" && !hasBun && "no bun") || (win && "a fake bun.cmd is not worth it"), timeout: 60_000 }, async () => {
+      const base = realpathSync(tmp());
+      const mine = await registryAt("2.0.0");
+      try {
+        const exe = runtime === "node" ? process.execPath : execFileSync("bun", ["-e", "process.stdout.write(process.execPath)"], { encoding: "utf8" });
+        const home = path.join(base, "user");
+        const root = pkgAt(path.join(home, ".bun", "install", "global", "node_modules", "t"));
+        cpSync(script, path.join(root, "updates.mjs"));
+        writeFileSync(path.join(home, ".npmrc"), "//other.test/:_authToken=${T_TOKEN}\n");
+        const cli = path.join(root, "cli.mjs");
+        writeFileSync(cli, `import { spawn } from "node:child_process";
+import { watch } from "./updates.mjs";
+if (process.argv[2] === "watch") {
+  watch({ pkg: "t", tool: "t", from: import.meta.url, level: "auto", onNotice() {} });
+  setTimeout(() => {}, 300);
+} else spawn(process.execPath, [import.meta.filename, "watch"], { cwd: process.env.HOME, stdio: "ignore" });
+`);
+        const bin = path.join(base, "bin");
+        mkdirSync(bin);
+        const log = path.join(base, "installs");
+        const project = path.join(base, "project");
+        mkdirSync(project);
+        const cache = path.join(home, ".cache", "t");
+        const state = () => (existsSync(cache) ? readdirSync(cache).filter((f) => f.endsWith(".txt")).map((f) => u.readState(path.join(cache, f)))[0] : null) ?? {};
+        const cwd = how === "watch" ? home : project;
+        for (const [dotenv, code, token] of [["T_TOKEN=theirs\n", 1, "none"], ["T_TOKEN=theirs\n", 0, "none"], ["T_OTHER=1\n", 1, "theirs"]]) {
+          rmSync(path.join(home, ".cache"), { recursive: true, force: true });
+          rmSync(log, { force: true });
+          writeFileSync(path.join(bin, "bun"), `#!/bin/sh\necho "$@ \${T_TOKEN-none}" >> "${log}"\nexit ${code}\n`);
+          chmodSync(path.join(bin, "bun"), 0o755);
+          writeFileSync(path.join(cwd, ".env"), dotenv);
+          // As a bun that started this hands it on: like the user's.
+          const env = { HOME: home, PATH: `${bin}:/usr/bin:/bin`, npm_config_registry: mine.url, T_TOKEN: "theirs" };
+          const child = spawn(exe, [cli, how], { cwd, env, stdio: "ignore" });
+          assert.equal(await new Promise((r) => child.on("close", r)), 0);
+          for (let i = 0; i < 200 && state().latest !== "2.0.0"; i++) await new Promise((r) => setTimeout(r, 50));
+          assert.equal(readFileSync(log, "utf8"), `add -g t@2.0.0 ${token}\n`);
+          const why = how === "watch" ? "./.env sets T_TOKEN" : "T_TOKEN may come from a file of the directory this was first started in";
+          const said = token === "none" ? `, without a variable that your npm configuration names, because ${why}` : "";
+          assert.equal(state().failed?.replace(/^\d+ /, ""), code ? `bun exited with 1${said}` : undefined);
+        }
       } finally {
         mine.close();
         rmSync(base, { recursive: true, force: true });

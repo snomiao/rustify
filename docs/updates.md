@@ -298,7 +298,7 @@ U4 then brings most members across without anyone acting.
 ## Reference implementation
 
 [`templates/updates/`](../templates/updates/) holds one implementation of U1,
-U2, U3 and U4 that a project copies (template v8). Like every template here,
+U2, U3 and U4 that a project copies (template v9). Like every template here,
 the copy is the project's own: nothing refers back to rustify.
 
 | File | Copy to | What it does |
@@ -379,7 +379,7 @@ the copy is the project's own: nothing refers back to rustify.
   CI, when `NODE_ENV=test`, and under sudo (`SUDO_USER` set), where root would
   write into the user's cache.
 
-**Whose settings count (v6, v7).** The directory a command runs in may be
+**Whose settings count (v6 to v9).** The directory a command runs in may be
 anybody's, so it never decides where an update comes from, which program
 installs it, or where it is written. The user's own registry, proxy,
 certificate and package manager settings, from their shell or `~/.npmrc`, keep
@@ -440,10 +440,23 @@ install gets the variables named that way, and no others:
   user's `npm_config_userconfig` gives, and the one their
   `npm_config_globalconfig` gives. A project's `.npmrc` is never read for
   this, and a name in a comment does not count.
-- The values are those the user started the program with. Such a variable is
-  treated like one that steers: a `.env` file beside the start that sets it too
-  stops the update, and `upgrade` names the file and the variable.
-  `UPDATES_ENV` covers it as well.
+- The values are those the user started the program with, never a file's. When
+  a `.env` file beside the start assigns such a name too, it depends on what
+  the npm configuration uses it for (v9):
+  - **Only to sign in**, in a line that begins with `//` or `_`, or sets
+    `username` or `email`: the variable is left out, and the check and the
+    install go on without it. Most installs do not need it, such as one from the
+    public registry with a token for another one.
+  - **For anything else**, such as `registry=${MY_REGISTRY}` or `prefix=${DIR}`:
+    it is treated like a variable that steers, and stops the update. Without
+    its value, npm would install from or to another place than the user's.
+- An install that fails after a variable was left out says which one, and which
+  file sets it: `upgrade` on stderr, a background install in the state's
+  `failed`. `updateEnv` returns the same as `leftOut`, for a program that
+  installs something itself.
+- `UPDATES_ENV` covers these variables as well. One that it marks is left out
+  in the next process too, wherever that starts; the message then cannot name
+  the file.
 - Never passed, even when named: what a package manager or a shell sets from
   the project or the directory (`npm_package_*`, `npm_lifecycle_*`,
   `INIT_CWD`, `PWD`), and options that run code (`NODE_OPTIONS`,
@@ -476,7 +489,7 @@ inherit the file's values as ordinary variables, so for them even Linux's
 starting environment holds both. The variable `UPDATES_ENV` says which are
 not the user's: `-NAME` is left out by the next process; `?NAME` could be
 either's, or replaced a value of the user's, and stops its updates (an `auto`
-only does not count). `0NAME` and `1NAME` say that a `<TOOL>_UPDATES` replaced
+only does not count, and a variable named only to sign in with is left out). `0NAME` and `1NAME` say that a `<TOOL>_UPDATES` replaced
 the user's `off` or `notify`, which still holds (v8). It holds names only, the values stay as they are, and it is handed on from process to
 process, between the JavaScript and the binary too.
 
@@ -557,7 +570,9 @@ even when the user has set the same thing in their shell.
   default. Nothing is blocked: the check and the notice go on. A tool whose
   default is `auto` still installs.
 - The user is told once per installed copy, in one line that names the file and
-  says to set it in the shell or the service's definition instead. `onStart`
+  says to set it in the shell or the service's definition instead. Where that
+  cannot be recorded, because the state directory is not writable, nothing is
+  said, or it would come in every run (v9). `onStart`
   and `start` print it where the notice goes, when stderr is a terminal;
   `watch` gives it to `onNotice`, and one call of `poll` returns it. Where
   updates stop altogether because of a variable that steers, it is not said.
@@ -570,6 +585,13 @@ even when the user has set the same thing in their shell.
 
 A `.env` may still turn updates down (`<TOOL>_UPDATES=off` or `notify`, `CI`,
 `NODE_ENV`, `NO_UPDATE_NOTIFIER`): none of these has anything installed.
+
+**Moving a copy from v8 to v9:** copy all the files over; both halves must be
+the same version. `updateEnv` returns one more key, `leftOut`, and is no longer
+`blocked` by a token that a `.env` file sets too. A program that installs
+something itself adds `leftOut` to its message when that install fails. A test
+that compares the whole result of `updateEnv` needs the new key, and pages that
+say a token in a `.env` file stops updates need correcting.
 
 **Moving a copy from v7 to v8:** copy all the files over, as below, and go
 through the four checks above. Code that calls `level`, `onStart`, `watch`,
@@ -596,7 +618,7 @@ as `watch` did everywhere. Where no `.env` file has such a line, nothing changes
 Nothing else the functions take or return has changed. A release is needed for
 users to get it.
 
-**Moving a copy from v4 or v5:** take v8, and do this as well. Copy the files over. Nothing the
+**Moving a copy from v4 or v5:** take v9, and do this as well. Copy the files over. Nothing the
 functions take or return has changed, but `stateFile` now throws when there is
 no home directory, and `check` returns `{}` where it must not ask. Then go
 through every place where the program starts a process of its own (the table
@@ -616,7 +638,7 @@ halves (on Windows the long path, with 8.3 short names expanded). It is `key=val
 | `latest` | The registry's `latest` |
 | `deprecated`, `deprecatedVersion` | The deprecation message, and the version it is for |
 | `command` | How this copy is updated; empty when it is not a global install |
-| `installed`, `failed` | What the last background install did |
+| `installed`, `failed` | What the last background install did; `failed` also names a variable that was left out |
 | `notified` | The `checked` whose notice was shown |
 | `toldAuto` | Set once the user was told that their `auto` does not count |
 
