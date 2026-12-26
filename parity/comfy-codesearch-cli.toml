@@ -1,3 +1,11 @@
+# PR #4 shipped as comfy-codesearch 2.1.1 on 2026-12-26.
+# Release run 52022828024 compared six search fixtures and upgrade
+# dispatch on Linux x64, macOS arm64 and Windows x64. The separate
+# updater suite passed 43 cases each on Linux and macOS. Windows passed
+# 10 and skipped 7. All six platforms passed the pre-publish smoke test.
+# npm lists all six platform builds. A clean Bun global install on Linux
+# x64 displayed help through JavaScript and ran the loopback JSON search
+# in Rust.
 reconciled = "fe094ed"
 
 [[feature]]
