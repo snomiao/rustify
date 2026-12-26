@@ -1,4 +1,4 @@
-reconciled = "3bedff1"
+reconciled = "64ee9f8"
 
 [[feature]]
 name = "Stream raw stdin to HTTP readers and set the event-stream content type"
@@ -37,7 +37,7 @@ status = "partial"
 ts = "cli.mjs; updates.mjs"
 rs = "rs/src/main.rs; rs/src/update_check.rs"
 proof = "tests/updates.test.mjs"
-note = "Uses the rustify updates template v5: Rust checks off-switches, schedule, state, and stderr TTY status and prints the notice right after startup via Updates::finish() (not repeated on exit or SIGINT), while the background npm registry query and global installer lookup spawn node or bun on updates.mjs check (skipping if neither is on PATH or updates.mjs is absent). Bind failures exit before finish() unlike cli.mjs's exit hook, and tests/updates.test.mjs skips terminal checks on Windows (win32-x64 is in parity-platforms) and does not cover --version or non-CI off-switches."
+note = "Template v9 checks settings, per-copy state and the stderr terminal in Rust. Updates::finish prints the notice once at startup. A bind failure exits before that call. Node or Bun runs updates.mjs for the registry check when available. tests/updates.test.mjs checks stdin preservation, project configuration, the user’s npm token and omission on conflict. Terminal and stand-in install checks skip Windows. The release workflow covers --version separately."
 
 [[feature]]
 name = "Use the JavaScript module's default export"

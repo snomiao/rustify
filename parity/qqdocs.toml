@@ -2,8 +2,9 @@
 #
 # Written with the port, on the project's branch build/rust-port (the crate
 # is rs/ there; read this ledger with `rustify audit qqdocs --at <that
-# worktree>`). The TypeScript was read in full at ea064c4 and is untouched:
+# worktree>`). The initial TypeScript review at ea064c4 covered
 # bin/qqdocs.ts, src/index.ts, src/env.ts, src/config.ts.
+# PR #11 updated version reporting and adopted updater v9 at 6d4613c.
 #
 # How the two fit together. The Rust binary is the installed command. On
 # Linux and macOS it answers every command but `open`, in the plain spellings
@@ -90,7 +91,7 @@
 # (parity-platforms), through rs/parity/proof.mjs, against the binary built
 # for each.
 # At PR #10 (merged as be654fb; release run 51733889314 for 1.29.0,
-# 2026-12-25, bun 1.5.0 in CI), as they are now:
+# 2026-12-25, bun 1.5.0 in CI), the comparison produced these results.
 # - rs/parity.json: 1697 cases. Linux: all the same, 1373 answered by the
 #   binary, 324 handed back. macOS: 1696 the same, 1371 and 325, 1 skipped.
 #   Windows: 1690 the same, all handed back, 7 skipped.
@@ -286,7 +287,7 @@
 #   usage.json (see "errors").
 # - The first call ever does not wait two seconds (see "the call counter").
 
-reconciled = "be654fb"
+reconciled = "6d4613c"
 
 # ───────────────────────────── Commands ─────────────────────────────
 
@@ -537,10 +538,10 @@ note = "Since PR #10. --type, --content, --format, --perm; the policy lines afte
 [[feature]]
 name = "--help, --version, completion"
 status = "verified"
-ts = "bin/qqdocs.ts:240 demandCommand, completion, strict, help, showHelpOnFail"
+ts = "bin/qqdocs.ts:260–268 demandCommand, completion, strict, version, help, showHelpOnFail"
 rs = "rs/src/commands/pages.rs; rs/src/spoken.rs; rs/src/spoken_table.rs"
 proof = "rs/parity.json the `speech:` cases (44 run by Rust), and rs/spoken.gen.mjs --check in the parity job, which records every page from the TypeScript again and compares it with the table (Linux and macOS)"
-note = "Since PR #10. Every page but that of `sync` (there yargs runs the command as well), with --help and -h, in the languages en, zh_CN, zh_TW, ja and ko (and those without a file, which are English), at 80 columns or more. The pages are recorded from the TypeScript, not composed. They are used only where src/index.ts is the very file they were taken from and yargs is 18.2.1 (18.0.0 to 18.2.0 print one page differently); package.json allows ^18.0.0, so a new yargs sends help and every command that writes back until it has been compared."
+note = "Since PR #10. Every page but that of `sync` (there yargs runs the command as well), with --help and -h, in the languages en, zh_CN, zh_TW, ja and ko (and those without a file, which are English), at 80 columns or more. The pages are recorded from the TypeScript, not composed. They are used only where src/index.ts is the very file they were taken from and yargs is 18.2.1 (18.0.0 to 18.2.0 print one page differently); package.json allows ^18.0.0, so a new yargs sends help and every command that writes back until it has been compared. Since PR #11, --version reads the installed qqdocs package even if Bun hoists yargs. Rust delegates a missing version. Both rs/tests/updates.rs and src/updates.test.ts cover a global install."
 
 [[feature]]
 name = "help and writes in another language, on a narrow terminal, with colour variables or another yargs"
@@ -726,9 +727,9 @@ note = "Every invocation goes back on Windows, before anything is read: how bun 
 [[feature]]
 name = "upgrade, and the update notice"
 status = "ported"
-ts = "bin/qqdocs.ts:58 onStart; bin/qqdocs.ts:251 upgrade; updates.mjs"
-rs = "rs/src/update_check.rs (rustify updates template v4); rs/src/main.rs"
-note = "Added in 1.27.0 (rustify docs/updates.md, levels U1 and U3), not by the port. The binary reads the state updates.mjs writes and prints the same notice in the same words (`noticeFor` and `notice_for` are line for line the same), after the quota warning, only where stderr is a terminal: since PR #9 also where the binary answers on a terminal, before that only by the JavaScript. `upgrade` with --check or --to starts updates.mjs with node or bun, the script the JavaScript's `upgrade` runs. rs/tests/updates.rs (4 tests against a stand-in registry) covers the binary's half; no parity case compares a notice with the JavaScript's, as a notice needs an installed copy."
+ts = "bin/qqdocs.ts:58 onStart and :258 upgrade, updates.mjs"
+rs = "rs/src/update_check.rs (rustify updates template v9), rs/src/main.rs"
+note = "The binary reads shared update state and prints a notice after the quota warning when stderr is a terminal. For upgrade with --check or --to it invokes updates.mjs with Node or Bun. A project cannot enable automatic installs or choose the registry or installer. An ambiguous sign-in variable is omitted. rs/tests/updates.rs and src/updates.test.ts cover registry selection, background checks, automatic installs and credential conflicts with a mock registry. No parity case compares installed notices across both implementations."
 
 [[feature]]
 name = "the library: `import … from \"qqdocs\"`"

@@ -9,7 +9,15 @@ screenshots, OCR, a UI lock shared with other programs) with a client for
 it. The server runs on Windows. The client runs anywhere and talks to it over
 HTTP.
 
-## State
+## Changes on main
+
+[PR #14](https://github.com/snomiao/winrpc/pull/14) makes both entry points
+report the version from winrpc’s own package. The v9 updater checks which
+settings came from the user. Child processes inherit that information so
+they can make the same decision. A conflicting npm sign-in variable is
+left out of the install. If the install fails, winrpc explains the omission.
+
+## State in 0.3.0
 
 [PR #12](https://github.com/snomiao/winrpc/pull/12) extended the native
 client. [PR #13](https://github.com/snomiao/winrpc/pull/13) fixed the order
@@ -31,7 +39,7 @@ of replies in `ahk-repl`.
     literals, proxies, hostnames other than `localhost` and non-English
     help and usage errors.
 
-## Release checks
+## Release checks for 0.3.0
 
 The release compared Rust with Bun 1.5.0 using 645 cases and a stand-in
 server on loopback (`127.0.0.1` or `::1`). No case starts `serve` or runs

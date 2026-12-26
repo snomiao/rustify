@@ -1,15 +1,8 @@
 # Parity ledger for onenote-cli. Format and rules: parity/README.md.
 #
-# Written with the port, on the project's branch build/rust-port (TypeScript
-# at 9af05e1, untouched; read in full: src/index.ts, src/cache.ts,
-# src/auth.ts, and the rest of src/ for what each command reaches). The crate
-# is rs/ on that branch and nothing of it is on main yet, so read this ledger
-# with `rustify audit onenote-cli --at <that worktree>`.
-#
-# What is ported: `onenote search <query>` where a synced Linux machine or
-# Mac is (an index with pages in it), and `onenote auth setup` on Linux,
-# macOS and Windows. On Windows the search is not compiled in and every
-# search is handed back. Since snomiao/onenote-cli PR #11 (merged as
+# This ledger tracks the merged port in rs/. Local search runs natively
+# on Linux and macOS, `auth setup` on those systems and Windows.
+# Since snomiao/onenote-cli PR #11 (merged as
 # 2861ca0, released as 0.4.0), on all three systems: the commands that only
 # read from OneNote (`ls`, `notebooks list|get`, `sections list|get`,
 # `section-groups list`, `pages list|get`) while MSAL's cached access token
@@ -22,10 +15,10 @@
 # `auth logout`. Since PR #15 (merged as 9a3ba64, released as 0.7.0) also:
 # `auth login`, `init` and `search --online` on all three, and `open` on
 # Linux and macOS.
-# Everything else is handed to src/index.ts, the file the published package
-# runs (`npm view onenote-cli bin`), before anything is printed. Status
-# below is what the binary does on its own, so what is handed back is
-# `missing`.
+# PR #16 (merged as 4d598354) adds sync, reindex, the first search of
+# an empty cache, scans of section files and notebook exports on Linux
+# and macOS. Windows hands these operations to src/index.ts. The entries
+# below count hand-backs as `missing` even when the comparison passes.
 #
 # The hand-back is rs/src/js_fallback.rs, rustify's helper v6 since 225264e
 # (templates/rust/js_fallback.rs at rustify d9f603c, with
@@ -69,7 +62,7 @@
 # <package>/. ) did not reach the JavaScript, one naming another package or no
 # directory at all did, and RUSTIFY_HANDBACK_TRACE never did.
 #
-# Per system. The cases (rs/parity.json, 579, written by rs/parity.gen.mjs)
+# Initial comparison. The cases (rs/parity.json, 579, written by rs/parity.gen.mjs)
 # say for each system who answers each: Linux 385 the binary, 194 the
 # JavaScript; macOS 392 and 186, 1 not run; Windows 5 and 570, 4 not run.
 # The workflow's parity job runs them on linux-x64, darwin-arm64 and
@@ -119,6 +112,21 @@
 # of the head found five low points and nothing that keeps it from being
 # released; those that are differences are in the entry `auth login`, and
 # nothing was changed for them.
+#
+# PR #16 CI only, run 51835199610 at efe395a5. Only package.json's
+# version differs at the merge. This records no release or publication.
+# All executed comparisons passed. For rs/parity.json (582 cases) the
+# counts below give native, handed back and skipped, in that order.
+#   linux-x64    job 160254085742   439 / 143 / 0
+#   darwin-arm64 job 160254085755   444 / 137 / 1
+#   win32-x64    job 160254085694    32 / 546 / 4
+# For rs/parity-graph.json (565 cases), Linux and macOS each had
+# 513 / 52 / 0 on pipes and on a pseudo-terminal. Windows had
+# 453 / 102 / 10 across both hand-back groups, on pipes only.
+# On Linux and macOS rs/parity/proof.sh also runs rs/parity/sync.mjs.
+# It compares TypeScript with the binary in separate temporary homes
+# against stand-ins for Graph and OneDrive. A stub replaces src/index.ts
+# on the binary side so that a hand-back would fail the comparison.
 #
 # What follows, to `reconciled`, is the record of the earlier rounds, with
 # the counts of then.
@@ -368,46 +376,46 @@
 # whether a search with much output into a pipe should go back to the
 # JavaScript so that it keeps losing lines is the owner's decision).
 
-reconciled = "9a3ba64"
+reconciled = "4d59835"
 
 # ───────────────────────────── Ported ─────────────────────────────
 
 [[feature]]
 name = "search <query> (local index, on Linux and macOS)"
 status = "verified"
-ts = "src/index.ts:744 command; src/index.ts:812 handler; src/cache.ts:1327 isCacheEmpty; src/cache.ts:1549 searchLocal; src/cache.ts:1462 cleanSnippet"
+ts = "src/index.ts:749 command; src/index.ts:817 handler; src/cache.ts:1388 isCacheEmpty; src/cache.ts:1610 searchLocal; src/cache.ts:1523 cleanSnippet"
 rs = "rs/src/search.rs; rs/src/main.rs search; rs/src/js.rs to_lower_case"
-proof = "rs/parity.json the `search: …`, `search query: …`, `search expression: …`, `search options: …`, `search paging: …`, `search since: …`, `search tags: …`, `search text: …`, `search ties: …`, `search time: …`, `search env: …`, `search state: …` and `search rows: …` cases that are not marked handback for the system, run by rs/parity/proof.sh on Linux (379 of them) and on macOS (386); three of those on each, a package directory with `?` or a backslash in its name, do go back in the comparison and are unmarked only because the --handback check gives every case a stand-in directory"
-note = "Native on Linux and macOS, proven on both by the parity job (linux-x64, darwin-arm64); handed back on Windows (see `search on Windows`). The darwin-x64 and linux-arm64 binaries answer the same way and are not run by the parity job. With an index that has pages: -n/--notebook, -s/--section, -a/--account, -l/--limit, -p/--offset, -g/--group, -c/--compact, -m/--max-lines, --since; the three layouts; the excerpt; the last line with its paging hint and `last synced` time. The query and the text it is looked for in are lower-cased from a table recorded from bun, not from Rust's (since ecc2e83; see `search: text whose lower case is not certain`). Bugs of the TypeScript are kept (each has a case: a quoted phrase is searched as two words, #discuss needs all three of its tags, pages titled in Cyrillic and other scripts are counted but never shown, a line with little ASCII is shown as `[binary content, no clean preview]`). On macOS bun:sqlite is the system's SQLite (3.54.0 on macOS 27.0.1) and the zone data the system ICU's: the cases ran there against it, TypeScript against the binary, with the index as a sync leaves it, and two situations go back there (their own entries). One difference cannot be had: with stdout a pipe or socket the TypeScript loses output once the reader falls behind (src/index.ts:12 touches process.stdout, after which bun 1.4.0 drops console.log lines that do not fit the pipe: beyond 64 KB into a pipe, beyond about 280 lines into a socket such as Node's child_process gives). Rust always writes everything. The independent verification confirmed it (1,896 of 6,014 lines arrived), and two of its cases, 302 lines each, differed TypeScript against TypeScript in 17 of 48 runs on a busy machine; they are two cases each now. The cases stay below that, so nothing compares output that long. Whether a search with that much output into a pipe should go back to the JavaScript, to keep losing lines as before, is the owner's decision; today it does not."
+proof = "rs/parity.json the `search: …`, `search query: …`, `search expression: …`, `search options: …`, `search paging: …`, `search since: …`, `search tags: …`, `search text: …`, `search ties: …`, `search time: …`, `search env: …`, `search state: …` and `search rows: …` cases that are not marked handback for the system, run by rs/parity/proof.sh on Linux and macOS; three of those on each, a package directory with `?` or a backslash in its name, do go back in the comparison and are unmarked only because the --handback check gives every case a stand-in directory"
+note = "Native on Linux and macOS, proven on both by the parity job (linux-x64, darwin-arm64); handed back on Windows (see `local search, sync and reindex on Windows`). The darwin-x64 and linux-arm64 binaries answer the same way and are not run by the parity job. With an index that has pages: -n/--notebook, -s/--section, -a/--account, -l/--limit, -p/--offset, -g/--group, -c/--compact, -m/--max-lines, --since; the three layouts; the excerpt; the last line with its paging hint and `last synced` time. The query and the text it is looked for in are lower-cased from a table recorded from bun, not from Rust's (since ecc2e83; see `search: text whose lower case is not certain`). Bugs of the TypeScript are kept (each has a case: a quoted phrase is searched as two words, #discuss needs all three of its tags, pages titled in Cyrillic and other scripts are counted but never shown, a line with little ASCII is shown as `[binary content, no clean preview]`). On macOS bun:sqlite is the system's SQLite (3.54.0 on macOS 27.0.1) and the zone data the system ICU's: the cases ran there against it, TypeScript against the binary, with the index as a sync leaves it, and two situations go back there (their own entries). One difference cannot be had: with stdout a pipe or socket the TypeScript loses output once the reader falls behind (src/index.ts:12 touches process.stdout, after which bun 1.4.0 drops console.log lines that do not fit the pipe: beyond 64 KB into a pipe, beyond about 280 lines into a socket such as Node's child_process gives). Rust always writes everything. The independent verification confirmed it (1,896 of 6,014 lines arrived), and two of its cases, 302 lines each, differed TypeScript against TypeScript in 17 of 48 runs on a busy machine; they are two cases each now. The cases stay below that, so nothing compares output that long. Whether a search with that much output into a pipe should go back to the JavaScript, to keep losing lines as before, is the owner's decision; today it does not."
 
 [[feature]]
-name = "search on Windows"
+name = "local search, sync and reindex on Windows"
 status = "missing"
-ts = "src/index.ts:1033 toLocaleString; src/cache.ts:7 bun:sqlite"
-rs = "rs/src/main.rs search"
-note = "Handed back whole, so users there see no difference yet: the search modules and their dependencies (SQLite, jiff, serde_json) are not compiled for Windows. The parity job runs every case on win32-x64 all the same: the --handback check shows that each of the 538 search cases that run there reaches the JavaScript (3 cannot be made there: a file name with `?`, one with a backslash), and the comparison that each behaves as the TypeScript started directly (that comparison last ran at 8d65a05, with 532 of them; at ecc2e83 only the --handback check ran there). Since 225264e the JavaScript is started as the shims start it (rustify's helper v6, see the header): bun from PATH with PATHEXT, npm's bun.cmd included, never node; without bun the binary's own line and exit 1. What porting it would take: bun's SQLite, its time zone data and its idea of a console on Windows, none of which was compared; a Windows console is handed back even for `auth setup` (rs/src/main.rs machine)."
+ts = "src/cache.ts:7 bun:sqlite; src/index.ts:714 sync; src/index.ts:739 reindex; src/index.ts:1038 toLocaleString"
+rs = "rs/src/main.rs; rs/src/commands.rs"
+note = "The SQLite cache and local search are absent from the Windows build. In rs/parity.json the local searches and all three reindex cases go back on win32-x64. The sync suite runs only on Linux and macOS. Windows still handles some usage errors and `search --online` natively. On a Windows console the binary hands back before dispatch."
 
 [[feature]]
 name = "search on macOS: an index without its -wal file"
 status = "missing"
-ts = "src/cache.ts:1327 isCacheEmpty; src/cache.ts:1556"
+ts = "src/cache.ts:1388 isCacheEmpty; src/cache.ts:1617"
 rs = "rs/src/search.rs openable_by_the_runtime"
-note = "macOS's own SQLite, which bun:sqlite is there, cannot open an index in WAL mode read-only while the -wal file beside it is missing (SQLITE_CANTOPEN; a missing -shm file it makes itself), seen with bun 1.4.4 on macOS 27.0.1. The TypeScript then takes the cache for empty and starts a sync. Linux's bun and the binary's SQLite make the files and read on, so on macOS the binary hands back whenever the -wal file is not there, whatever the journal mode. A sync on a Mac leaves the file there: macOS's SQLite keeps the -wal file (cut to nothing) and the -shm file when a database is closed, under bun 1.4.4 and 1.4.5 alike (seen on macOS 27.0.1, where the read-only open without the -wal file fails under both), so after a sync there the search is native. An index closed by another SQLite has none: one copied from Linux, where under bun 1.4.5 a sync leaves the index alone (see `search index: reading`). 6 cases, native on Linux and handed back on macOS, and one (`an index as a sync under this bun leaves it`) native on both, which the --handback check turns into a failure on macOS should a bun there ever leave no -wal file."
+note = "macOS's own SQLite, which bun:sqlite is there, cannot open an index in WAL mode read-only while the -wal file beside it is missing (SQLITE_CANTOPEN; a missing -shm file it makes itself), seen with bun 1.4.4 on macOS 27.0.1. The TypeScript then takes the cache for empty and starts a sync. Linux's bun and the binary's SQLite make the files and read on, so on macOS the binary hands back whenever the -wal file is not there, whatever the journal mode. A sync on a Mac leaves the file there: macOS's SQLite keeps the -wal file (cut to nothing) and the -shm file when a database is closed, under bun 1.4.4 and 1.4.5 alike (seen on macOS 27.0.1, where the read-only open without the -wal file fails under both), so after a sync there the search is native. An index closed by another SQLite has none: one copied from Linux, where under bun 1.4.5 a sync leaves the index alone (see `search index: reading`). 8 cases, native on Linux and handed back on macOS, and one (`an index as a sync under this bun leaves it`) native on both, which the --handback check turns into a failure on macOS should a bun there ever leave no -wal file."
 
 [[feature]]
 name = "search on macOS: zone data of an edition that was not compared"
 status = "missing"
-ts = "src/index.ts:1033 toLocaleString"
+ts = "src/index.ts:1038 toLocaleString"
 rs = "rs/src/time.rs compared_data, MACOS_EDITIONS_COMPARED"
 note = "On macOS bun uses the system's ICU, which reads the zone data from /var/db/timezone/icutz, a link to the edition the system has installed; macOS moves it on by itself, so two Macs can read a zone differently (seen on one Mac: 2026e in use, 2026f downloaded beside it, and ICU's own data, under ICU_TIMEZONE_FILES_DIR=/nonexistent, older still and different in Morocco and Alberta). The binary answers a search only where that link leads to an edition that was compared with every zone (2026e and 2026f), and hands back everything else, the search on a Mac without the link included. Every search prints a local time, so on such a Mac no search is native. The parity job's macOS runner has an edition that could not be known here: if it is not one of the two, the --handback check fails there (every search goes back) and the zone test says which edition it found; comparing it is one line in rs/src/time.rs."
 
 [[feature]]
 name = "search query language (#tag, tag:name, AND / OR / NOT, quotes)"
 status = "verified"
-ts = "src/cache.ts:504 TAG_ALIASES; src/cache.ts:577 buildFtsParam; src/cache.ts:589 parseTagsFromQuery; src/index.ts:820 quote stripping; src/index.ts:872"
+ts = "src/cache.ts:504 TAG_ALIASES; src/cache.ts:577 buildFtsParam; src/cache.ts:589 parseTagsFromQuery; src/index.ts:825 quote stripping; src/index.ts:877"
 rs = "rs/src/query.rs; rs/src/search.rs strip_quotes"
 proof = "rs/parity.json the `search: …`, `search query: …`, `search expression: …` and `search tags: …` cases; `cargo test` in rs/ (query::tests, against values printed by the TypeScript's own two functions)"
-note = "Linux and macOS. The expression itself is FTS5's: Rust hands SQLite the same MATCH text and the same SQL. An expression FTS5 rejects goes back (see the section-files entry); on macOS the TypeScript's SQLite is the system's 3.54.0 and the binary's 3.54.1, and every expression case agreed."
+note = "Linux and macOS. The expression itself is FTS5's: Rust hands SQLite the same MATCH text and the same SQL. An expression FTS5 rejects falls through to a native scan of the section files. See the section-files entry. On macOS the TypeScript's SQLite is the system's 3.54.0 and the binary's 3.54.1, and every expression case agreed."
 
 [[feature]]
 name = "search output on a terminal (colours, clickable titles)"
@@ -420,15 +428,15 @@ note = "Linux and macOS, where the search is ported. Whether stdout is a termina
 [[feature]]
 name = "search index: reading .onenote/search.db"
 status = "verified"
-ts = "src/cache.ts:501 SEARCH_DB_PATH; src/cache.ts:1556; src/cache.ts:530 schema"
+ts = "src/cache.ts:501 SEARCH_DB_PATH; src/cache.ts:1617; src/cache.ts:530 schema"
 rs = "rs/src/search.rs search_index"
-proof = "rs/parity.json the `search state: an index …` and `search state: tags …` cases (an index closed cleanly, one as a finished sync leaves it, one whose rows are still in the write-ahead log, one without the full-text table), with the files left beside the index compared in every case"
-note = "Opened read-only, as the TypeScript opens it; nothing but SQLite's own -shm/-wal files is written. The indexes in the cases are built by rs/parity/make-db.ts with the TypeScript's schema, not by a sync, and are left with an empty -wal file and the -shm file beside them, as a sync leaves them on macOS and, under bun 1.4.4 and older, on Linux; 6 cases start from an index without its -wal file, 5 of them closed cleanly, which is what a sync leaves on Linux under bun 1.4.5 (bun 1.4.5 closes the database when the process ends, and its SQLite deletes both files; the TypeScript and the binary read such an index alike, and both leave an empty -wal file and the -shm file beside it after a search). One case starts from what the bun that runs the cases leaves when a program ends as a sync does. On macOS the TypeScript reads with the system's SQLite, which needs the -wal file (see its entry). Ranking is SQLite's bm25: two pages whose ranks differ only in the last bit could come out in another order under another C library's log(); none of the cases is that close, on Linux or macOS."
+proof = "rs/parity.json the `search state: an index …` and `search state: tags …` cases (an index closed cleanly, one as a finished sync leaves it, one whose rows are still in the write-ahead log, one without the full-text table), with the files left beside the index compared in every case. rs/parity/sync.mjs also searches indexes written by both implementations"
+note = "On Linux and macOS the index opens read-only. SQLite itself may create the -shm and -wal files. rs/parity/make-db.ts builds fixtures with the TypeScript schema, including eight cases without the -wal file that go back on macOS. The sync suite also checks a search after either implementation created the index. The macOS exception is tracked separately. Ranking uses SQLite bm25. No case tests scores so close that a different C library's log() could change their order."
 
 [[feature]]
 name = "search: the time of the last sync, and --since (time zone named in TZ)"
 status = "verified"
-ts = "src/index.ts:831 parseSince; src/index.ts:912 fmtDate; src/index.ts:1032 last synced"
+ts = "src/index.ts:836 parseSince; src/index.ts:917 fmtDate; src/index.ts:1037 last synced"
 rs = "rs/src/time.rs"
 proof = "rs/src/time.rs every_zone_is_read_as_the_runtime_reads_it, run by `cargo test` in rs/ with rs/parity/runtime-time.ts on Linux and on macOS: all 598 zone names of the compiled-in database against bun started under that TZ, 22.9 million answers, 1.0 million of them --since spans (on macOS for editions 2026e and 2026f of the system's data); rs/parity.json the `search time: …` and `search since: …` cases; the other time::tests (values printed by bun)"
 note = "Linux and macOS. Local time comes from the tz database compiled into the binary (jiff-tzdb 1.0.0: tzdb 2026f), the runtime's from ICU's (78.3 inside bun 1.4.0 on Linux; on macOS the system's ICU 78.1 and the edition of the data the system has, see the entry on macOS's zone data). On macOS rs/src/time.rs has a list of its own, from editions 2026e and 2026f: Cuba's winter of 2026 (2026e), and CST6CDT, EST5EDT, MST7MDT and PST8PDT at every time (macOS's ICU does not know these names under TZ and shows UTC); Western Canada, Morocco, Bogota and Tehran, which go back on Linux, agree there and are native. What follows is about Linux. The two are different editions and differ on 16 zone names: every winter from November 2026 on in Western Canada (America/Vancouver, Edmonton, Winnipeg, Inuvik, Yellowknife, Rainy_River, Canada/Pacific, Mountain, Central), the winter of 2026 in Cuba (America/Havana, Cuba), from September 2026 on in Morocco (Africa/Casablanca, El_Aaiun), one day of 1992 in America/Bogota and one hour of 1979 in Asia/Tehran and Iran. The independent verification found 13 of these; the test found Bogota and Tehran. rs/src/time.rs lists zone and stretch (READ_DIFFERENTLY_BY_THE_RUNTIME), and the binary hands back whenever the index's time, the present moment for a --since span, or the moment the span comes back to lies in a listed stretch or within three days of it. So in Western Canada, Cuba (until March 2027) and Morocco every search that prints `last synced` for a current index goes back today, and users there see no speed-up until bun carries newer data. Also handed back: any time before 1970 or after 2099 (not compared; before 1970 the two databases are known to differ in many zones), a --since day that does not exist or lies before the year 1000, and a span of more than four digits. The format is en-US whatever the locale: bun 1.4.0 does not read LANG or LC_*. The test asks bun for `--since` with the runtime's memory of clock changes cleared before each question, as it is in a process that works out one date: asked in a row, bun itself answers an hour off around clock changes less than three weeks apart (America/Argentina/Tucuman in 2004 and nine more zones). What the proof cannot reach: it compares with the bun that runs the test. A user's bun with another edition of ICU's data can differ from the binary in whichever zones changed between the editions, and nothing in the binary can see which edition the runtime has. CI runs the test with the bun it installs, so a new bun or a new jiff-tzdb that changes the list fails there and prints the lines to add. Handed back among the cases: 25 for a listed stretch or a time outside 1970 to 2099, 6 for a --since day or span Rust does not read, 14 for a TZ that is not a zone's name."
@@ -436,14 +444,14 @@ note = "Linux and macOS. Local time comes from the tz database compiled into the
 [[feature]]
 name = "search: the system's time zone (no TZ in the environment)"
 status = "partial"
-ts = "src/index.ts:1033 toLocaleString"
+ts = "src/index.ts:1038 toLocaleString"
 rs = "rs/src/time.rs local_zone"
 note = "The common setup on a desktop. Without TZ the runtime asks ICU for the system's zone; Rust takes the name the link /etc/localtime points at (…/zoneinfo/<name>; on macOS /var/db/timezone/zoneinfo/<name>) and then reads that zone from its own database, exactly as for a name in TZ, with the same listed stretches handed back. On macOS the 2 cases ran on a Mac whose zone is Asia/Tokyo and agreed; on Linux the cases compare it only where the system's zone is UTC (2 cases; the machine the cases ran on, and CI's runners): a private mount namespace to give the two another /etc/localtime was denied to the verifier and to the repair. Compared once by hand instead, and not kept as a test: with a preloaded library that answers readlink() and realpath() for /etc/localtime (bun and the glibc build of the binary both ask through libc; the static build that is shipped cannot be given one), 46 runs under 20 system zones behaved the same, 43 answered by the binary: Asia/Tokyo, Europe/Berlin, America/New_York and 11 more in winter and summer, zones whose file is itself a link on Debian 13 (UTC, GMT, America/Montreal, Arctic/Longyearbyen, Asia/Istanbul, America/Yellowknife), and --since spans. Where the link leads to a second link ICU follows to the end and Rust stops at the first name, which are two names of one zone. Until a test of this is kept and run in CI the status stays below `verified`. Handed back: no /etc/localtime, one that is a copy and not a link (slim container images), or a name that is not in the compiled-in database; what the runtime prints there could not be tried (setting TZ makes such a machine take the Rust path). On a machine whose zone is in Western Canada, Cuba or Morocco the two `search time: the system's zone` cases are handed back and the --handback check fails on them."
 
 [[feature]]
 name = "auth setup"
 status = "verified"
-ts = "src/index.ts:1113"
+ts = "src/index.ts:1118"
 rs = "rs/src/main.rs auth_setup; rs/src/auth_setup.txt"
 proof = "rs/parity.json the `auth setup: …` cases that are not marked handback (6; one of those, a package directory with `?` in its name, does go back in the comparison and is unmarked only because the --handback check gives every case a stand-in directory)"
 note = "Prints the guide. Compiled for every platform and native on all of them; compared on Linux, macOS and Windows by the parity job (linux-x64, darwin-arm64, win32-x64: 6 cases on Linux and macOS, 5 on Windows, where the one with `?` in the package directory cannot be made), and the install test's smoke lines (`[native] onenote auth setup`, `[native] onenote-cli auth setup`) fail on any of the six platforms where the binary does not answer it itself (that test runs only in CI; in its first run, at de8f69d, both lines passed on all six). Only exactly `auth setup`; with any other argument it is yargs's. The guide is rs/src/auth_setup.txt, compiled in: the pipeline builds the win32 binaries on Windows runners, whose checkout turned it into CR LF, so the win32-x64 binary of the first CI run printed the guide with CR LF where the TypeScript, whose guide is a template literal, prints LF (all 5 Windows cases differ against that binary, in stdout; the smoke lines look for a part of the text and passed). .gitattributes now keeps rs/ at LF, and the binary built in a clone made with core.autocrlf=true passes them. On a Windows console it is handed back: no console was ever compared, and Rust's standard library counts a Git Bash window as a terminal, which the runtime may not. The machine states under `search: machine states that go back` send it back too (a variable named for the runtime, a bunfig.toml, a .env file with the letters that matter, a package directory bun cannot load from); 3 cases and an unmarked one."
@@ -515,7 +523,7 @@ note = "The page's metadata as pretty JSON (not its content). Handed back as for
 [[feature]]
 name = "auth list / ls"
 status = "verified"
-ts = "src/index.ts:1091; src/auth.ts:147 listAccounts"
+ts = "src/index.ts:1096; src/auth.ts:147 listAccounts"
 rs = "rs/src/auth.rs; rs/src/commands.rs"
 proof = "rs/parity-graph.json the cases that run `auth list` or `auth ls` that are not marked handback for the system (6 on Linux and macOS, 6 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
 note = "The accounts in ~/.onenote-cli/msal-cache.json as MSAL's getAllAccounts gives them: one for each tenant profile, with the tenant and name its ID token gives. No token and no network needed, so this is native also when the token has expired. Handed back: a cache MSAL would migrate or rewrite (accounts without tenant profiles, an ID token that is not a JWT, keys that are not as MSAL writes them, anything not ASCII where MSAL lower-cases), no config.json (the TypeScript writes one), another authority in it."
@@ -523,12 +531,12 @@ note = "The accounts in ~/.onenote-cli/msal-cache.json as MSAL's getAllAccounts 
 [[feature]]
 name = "auth whoami"
 status = "verified"
-ts = "src/index.ts:1106; src/auth.ts:378 whoami"
+ts = "src/index.ts:1111; src/auth.ts:378 whoami"
 rs = "rs/src/auth.rs; rs/src/commands.rs"
 proof = "rs/parity-graph.json the cases that run `auth whoami` that are not marked handback for the system (13 on Linux and macOS, 12 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
 note = "As `auth list`: one account, two in either order, no ID token, no name, an expired token (still native: no token is needed), an empty cache and one that is not JSON (`Not logged in.`), the placeholder client id (handed back on Windows)."
 
-# ─────────────── Situations a ported command hands back ───────────────
+# ─────────────── Search, sign-in and hand-backs ───────────────
 
 [[feature]]
 name = "signing in: refreshing an expired access token, and the device code after a refusal"
@@ -547,7 +555,7 @@ note = "Handed back before anything is asked: no account, no refresh token, two 
 [[feature]]
 name = "Graph commands: terminals and variables under which an error is not printed here"
 status = "partial"
-ts = "src/index.ts:1192 fail"
+ts = "src/index.ts:1197 fail"
 rs = "rs/src/console.rs; rs/src/help.rs"
 note = "A command that fails prints yargs's help for it and `Error: …`, since 0.5.0 on pipes and on a terminal alike and in every language yargs has. It goes back when only one of stdout and stderr is a terminal, on a terminal narrower than 80 columns, with FORCE_COLOR, with NO_COLOR on a terminal, on a Windows console, and for a language name that is no plain word. A command that changes something settles this before it sends anything; one that only reads goes back after asking Graph, which the TypeScript then asks again. On such a terminal a 429 goes back at once rather than be waited out twice. Cases for FORCE_COLOR and the language; the mix of terminal and pipe is not in CI."
 
@@ -555,56 +563,69 @@ note = "A command that fails prints yargs's help for it and `Error: …`, since 
 name = "Graph commands: proxies, CA files and .env files"
 status = "missing"
 ts = "src/auth.ts:16 autoLoadEnv; src/graph.ts:110 graphFetch"
-note = "Any of HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, SSL_CERT_FILE or SSL_CERT_DIR, in any case, sends a ported Graph command back: bun's fetch reads them and the binary's client does not. So does a .env* file in the working directory, or .env.local/.env in the package, in which ONENOTE, PROXY, SSL, CERT, HOME, PROFILE, LANG or LC_ appears (they could set the client id, a proxy, the home directory or the language), on top of the machine states under `search: machine states that go back`. Cases for each."
+rs = "rs/src/commands.rs network_plain, dotenv_plain"
+note = "Any nonempty HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, SSL_CERT_FILE or SSL_CERT_DIR, in any case, sends a ported Graph command back: bun's fetch reads them and the binary's client does not. So does a .env* file in the working directory, or .env.local/.env in the package, in which ONENOTE, PROXY, SSL, CERT, HOME, PROFILE, LANG, LC_, YARGS or COLOR appears (they could set the client id, a proxy, the home directory or the language), on top of the machine states under `search: machine states that go back`. The same checks apply to sync and first search. Even the offline reindex command shares the command preflight."
 
 [[feature]]
-name = "Graph commands: libraries beyond the 5,000-item limit (the OneDrive fallback)"
+name = "sections and section groups beyond Graph's 5,000-item limit"
 status = "missing"
 ts = "src/graph.ts:148 is5000LimitError; src/graph.ts:161 listNotebookFilesViaDrive"
-note = "When Graph answers with error code 10008 or 20102 (a library beyond 5,000 items), the TypeScript lists the notebook's folder through OneDrive instead for sections and section groups. The binary hands back any answer with either code, also where the TypeScript only reports it. 2 cases."
+rs = "rs/src/graph.rs; rs/src/export.rs"
+note = "For ordinary list commands Graph codes 10008 and 20102 still trigger a hand-back so TypeScript can list the notebook folder through OneDrive. Export now handles its own OneDrive walk on Linux and macOS."
 
 [[feature]]
 name = "search with nothing synced (auto-sync)"
+status = "verified"
+ts = "src/index.ts:817; src/cache.ts:1388 isCacheEmpty; src/cache.ts:966 syncCache"
+rs = "rs/src/search.rs first_sync; rs/src/cache.rs is_empty; rs/src/sync.rs"
+proof = "rs/parity/sync.mjs compares the first search against TypeScript with generated sections, a personal notebook, two accounts and a Graph refusal"
+note = "On Linux and macOS a configured account with no indexed pages or section files triggers sync before the local search. The comparison checks the prelude, requests, files, result and exit code. Once sync starts, Rust does not replay it in JavaScript."
+
+[[feature]]
+name = "sync and first search without a client configuration"
 status = "missing"
-ts = "src/index.ts:812; src/cache.ts:1327 isCacheEmpty; src/cache.ts:924 syncCache"
-note = "No index, or one without pages: the TypeScript looks through the cache directory and starts a sync when that is empty too. Every user's first search. 2 cases."
+ts = "src/auth.ts:85 loadConfig; src/cache.ts:966 syncCache"
+rs = "rs/src/auth.rs config; rs/src/sync.rs prepare; rs/src/search.rs first_sync"
+note = "Without a client ID from the environment, a missing or invalid config.json goes back for TypeScript to write the default. An existing placeholder ID and an empty token cache have separate native comparisons in rs/parity/sync.mjs. The `cli: sync` and empty-cache search cases in rs/parity.json reach JavaScript even on Linux and macOS. They do not prove native sync."
 
 [[feature]]
 name = "search by reading the section files (no index, or an expression FTS5 rejects)"
-status = "missing"
-ts = "src/cache.ts:1629; src/cache.ts:1484 searchSection; src/cache.ts:1363 findAllInBinary"
-note = "The TypeScript falls back to scanning .onenote/cache/*/*.json and the .one files beside them whenever SQLite throws: no index, a broken one, one from before the full-text table, or a query like `plan AND`. Rust hands back as soon as SQLite reports an error, having printed nothing. Rare once synced; the fallback only looks one directory deep and so finds nothing in a cache a current sync wrote (a case). 21 cases, 16 of them expressions FTS5 rejects."
+status = "verified"
+ts = "src/cache.ts:1690; src/cache.ts:1545 searchSection; src/cache.ts:1424 findAllInBinary"
+rs = "rs/src/search.rs search_local; rs/src/cache.rs scan; rs/src/one.rs find_text"
+proof = "rs/parity.json search state and rejected FTS5 expression cases; rs/parity/sync.mjs searches after removing or damaging the index"
+note = "On Linux and macOS a missing index, SQLITE_ERROR or SQLITE_NOTADB can lead to a native scan. It reads both the legacy notebook layout and the current account/notebook layout, with or without a .one file. The scan ignores index filters, tags and limits. Other open failures and an empty scan query can hand back before sync. The macOS -wal exception still applies."
 
 [[feature]]
-name = "search: rows a sync does not write"
+name = "search and reindex with unexpected rows or section data"
 status = "partial"
-ts = "src/cache.ts:1610; src/index.ts:896"
-rs = "rs/src/search.rs column_text, tag_lines; rs/src/time.rs utc_day"
-note = "Rust reads TEXT (or NULL where the TypeScript copes with it), tag lines that are a JSON list of { tag, text }, and dates as Microsoft Graph writes them (YYYY-MM-DDTHH:MM:SS[.fraction] with Z or ±HH:MM). A NULL or blob title or body, tag lines of another shape, or a date in another notation (`March 1, 2026`, which Date reads) goes back; for several of these the TypeScript itself fails with yargs's help. 11 cases."
+ts = "src/cache.ts:1671; src/cache.ts:1704 rebuildSearchIndex; src/index.ts:901"
+rs = "rs/src/search.rs column_text, tag_lines; rs/src/time.rs utc_day; rs/src/cache.rs stored, scan, reindex"
+note = "Rust reads TEXT (or NULL where the TypeScript copes with it), tag lines that are a JSON list of { tag, text }, and dates as Microsoft Graph writes them (YYYY-MM-DDTHH:MM:SS[.fraction] with Z or ±HH:MM). A NULL or blob title or body, tag lines of another shape, or a date in another notation (`March 1, 2026`, which Date reads) goes back; for several of these the TypeScript itself fails with yargs's help. 11 cases. Section files with unexpected values such as a non-string title or a fractional anchor offset can trigger hand-back before sync. After sync the scan skips such a file. A rebuild can roll back before handing back."
 
 [[feature]]
 name = "search: text whose lower case is not certain"
 status = "missing"
-ts = "src/cache.ts:1467 cleanSnippet; src/index.ts:895 lowerQuery; src/index.ts:922"
-rs = "rs/src/js.rs to_lower_case, lowercase_unsure, final_sigma; rs/src/unicode.rs; rs/unicode.gen.mjs"
-note = "The search lower-cases the query, every line of a page it cuts an excerpt from, and the body it shows (toLowerCase). Since ecc2e83 the binary takes that lower case from rs/src/unicode.rs, recorded from bun by rs/unicode.gen.mjs (Unicode 17; `--check` in rs/parity/proof.sh), not from Rust's own tables, which follow the toolchain that builds it (rustify's docs/porting.md, \"Unicode follows the toolchain, not bun\"): the pipeline's stable Rust, 1.100.1, has Unicode 18 and lower-cases 20 code points that bun 1.4 keeps (U+A7DD, U+A7E2, U+AB6C, U+AB6D and 16 from U+1DF40 to U+1DF7E), which the binary built from 6a410da and before would have done there. The search goes back when the query or one of that text's characters is one whose lower case another runtime may give otherwise: in a block whose case pairs came with Unicode 14 or later (Cyrillic Extended-C, Glagolitic, Latin Extended-D, Vithkuqi, Garay, Beria Erfe, Adlam: every code point whose lower case differs between bun's Unicode 17 and Unicode 13, 15.1 or 16 is in one of them, compared with Python 3.9's and 3.13's tables and node 20's ICU 76.1), unassigned in Unicode 17, or one on which the building toolchain's tables disagree with the table (with 1.100.1 the 20 above, all in those blocks or unassigned in 17; with 1.97.1 and 1.99.0 none). A capital sigma, which becomes ς at the end of a word, is answered from the table too: what each character is to it (a cased letter, or one passed over) was recorded from bun's toLowerCase, and the search goes back only when the characters looked at beside the sigma leave Latin up to Latin Extended-B, the combining marks and Greek, Greek Extended and General Punctuation, where that is the same in all four Unicodes (outside them it is not everywhere: U+0295 changed in 17). So Greek text stays native (`search text: Greek in capitals`). js::tests::lower_case_is_the_runtimes holds every answer against the bun at hand: 298,794 code points alone and 3,231 in each of four places beside a capital sigma, no difference with bun 1.4.0 on Linux (tests built with Rust 1.97.1 and with 1.100.1) and bun 1.4.4 on macOS (system ICU 78.1; Rust 1.99.0). Rare in practice: Latin Extended-D holds a few letters of Mayan and African orthographies (Ꞌ, ꞵ) and of medieval Latin. 3 cases handed back (Glagolitic, an unassigned code point, a sigma beside U+0295), and 3 native beside them (sigmas beside an apostrophe, a combining mark and a quotation mark), on an index of their own (rs/parity/db/lower.json)."
+ts = "src/cache.ts:1528 cleanSnippet; src/index.ts:900 lowerQuery; src/index.ts:927"
+rs = "rs/src/js.rs to_lower_case_for, lowercase_unsure, final_sigma; rs/src/unicode.rs; rs/unicode.gen.mjs"
+note = "The binary uses lower-case mappings recorded from Bun (Unicode 17). Two cases in rs/parity.json still go back on Linux and macOS, a query containing a letter whose lower case changed in Unicode 14 and one with sigma beside a letter whose classification changed. Uncertainty in page text can now be harmless for the word being sought. The Glagolitic, unassigned code point and sigma text cases in rs/parity/db/lower.json now run natively."
 
 [[feature]]
 name = "search: machine states that go back"
 status = "partial"
 ts = "src/auth.ts:16 autoLoadEnv"
 rs = "rs/src/runtime.rs; rs/src/time.rs; rs/src/main.rs machine, loadable"
-note = "Handed back. (1) Any variable in the environment whose name begins with BUN_, NODE_, MIMALLOC_ or ICU_, whatever its value, except BUN_INSTALL: the runtime and the libraries inside it read these for themselves (NODE_DEBUG prints a warning, BUN_JSC_* and MIMALLOC_VERBOSE report on stderr, BUN_RUNTIME_TRANSPILER_CACHE_PATH leaves files behind, NODE_ENV and BUN_ENV choose the .env files, BUN_OPTIONS and NODE_OPTIONS add options), and none of it is imitated. Worth knowing: this includes NODE_EXTRA_CA_CERTS and NODE_TLS_REJECT_UNAUTHORIZED, which machines behind a company proxy often have set, and NODE_PATH; with them every search goes back although the output would be the same (compared for 50 such names by hand, not kept as cases). BUN_INSTALL, which bun's installer puts into the shell's profile, is compared and answered natively, and so is what `bun run` and `npm run` add (NODE, npm_*). 15 cases. (2) A .env* file in the current directory, or .env.local/.env in the package directory, in which the letters TZ, BUN, NODE or ICU appear anywhere, or which is not a plain file (bun and src/auth.ts load those files, and TZ changes the printed time; files without those letters are ignored, ONENOTE_CLIENT_ID and the like included). 10 cases. (3) A bunfig.toml in the directory, the home directory or XDG_CONFIG_HOME. 4 cases. (4) No HOME (no case: the runner always sets one). (5) A TZ that is a rule, a path, lower-case or empty (the runtime reads those its own way). 14 cases. (6) A zone and time for which the two time zone databases differ: see the entry on the time of the last sync; this one is the common case in Western Canada, Cuba and Morocco. 25 cases. (7) An index last written in the last millisecond of a second: the runtime turns the file's time into milliseconds in floating point and bun 1.4.0 shows the next second from 122 ns before it; Rust leaves the whole last millisecond to it, one index in a thousand. 3 cases. (8) A package directory with `?` or a backslash in its path, or reached through a link from one: bun cannot load a program from there and the TypeScript ends with `Module not found`. 4 cases, which cannot be marked (the --handback check gives every case a stand-in directory). For the system's own time zone see its entry. On Windows the names of variables are the same in any case, so there `node_debug` is NODE_DEBUG (a case). ONENOTE_CACHE_DIR is not read by Rust at all: with an index that has pages the TypeScript never looks at the cache directory either (a case)."
+note = "Handed back. (1) Any variable in the environment whose name begins with BUN_, NODE_, MIMALLOC_ or ICU_, whatever its value, except BUN_INSTALL: the runtime and the libraries inside it read these for themselves (NODE_DEBUG prints a warning, BUN_JSC_* and MIMALLOC_VERBOSE report on stderr, BUN_RUNTIME_TRANSPILER_CACHE_PATH leaves files behind, NODE_ENV and BUN_ENV choose the .env files, BUN_OPTIONS and NODE_OPTIONS add options), and none of it is imitated. Worth knowing: this includes NODE_EXTRA_CA_CERTS and NODE_TLS_REJECT_UNAUTHORIZED, which machines behind a company proxy often have set, and NODE_PATH; with them every search goes back although the output would be the same (compared for 50 such names by hand, not kept as cases). BUN_INSTALL, which bun's installer puts into the shell's profile, is compared and answered natively, and so is what `bun run` and `npm run` add (NODE, npm_*). 15 cases. (2) A .env* file in the current directory, or .env.local/.env in the package directory, in which the letters TZ, BUN, NODE or ICU appear anywhere, or which is not a plain file (bun and src/auth.ts load those files, and TZ changes the printed time; files without those letters are ignored, ONENOTE_CLIENT_ID and the like included). 10 cases. (3) A bunfig.toml in the directory, the home directory or XDG_CONFIG_HOME. 4 cases. (4) No HOME (no case: the runner always sets one). (5) A TZ that is a rule, a path, lower-case or empty (the runtime reads those its own way). 14 cases. (6) A zone and time for which the two time zone databases differ: see the entry on the time of the last sync; this one is the common case in Western Canada, Cuba and Morocco. 25 cases. (7) An index last written in the last millisecond of a second: the runtime turns the file's time into milliseconds in floating point and bun 1.4.0 shows the next second from 122 ns before it; Rust leaves the whole last millisecond to it, one index in a thousand. 3 cases. (8) A package directory with `?` or a backslash in its path, or reached through a link from one: bun cannot load a program from there and the TypeScript ends with `Module not found`. 4 cases, which cannot be marked (the --handback check gives every case a stand-in directory). For the system's own time zone see its entry. On Windows the names of variables are the same in any case, so there `node_debug` is NODE_DEBUG (a case). ONENOTE_CACHE_DIR selects the section file directory. It does not move the index and has no effect when the indexed search succeeds."
 
 [[feature]]
 name = "search --online"
 status = "verified"
-ts = "src/index.ts:795; src/graph.ts:470 searchPages"
+ts = "src/index.ts:800; src/graph.ts:470 searchPages"
 rs = "rs/src/online.rs search; rs/src/graph.rs ask; rs/src/commands.rs"
 proof = "rs/parity-graph.json the `search --online: …` cases that are not marked handback for the system (10 of 12 on Linux and macOS, 9 on Windows) and `sign-in: search --online`: TypeScript against the binary, both behind the stand-in for Graph and for the sign-in service (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
 note = "Since PR #15. Microsoft Graph's section-level search, and the address of each hit from OneDrive. The search is a POST that only asks, so it may go back after it was sent. Handed back: a hit whose name cannot be decoded or whose address is none, values of another type than Graph's, no config.json, the placeholder client id on Windows. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
-# ───────────────────── Commands not ported ─────────────────────
+# ───────────────────── Commands and remaining gaps ─────────────────────
 
 [[feature]]
 name = "notebooks create <name>"
@@ -713,38 +734,59 @@ name = "read <url>"
 status = "verified"
 ts = "src/index.ts:644; src/graph.ts:991 readOneNoteUrl"
 rs = "rs/src/read.rs; rs/src/render.rs; rs/src/commands.rs; rs/src/refs.rs"
-proof = "rs/parity-graph.json the cases named `read` or `read --html` that are not marked handback for the system (33 on Linux and macOS, 24 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
-note = "--html; prints the content sha on stderr. A page, the pages of a section or the sections of a notebook, by path, ID or address, and a media file by its address. On Windows a page with media, and one with a link to another page once there is a search index, go back; so does, everywhere, a link that cannot be decoded and a page with `İ` in it. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+proof = "rs/parity-graph.json the cases named `read` or `read --html` that are not marked handback for the system (35 on Linux and macOS, 26 on Windows): TypeScript against the binary, both behind the stand-in for Graph (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
+note = "--html; prints the content sha on stderr. A page, the pages of a section or the sections of a notebook, by path, ID or address, and a media file by its address. On Windows a page with media, and one with a link to another page once there is a search index, go back. The binary now handles a link that cannot be decoded and a page with `İ` in it. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
 
 [[feature]]
 name = "export <ref> <output>"
-status = "partial"
+status = "verified"
 ts = "src/index.ts:674; src/export.ts:308 exportRef"
 rs = "rs/src/export.rs; rs/src/render.rs; rs/src/paths.rs"
-note = "Page, section, section group or notebook to Markdown or HTML with media; --assets-dir, --format, the [date] token, the walk through OneDrive when a library is over Graph's 5,000-item limit. Rust exports a page and a section on Linux and macOS: 14 cases named `export` of rs/parity-graph.json, which compare the files written too (and the requests as a set, as media are downloaded side by side). Handed back: a notebook, a section group, a section in which a page fails, and everything on Windows. Different: the progress lines come at the end, not as they happen; whether to accept that is the owner's decision. That is also why a notebook and a section group are not ported: their progress would be held back to the end, and a page that fails late would make the TypeScript do the whole export again after files were written. Every failure has to be answered here first. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
+proof = "rs/parity-graph.json 33 native export cases on Linux and macOS with pipes and a pseudo-terminal, including comparison of requests and output files where the root is fixed"
+note = "The cases export a page, a section or a notebook including nested section groups to Markdown or HTML with media. Covers --assets-dir, --format, [date] and enumeration through OneDrive above Graph's 5,000-item limit. After starting a multi-page export Rust reports errors itself. A separate binary-only check in rs/parity/sync.mjs confirms progress before a delayed failure and no restart. The files left after a racing failure can differ."
+
+[[feature]]
+name = "export on Windows"
+status = "missing"
+ts = "src/index.ts:674; src/export.ts:308 exportRef"
+rs = "rs/src/commands.rs; rs/src/export.rs"
+note = "The native path and date handling is specific to Linux and macOS. All 33 export cases in rs/parity-graph.json hand back on Windows."
+
+[[feature]]
+name = "export when one of several parallel page requests fails"
+status = "partial"
+ts = "src/export.ts:308 exportRef"
+rs = "rs/src/export.rs"
+note = "Rust fetches five pages at a time and writes the others in that batch in section order even if one fails. TypeScript writes as each arrives, so a different set of pages can survive an error. The delayed failure fixture exercises only one order."
 
 [[feature]]
 name = "sync"
-status = "missing"
-ts = "src/index.ts:714; src/cache.ts:924 syncCache; src/cache.ts:1042 syncAccountCache; src/cache.ts:974 syncApiOnlySection"
-note = "-a, -n, -s. Downloads every section, writes the section files and the index."
+status = "verified"
+ts = "src/index.ts:714; src/cache.ts:966 syncCache; src/cache.ts:1088 syncAccountCache; src/cache.ts:1020 syncApiOnlySection"
+rs = "rs/src/commands.rs; rs/src/sync.rs; rs/src/cache.rs; rs/src/graph.rs"
+proof = "rs/parity/sync.mjs compares output, exit status, requests, section files and index contents after each step on Linux and macOS"
+note = "Compares -a, -n and -s, pagination, incremental downloads, retagging, personal accounts with HTML pages, throttling and failure of one or all accounts. A failed account is named on stderr, others still sync and the command exits 1. The comparison normalizes timing, an invalid URL message and an extra index path in a Rust error. It sorts requests and ignores duplicate requests in selected failure cases. Client setup, Windows, network settings and terminal progress have separate entries."
 
 [[feature]]
 name = "sync progress display"
-status = "missing"
-ts = "src/sync-ui.tsx:164 runSyncUI; src/sync-ui.tsx:41 SyncUI"
-note = "An ink (React) interface on a terminal, plain lines otherwise. The interface is tied to a JavaScript library; whether it moves, and as what, is the owner's to decide."
+status = "partial"
+ts = "src/sync-ui.tsx:166 runSyncUI; src/sync-ui.tsx:41 SyncUI"
+rs = "rs/src/progress.rs; rs/src/sync.rs"
+proof = "rs/parity/sync.mjs checks plain output and compares the final screen on a pseudo-terminal, including CI and account failures"
+note = "Elapsed time, ETA and speed are normalized. Rust redraws with its own escape sequences and leaves the cursor visible. The comparison does not establish the timing, styling or intermediate frames of the Ink display."
 
 [[feature]]
 name = "reindex"
-status = "missing"
-ts = "src/index.ts:734; src/cache.ts:1663 rebuildSearchIndex; src/cache.ts:785 upsertSectionToIndex"
-note = "Deletes the index and rebuilds it from the section files. Left alone on purpose until the owner has looked at it: it only reads one directory deep, so after a current sync (which writes <account>/<notebook>/) it deletes the index and rebuilds it from nothing (a case: `Search index rebuilt: 0 sections indexed.`). 3 cases are handed back."
+status = "verified"
+ts = "src/index.ts:739; src/cache.ts:1704 rebuildSearchIndex; src/cache.ts:785 upsertSectionToIndex"
+rs = "rs/src/cache.rs reindex, section_files, accounts_of; rs/src/commands.rs"
+proof = "rs/parity.json three reindex cases; rs/parity/sync.mjs checks the resulting rows and searches in both cache layouts, including 6 sections for one account and 12 for two"
+note = "On Linux and macOS reindex now reads both notebook directories and account/notebook directories. It can recover an older file's account from the previous index. The comparisons include empty and malformed caches and an invalid index. Rust rebuilds in a transaction to preserve a valid index on interruption. A file that SQLite rejects as a database is removed first. The kill tests exercise Rust alone."
 
 [[feature]]
 name = "init"
 status = "verified"
-ts = "src/index.ts:1041"
+ts = "src/index.ts:1046"
 rs = "rs/src/commands.rs; rs/src/graph.rs sign_in"
 proof = "rs/parity-graph.json the `init: …` cases that are not marked handback for the system (3 of 4 on Linux and macOS, 2 on Windows) and `sign-in: init`: TypeScript against the binary, both behind the stand-in for Graph and for the sign-in service (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in (rs/parity/auth.mjs), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/proof.sh runs them, and the --handback check, in the parity job on linux-x64, darwin-arm64 and win32-x64"
 note = "Since PR #15. Signs in if needed (a refresh, or a device code after a refusal), then prints the accounts. Handed back: no config.json (the TypeScript writes one first), the placeholder client id on Windows. Handed back as for every Graph command: a token cache the binary leaves to the TypeScript, a proxy or CA variable or a .env file that could set one, and the terminals and variables under which an error is not printed here (each its own entry below)."
@@ -752,7 +794,7 @@ note = "Since PR #15. Signs in if needed (a refresh, or a device code after a re
 [[feature]]
 name = "auth login"
 status = "verified"
-ts = "src/index.ts:1061; src/auth.ts:275 login; src/auth.ts:202 interactiveFlow"
+ts = "src/index.ts:1066; src/auth.ts:275 login; src/auth.ts:202 interactiveFlow"
 rs = "rs/src/login.rs sign_in; rs/src/loopback.rs; rs/src/auth.rs with; rs/src/persist.rs"
 proof = "rs/parity/login.mjs: 48 tests on Linux and macOS, 45 on Windows: 37 (35 on Windows) play a sign-in through with the TypeScript and with the binary, with a stand-in for the service and for the browser on 127.0.0.1, and compare both outputs, the exit code, the address, what the browser is shown, what the service is asked and the token cache byte for byte; the others are for what only the binary does. Also the `auth login` cases of rs/parity-graph.json that are not marked handback for the system (3 of 5 on Linux and macOS, 2 on Windows). rs/parity/proof.sh runs them in the parity job on linux-x64, darwin-arm64 and win32-x64"
 note = "Since PR #15. The browser with PKCE and a listener on this machine, or the pasted address. Both accept only a redirect with the state of the sign-in they have started, an error included; any other ends the sign-in. All that hands back does so before the browser is opened: no config.json, another authority, a cache the binary leaves to the TypeScript, FORCE_COLOR, a .env file that names ONENOTE_, the placeholder client id on Windows. On Windows neither opens a browser (`start` is no program); the address is printed. Different: the binary listens on both addresses of localhost, bun on one; a cache that cannot be written is an error before anything is asked, and a sign-in that cannot be saved is an error. Found by the review of PR #15 and left: an answer of the service that takes more than two minutes is an error (the TypeScript waits); `auth logout --all` in another terminal during the last step makes the sign-in end with an error, where the TypeScript, by its source, saves the new account; malformed answers, which Microsoft does not send, give other errors or fields. Never run against Microsoft's real sign-in service or with a real browser."
@@ -760,7 +802,7 @@ note = "Since PR #15. The browser with PKCE and a listener on this machine, or t
 [[feature]]
 name = "auth logout [email] / --all"
 status = "verified"
-ts = "src/index.ts:1076; src/auth.ts:330 logout; src/auth.ts:365 logoutAll"
+ts = "src/index.ts:1081; src/auth.ts:330 logout; src/auth.ts:365 logoutAll"
 rs = "rs/src/commands.rs logout; rs/src/auth.rs remove; rs/src/persist.rs discard"
 proof = "rs/parity-graph.json the `auth logout: …` cases that are not marked handback (19 of 21 on Linux and macOS, 18 on Windows): TypeScript against the binary, both behind the stand-in for Graph and for the sign-in service (rs/parity/graph.mjs, 127.0.0.1) with a made-up sign-in, comparing the requests with every field and the token cache byte for byte (times that depend on the run normalised), on pipes and, on Linux and macOS, on a pseudo-terminal too. rs/parity/refresh.mjs for a sign-out during a refresh and for what a killed command left. rs/parity/proof.sh runs them in the parity job on linux-x64, darwin-arm64 and win32-x64"
 note = "Since PR #14. With an address it writes the cache as a refresh does, under the same lock; if that is not free in 5 s, or no new file can be made beside the cache, it goes back, and with a full disk or a read-only cache it ends with an error. --all does not wait: it removes the cache and, before and after that, a new file a killed command may have left beside it. Since PR #15 `auth logout` without a cache, or with nobody in it, removes such a file too, and so does the TypeScript. Handed back: an address that is not ASCII, a cache that is not JSON (not for --all), the placeholder client id on Windows."
@@ -768,7 +810,7 @@ note = "Since PR #14. With an address it writes the cache as a refresh does, und
 [[feature]]
 name = "upgrade [--check] [--to <version>], and the update notice"
 status = "partial"
-ts = "src/index.ts:19 onStart; src/index.ts:1160 upgrade; updates.mjs"
+ts = "src/index.ts:19 onStart; src/index.ts:1165 upgrade; updates.mjs"
 rs = "rs/src/update_check.rs; rs/src/main.rs upgrade_args"
 note = "Added with rustify's updates template (level U1), not by the port. The binary looks for the day's check, starts it, and prints the notice itself after the output (rs/tests/updates.rs, 4 tests that run the binary and the TypeScript against a registry on 127.0.0.1). `upgrade` with --check or --to starts updates.mjs with node or bun, the script the TypeScript's `upgrade` runs; its other spellings go back. An install is not compared."
 
@@ -786,7 +828,7 @@ name = "Microsoft Graph requests (retries on 429, error text)"
 status = "partial"
 ts = "src/graph.ts:110 graphFetch; src/graph-base.ts graphBase; src/cache.ts:53 graphFetchRaw; src/read-render.ts:202 fetchAuthed"
 rs = "rs/src/graph.rs; rs/src/jsurl.rs; rs/src/json.rs"
-note = "As graphFetch does it, for the ported commands: the URL as the WHATWG parser writes it, the token and Content-Type headers, up to five retries on 429 after Retry-After or 2, 4, 8, 16, 32 s, `Graph API <status>: <message>` with the message from the JSON error or the body, JSON.parse of the answer; and fetchAuthed for the media of `read` and `export`. ONENOTE_GRAPH_BASE (src/graph-base.ts, added for this) points both at a stand-in, only at http://127.0.0.1:<port> and, since PR #15, only in a parity run's home directory; graphAddress there leads whole Graph addresses to it too. A request that only reads is handed back for an answer that is not JSON or not UTF-8, a dropped connection, a redirect, a body over the size limit, the OneDrive fallbacks. A change (POST, PATCH, DELETE) is sent once, everything that could hand back being settled before it; if it would be the first request of the command, whether a connection can be made is tried first, so without a network the TypeScript still answers. After it nothing is handed back: redirects on Graph's host are followed as fetch does, and what bun says about an answer that is not JSON is reproduced (a unit test compares 20,000 made-up texts). Different after a change: a redirect to another host or with a relative path is refused, an answer that is not HTTP gets other words, an id or name that is a list or an object is printed as JSON. graphFetchRaw (sync) is not ported. Never run against the real Graph. Rust's client is ureq 3.5.2 with rustls and ring, Mozilla's roots, no proxy."
+note = "As graphFetch does it, for the ported commands: the URL as the WHATWG parser writes it, the token and Content-Type headers, up to five retries on 429 after Retry-After or 2, 4, 8, 16, 32 s, `Graph API <status>: <message>` with the message from the JSON error or the body, JSON.parse of the answer; and fetchAuthed for the media of `read` and `export`. ONENOTE_GRAPH_BASE (src/graph-base.ts, added for this) points both at a stand-in, only at http://127.0.0.1:<port> and, since PR #15, only in a parity run's home directory; graphAddress there leads whole Graph addresses to it too. An ordinary Graph read before any changes can hand back for an answer that is not JSON or not UTF-8, a dropped connection, a redirect, a body over the size limit, the OneDrive fallbacks. A change (POST, PATCH, DELETE) is sent once, everything that could hand back being settled before it; if it would be the first request of the command, whether a connection can be made is tried first, so without a network the TypeScript still answers. After it nothing is handed back: redirects on Graph's host are followed as fetch does, and what bun says about an answer that is not JSON is reproduced (a unit test compares 20,000 made-up texts). Different after a change: a redirect to another host or with a relative path is refused, an answer that is not HTTP gets other words, an id or name that is a list or an object is printed as JSON. For graphFetchRaw in sync, rs/src/graph.rs follows file redirects without forwarding the token to another host. It retries 429 up to three times, waiting Retry-After capped at a minute or 10, 20 and 40 seconds. rs/parity/sync.mjs exercises redirects and a busy server with stand-ins. Never run against the real Graph. Rust's client is ureq 3.5.2 with rustls and ring, Mozilla's roots, no proxy."
 
 [[feature]]
 name = "<ref> arguments: path, Graph ID, OneNote URL"
@@ -798,17 +840,17 @@ note = "Ported for every command that takes one: paths (with the 24-hour noteboo
 [[feature]]
 name = "--help, --version, usage errors, and how failures are reported"
 status = "partial"
-ts = "src/index.ts:166 yargs; src/index.ts:1174 epilogue; src/index.ts:1184 strict, help, version, fail; src/index.ts:1189 version"
+ts = "src/index.ts:166 yargs; src/index.ts:1179 epilogue; src/index.ts:1189 strict, help, version, fail; src/index.ts:1194 version"
 rs = "rs/src/args.rs; rs/src/help.rs; rs/src/help/; rs/help.gen.mjs; rs/src/commands.rs"
 note = "Native: --help and `help` of every command, --version, and the usage errors, in every language yargs has (the texts are recorded in rs/src/help/ by rs/help.gen.mjs, which proof.sh checks). 100 of the `usage:` cases of rs/parity-graph.json on Linux and macOS, 99 on Windows; `cargo test` compares 20,000 made-up command lines with the project's own yargs (rs/parity/yargs.ts). Since PR #15 --version prints the version in the package's own package.json, in both, also in a global install, where it was `unknown` (the case `usage: --version of a global install`, not on Windows, and the smoke line `[native] onenote --version => . !> unknown` on all six platforms). Rust hands back the spellings it does not read: `-l5`, `-abc`, `--no-…`, `--json=true`, camel-case names, `--`, options given twice, values that start with a dash, counts that are not plain digits; and FORCE_COLOR, YARGS_DISABLE_WRAP, a narrow terminal, a Windows console."
 
 [[feature]]
 name = "page rendering: OneNote HTML to Markdown, downloaded media, re-resolved links"
 status = "verified"
-ts = "src/read-render.ts:465 renderHtmlForRead; src/read-render.ts:556 renderHtmlForExport; src/read-render.ts:254 cacheOneNoteResource; src/index.ts:29 link resolver"
+ts = "src/read-render.ts:472 renderHtmlForRead; src/read-render.ts:563 renderHtmlForExport; src/read-render.ts:254 cacheOneNoteResource; src/index.ts:29 link resolver"
 rs = "rs/src/render.rs; rs/src/regex.rs"
 proof = "rs/src/render.rs pages_come_out_as_the_typescript_makes_them (20,000 made-up pages and Markdown texts, rs/parity/render.ts, compared with the TypeScript's own renderer; `cargo test`, run by rs/parity/proof.sh in the parity job on linux-x64, darwin-arm64 and win32-x64); the `read` and `export` cases of rs/parity-graph.json for media and links"
-note = "ONENOTE_READ_ASSET_DIR moves the media directory. Media are handed back on Windows, as is a link looked up in the search index there. A page full of tags that are never closed takes a fraction of a second where the TypeScript takes seconds."
+note = "ONENOTE_READ_ASSET_DIR moves the media directory. Media are handed back on Windows, as is a link looked up in the search index there. A page full of tags that are never closed takes a fraction of a second where the TypeScript takes seconds. The read cases also compare a table after `İ` and the URI error for a malformed link."
 
 [[feature]]
 name = "Markdown to HTML for --md"
@@ -827,20 +869,27 @@ note = "Shown by `read`, asked for by `pages update -a replace` and the deletes:
 
 [[feature]]
 name = "section files: .onenote/cache/<account>/<notebook>/<section>.json and .one, ONENOTE_CACHE_DIR"
-status = "missing"
-ts = "src/cache.ts:15; src/cache.ts:1224; src/cache.ts:889 migrateLegacyCacheToAccount"
-note = "Written by sync, read by reindex, by the search fallback and by the <ref> lookups."
+status = "verified"
+ts = "src/cache.ts:15; src/cache.ts:1281; src/cache.ts:928 migrateLegacyCacheToAccount"
+rs = "rs/src/cache.rs; rs/src/sync.rs"
+proof = "rs/parity/sync.mjs compares the section bytes by hash and the JSON except cachedAt, then continues from each implementation's cache with the other"
+note = "Sync on Linux and macOS writes account/notebook directories, migrates the older notebook layout and honors ONENOTE_CACHE_DIR. The suite exercises a second sync, an update and two accounts with identical notebooks. Reference resolution has separate limits."
 
 [[feature]]
 name = "text, page and tag extraction from .one files"
-status = "missing"
+status = "verified"
 ts = "src/cache.ts:98 extractTextBlocks; src/cache.ts:245 extractPageGuids; src/cache.ts:307 extractPages; src/cache.ts:664 extractTodoPageGuids; src/cache.ts:730 extractTagLines"
+rs = "rs/src/one.rs; rs/src/cache.rs; rs/src/sync.rs"
+proof = "rs/parity/sync.mjs generates .one sections and compares the resulting section records and searchable pages; rs/parity/index-rows.ts compares indexed tags and text"
+note = "The generated sections cover UTF-8 and UTF-16 at odd and even offsets, a split surrogate, page GUIDs, checkboxes, attachments and noise. Scope is the synthetic data on Linux and macOS."
 
 [[feature]]
 name = "search index: writing"
-status = "missing"
-ts = "src/cache.ts:530 openSearchDb; src/cache.ts:785 upsertSectionToIndex; src/cache.ts:1157 retag"
-note = "By sync and reindex."
+status = "verified"
+ts = "src/cache.ts:530 openSearchDb; src/cache.ts:785 upsertSectionToIndex; src/cache.ts:1214 retag"
+rs = "rs/src/cache.rs; rs/src/sync.rs"
+proof = "rs/parity/sync.mjs compares sync and reindex results and checks recovery of missing pages without a second download; rs/parity/index-rows.ts checks integrity, schema, rows, full-text terms and a sample query"
+note = "The comparisons on Linux and macOS include account isolation, retagging and reuse of the other implementation's index. They compare logical contents. The test does not compare raw SQLite bytes. Rust uses atomic file replacements and transactions. Interruption and recovery checks are binary-only."
 
 [[feature]]
 name = "debug-tags (developer tool, `bun run src/debug-tags.ts`)"

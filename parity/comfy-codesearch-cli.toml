@@ -1,4 +1,4 @@
-reconciled = "1615db4"
+reconciled = "fe094ed"
 
 [[feature]]
 name = "Run an HTTP search and report HTTP status errors"
@@ -35,7 +35,7 @@ status = "partial"
 ts = "cli.ts; updates.mjs"
 rs = "rs/src/main.rs; rs/src/update_check.rs"
 proof = "tests/updates.test.mjs"
-note = "Uses the rustify updates template v4: level/off-switch gating, per-copy state scheduling, and stderr notice printing at exit run in Rust, while the background npm registry check and global installer detection spawn updates.mjs check via node or bun on PATH. tests/updates.test.mjs compares native search, handed-back search, and dist/cli.mjs for a Bun global install (CI toggle and PTY notice on Linux/macOS); terminal notice checks skip on Windows (win32-x64 is in parity-platforms)."
+note = "Template v9 checks settings and schedules per copy. Rust prints the exit notice on native searches. JavaScript prints it on delegated searches. The background check uses updates.mjs with Node or Bun. tests/updates.test.mjs exercises a native search, a delegated search and dist/cli.mjs. It covers the registry, the installer, the user’s npm settings and a project file that also names a token. Terminal and stand-in install checks skip Windows."
 
 [[feature]]
 name = "Self-update command (upgrade [--check] [--to <version>])"
