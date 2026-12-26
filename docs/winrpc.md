@@ -27,13 +27,15 @@ of replies in `ahk-repl`.
   - `serve` runs the server and `tray` runs the tray icon. `upgrade` uses
     `updates.mjs`.
   - `ahk-repl` uses readline at a terminal.
-  - The client hands back initial connection failures, HTTPS, IPv6,
-    proxies, hostnames other than `localhost` and non-English output.
+  - The client hands back initial connection failures, HTTPS, IPv6
+    literals, proxies, hostnames other than `localhost` and non-English
+    help and usage errors.
 
 ## Release checks
 
-The release compared Rust with Bun 1.5.0 using 645 cases and a local
-stand-in server on 127.0.0.1. No case starts `serve` or runs AutoHotkey.
+The release compared Rust with Bun 1.5.0 using 645 cases and a stand-in
+server on loopback (`127.0.0.1` or `::1`). No case starts `serve` or runs
+AutoHotkey.
 
 | Platform | Native | JavaScript | Skipped |
 |---|---:|---:|---:|
@@ -41,9 +43,11 @@ stand-in server on 127.0.0.1. No case starts `serve` or runs AutoHotkey.
 | darwin-arm64 | 543 | 102 | 0 |
 | win32-x64 | 517 | 102 | 26 |
 
-Linux and macOS also run the comparison on a terminal. The Rust unit
-tests replay 9,966 command lines as yargs reads them. The ledger tracks
-50 features, with 12 verified, 1 ported, 4 partial and 33 missing.
+Linux and macOS repeat the comparison on a terminal for 627 cases.
+The other 18 opt out, including the six reply-order cases below.
+The Rust unit tests replay 9,966 command lines as yargs reads them.
+The ledger tracks 50 features, with 12 verified, 1 ported, 4 partial
+and 33 missing.
 
 ## Reply order in `ahk-repl`
 
