@@ -166,7 +166,7 @@ status = "partial"
 ts = "src/index.ts:234; updates.mjs:1290 upgrade"
 rs = "rs/src/args.rs upgrade; rs/src/update_check.rs upgrade"
 proof = "rs/tests/updates.rs and test/updates.test.ts"
-note = "Rust handles help and usage errors and starts updates.mjs with Node or Bun for the upgrade itself. Template v9 omits a conflicting sign-in variable and explains the omission on install failure. A setting that could direct the install blocks it. Separate tests use a mock registry and package manager. The parity cases exercise help and usage only."
+note = "Rust handles help and usage errors and starts updates.mjs with Node or Bun for the upgrade itself. Template v9 omits a conflicting sign-in variable and explains the omission on install failure. A project setting that could direct the install blocks it. Separate tests use a mock registry and package manager. The parity cases exercise help and usage only."
 
 [[feature]]
 name = "tray [--port]"
@@ -254,7 +254,7 @@ note = "A global installation checks at most daily and notifies on a terminal. T
 name = "serve and tray look for a newer version"
 status = "missing"
 ts = "src/index.ts:39; src/tray.ts:209"
-note = "Once a day while they run: serve writes each new notice once to its log with `[update]` in front, the tray shows it in its tooltip. Neither installs or restarts anything."
+note = "The server logs each daily update notice once with an [update] prefix. The tray uses its tooltip. A user can opt into background installs with WINRPC_UPDATES=auto. Neither starts a new process to replace itself. The update takes effect on the next start."
 
 [[feature]]
 name = "lock show: answers the binary does not read as bun does"
