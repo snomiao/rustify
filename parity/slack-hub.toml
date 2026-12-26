@@ -1,28 +1,34 @@
 # Parity ledger for slack-hub. Format and rules: parity/README.md.
 #
-# Reconciled on 2026-12-20 against 7ecd47f, the head of slack-hub's
-# feat/rust-only-switch: the branch of PR #172, not main. PR #172 makes
-# `slack` run on the Rust binary alone, and merges the ten PRs that made
-# each part of it answer natively: #162 the environment and config files,
+# Reconciled through 59e3231, a local rehearsal combining PR #172
+# (6f176fc, native CLI) with PR #173 (d98cb127, guarded hybrid updater).
+# This is a source comparison. It does not establish a merge or a release.
+# The last full review covered 7ecd47f on 2026-12-20. Since then the five
+# changed TypeScript files were ts/askPush.ts, ts/cli.ts, ts/profiles.ts,
+# ts/projectEnv.ts and ts/slack.ts. Their affected features were checked
+# against the integrated Rust source and tests. Older case counts and
+# line references in unchanged entries describe their original reviews.
+#
+# PR #172 removes the TypeScript fallback for `slack` commands. It combines
+# ten PRs covering #162 the environment and config files,
 # #163 auth, login, the browser imports and relay, #164 yargs' help and
 # usage errors in every language and at any width, #165 the shared
 # machinery (JSON, fetch, lower case, RegExps, the newline repair, the
 # resolvers), #166 time zones, the local clock and --at, #167 ask and poll,
 # #168 the read family, #169 the write commands, #170 settings, scope,
-# outbox, sent and jobs, #171 stream, watch, tail and agent. Each entry was
-# checked against those PRs and the suites on that branch; the TypeScript
-# changed since 7623e19 only in `auth ls` (#160).
+# outbox, sent and jobs, #171 stream, watch, tail and agent.
 #
-# The binary answers every invocation itself. Nothing is handed back to the
-# JavaScript any more: rs/src/js_fallback.rs is gone (its package-root
-# lookup is rs/src/package.rs), and with it SLACK_HUB_NO_NATIVE,
+# The binary handles command dispatch. It still needs Node or Bun for
+# registry checks and installs. The old fallback to the TypeScript CLI in
+# rs/src/js_fallback.rs is gone. rs/src/package.rs finds the package root.
+# PR #172 also removes SLACK_HUB_NO_NATIVE,
 # RUSTIFY_HANDBACK_TRACE, the `not available in the standalone binary yet`
 # and `it needs bun` messages, and the messages that named
 # SLACK_HUB_NO_NATIVE=1 after a write. A command without a NATIVE entry is
 # an internal error; the unit test every_command_has_a_handler checks that
 # every command of the generated table has one. `parity: without bun`
-# checks that the binary answers the same with neither bun nor node on
-# PATH. The npm package is `"mode": "native"` and ships no TypeScript CLI
+# compares ordinary commands with neither bun nor node on PATH.
+# The proposed npm package is `"mode": "native"` and ships no TypeScript CLI
 # (docs/slack-hub.md).
 #
 # `verified` means that passing cases of the parity suites prove the entry.
@@ -36,11 +42,17 @@
 # run in rustify's parity job against the binary CI has just built, on
 # linux-x64, darwin-arm64 and win32-x64. Each system also runs the suites'
 # clock cases without TZ in its own zone, the runner put into nine zones in
-# turn (tests/parity/system-zone.test.ts). Run 50505334094 at 7ecd47f
-# passed 3,547 cases on Linux, 3,500 on macOS and 3,339 on Windows (2, 2
-# and 173 skipped), and none failed; each of #162 to #171 had passed its
-# own parity run on the three systems. A `verified` holds for those three
-# systems. The corpora recorded from
+# turn (tests/parity/system-zone.test.ts).
+#
+# The full parity evidence is for PR #172 at 6f176fc9, run 51805081739.
+# All 25 test files ran on each platform with zero failures.
+#   linux-x64       3,628 passed,   2 skipped
+#   darwin-arm64    3,580 passed,   3 skipped
+#   win32-x64       3,410 passed, 183 skipped
+# Earlier run 50505334094 at 7ecd47f had 3,547, 3,500 and 3,339 passes
+# respectively. A `verified` entry covers only comparisons its suite ran.
+# The local rehearsal has no full three-platform run. Its additional
+# updater evidence is recorded below. The corpora recorded from
 # bun (tests/parity/dotenv.json, post-at.json, settings-yaml.json,
 # yaml-stringify.json, write-text.json, redact.json, ask-model.json,
 # win-path.json) are checked against bun by
@@ -50,14 +62,15 @@
 # A `native()` case (tests/parity/runner.ts `native`, imported as
 # `nativeCases` in send.test.ts and send-family.test.ts) runs the binary
 # alone, from a package root shaped as npm ships it (package.json,
-# locales/, updates.mjs, no TypeScript), against an answer written in the
+# locales/ and the updater scripts, no TypeScript), against an answer in the
 # test. It is a Rust-only expectation where the binary answers differently
 # from the TypeScript, and it proves only the binary's answer. Each one is
 # listed in the note of the entry it belongs to, marked Rust-only, for the
 # owner to bless or remove; PR #172 lists them all. Also Rust-only, with no
 # TypeScript counterpart: SLACK_HUB_PACKAGE_ROOT (rs/src/package.rs, the
 # launcher's rootEnv), the package root from which the binary reads
-# package.json, locales/ and updates.mjs. (`nativeWithRoot`, and
+# package.json, locales/ and updates.mjs. The local rehearsal also includes
+# update-guard.mjs. (`nativeWithRoot`, and
 # the local helpers named `native` or `nativeParity` in channel-files,
 # diagnostics, pinlog-todo and outbox-sent, compare with the TypeScript
 # like `parity`.) An entry whose whole behaviour is such a difference is
@@ -68,7 +81,7 @@
 # worker/ (the Cloudflare Worker) is keep_ts in projects.toml and has no
 # entry.
 
-reconciled = "7ecd47f"
+reconciled = "59e3231"
 
 # ───────────────────────────── Reading ─────────────────────────────
 
@@ -291,10 +304,10 @@ note = "Used when the token is a desktop session (xoxc + cookie) and none of --s
 [[feature]]
 name = "stream --grep"
 status = "verified"
-ts = "ts/stream.ts:674 runStream; ts/cli.ts:8934 dispatch"
+ts = "ts/stream.ts:730 runStream; ts/cli.ts:9067 stream"
 rs = "rs/src/stream.rs; rs/src/jsgrep.rs; rs/src/jsre.rs; rs/src/realtime.rs"
 proof = "tests/parity/realtime.test.ts"
-note = "All channels the identity is in, threads included. --ignore-case, --channel, --replies-to, --json, --once (exit 0 matches / 2 none / 3 failure), --since, --interval, --thread-window, --thread-scan, --calls-per-min, --as-user (default identity is the bot). Proven by `parity: stream` (39 cases) and three cases of `parity: main's diagnostics in the realtime commands`, on Linux, macOS and Windows (the two runs ended by a signal on Linux and macOS only): --once scans with each option, skipped, fatal, retried and rate-limited reads, and two polling runs ended by SIGTERM or SIGINT a second after a match (exit 0, state saved); more than a cycle or two of polling, --thread-scan's rotation, pacing past the first ten calls, unlimited retries without --once, SIGHUP and a second signal are covered by no case. Since #171 the pattern is read by the grammar JavaScriptCore uses without the u flag (rs/src/jsgrep.rs: Annex B, named groups, the `(?ims-ims:…)` modifiers): a --grep JavaScriptCore refuses gets its message, `\\u{…}` without the u flag means what it means there, and an --interval or --reconcile past 2^31-1 ms is bun's warning and a 1 ms wait; proven by the refused patterns and --once runs of `parity: stream`, `stream -e \"(\"` in `cli: an identity, then the command line`, and jsgrep::tests (about 150 answers recorded from bun 1.4.4). -i past ASCII has its own entry. Rust-only (#171; for the owner): the overflow warning's pid is the binary's (`native: long-running commands where the TypeScript's answer is bun's`); with no case, a backreference inside `(?i:…)` without -i compares its text exactly where JavaScriptCore compares by case group, and nested quantifiers over groups that can match empty (`((a|)+)+?b`) run far slower than in bun. Bad --interval, --thread-window, --thread-scan and --reconcile values are reported as `Invalid --since format` (a TypeScript bug, copied; for the owner)."
+note = "All channels the identity is in, threads included. --ignore-case, --channel, --replies-to, --json, --once (exit 0 matches / 2 none / 3 failure), --since, --interval, --thread-window, --thread-scan, --calls-per-min, --as-user (default identity is the bot). Proven by `parity: stream` and three cases of `parity: main's diagnostics in the realtime commands`, on Linux, macOS and Windows (the two runs ended by a signal on Linux and macOS only): --once scans with each option, skipped, fatal, retried and rate-limited reads, and two polling runs ended by SIGTERM or SIGINT a second after a match (exit 0, state saved); more than a cycle or two of polling, --thread-scan's rotation, pacing past the first ten calls, unlimited retries without --once, SIGHUP and a second signal are covered by no case. Since #171 the pattern is read by the grammar JavaScriptCore uses without the u flag (rs/src/jsgrep.rs: Annex B, named groups, the `(?ims-ims:…)` modifiers): a --grep JavaScriptCore refuses gets its message, `\\u{…}` without the u flag means what it means there, and an --interval or --reconcile past 2^31-1 ms is bun's warning and a 1 ms wait; proven by the refused patterns and --once runs of `parity: stream`, `stream -e \"(\"` in `cli: an identity, then the command line`, and jsgrep::tests (about 150 answers recorded from bun 1.4.4). -i past ASCII has its own entry. Rust-only (#171; for the owner): the overflow warning's pid is the binary's (`native: long-running commands where the TypeScript's answer is bun's`); with no case, a backreference inside `(?i:…)` without -i compares its text exactly where JavaScriptCore compares by case group. Bad --interval, --thread-window, --thread-scan and --reconcile values are reported as `Invalid --since format` (a TypeScript bug, copied; for the owner). Rust now uses a linear matcher where it can translate the pattern, with backtracking for the rest. The Rust-only silent-server checks in tests/parity/robustness.test.ts exercise SIGINT and SIGTERM while a history request waits on Linux and macOS."
 
 [[feature]]
 name = "stream -i with a non-ASCII --grep (or a \\u / \\x escape)"
@@ -307,10 +320,10 @@ note = "Native since #171: -i folds by the case groups of bun's own RegExp, reco
 [[feature]]
 name = "stream: relay doorbell mode"
 status = "verified"
-ts = "ts/relay.ts:125 relaySubscriber; ts/stream.ts:555 ringBell"
-rs = "rs/src/relay.rs; rs/src/ws.rs; rs/src/stream.rs"
+ts = "ts/cli.ts:9182 relay; ts/projectEnv.ts:254 relayUrlFor; ts/relay.ts:6 relaySubscriber; ts/stream.ts:611 ringBell"
+rs = "rs/src/relay.rs; rs/src/ws.rs; rs/src/stream.rs:713 relay_env"
 proof = "tests/parity/realtime.test.ts"
-note = "WebSocket to the relay with SSE fallback, resumable by seq/epoch; SLACK_RELAY_URL, SLACK_RELAY_TOKEN, SLACK_RELAY_TRANSPORT; --no-relay, --reconcile, --reactions. Used only as the bot, and never with --once or --as-user (that case is in `parity: stream`). Proven by `parity: stream over the relay` (8 cases, Linux and macOS, each ended by SIGTERM once a line is printed): a bell read, printed and acked, reactions and --json reactions, a refused WebSocket falling back to SSE, SSE resuming from the saved seq/epoch, a refused token disabling the relay, an abnormal close and one reconnect, a hello with a gap. The relay is the mock's ws:// and http:// endpoints; wss:// and https://, the 25 s pings, the 70 s idle reconnect, acks batched at 32, back-off over several reconnects and the 2,000-bell backlog are covered by no case."
+note = "WebSocket to the relay with SSE fallback, resumable by seq/epoch; SLACK_RELAY_URL, SLACK_RELAY_TOKEN, SLACK_RELAY_TRANSPORT; --no-relay, --reconcile, --reactions. Used only as the bot, and never with --once or --as-user (that case is in `parity: stream`). Proven by `parity: stream over the relay` (8 cases, Linux and macOS, each ended by SIGTERM once a line is printed): a bell read, printed and acked, reactions and --json reactions, a refused WebSocket falling back to SSE, SSE resuming from the saved seq/epoch, a refused token disabling the relay, an abnormal close and one reconnect, a hello with a gap. The relay is the mock's ws:// and http:// endpoints; wss:// and https://, the 25 s pings, the 70 s idle reconnect, acks batched at 32, back-off over several reconnects and the 2,000-bell backlog are covered by no case. Project relay settings depend on the relay token. The project environment tests compare this decision through `relay health`. They do not exercise every stream transport."
 
 [[feature]]
 name = "stream --inbox (deliver matches to subscribing .slack-hub/ inboxes)"
@@ -330,10 +343,10 @@ note = "One per identity + grep + channels (+ --replies-to); makes the stream re
 [[feature]]
 name = "download <ref> [dest]"
 status = "verified"
-ts = "ts/cli.ts:5915 cmdDownload + ts/cli.ts:5910 parseFileId + dispatch ts/cli.ts:8533"
-rs = "rs/src/files.rs download, cmd_download; rs/src/api.rs raw_get"
-proof = "tests/parity/channel-files.test.ts"
-note = "Native on Linux, macOS and Windows: an F-id (any case) or a file permalink, files.info, the bytes fetched with the token (and the cookie, whatever the token), written to dest, into dest when it is a directory (the name's basename), else to the file's own name; then `✓ Downloaded name (size) → path`. Proven by `parity: download` (every byte written compared, statuses with node's reason phrases, no answer), `-w: download with a desktop session` and a terminal case. Without dest the file's name is used as a path, so a name like `../x` is written outside the working directory (a TypeScript bug, copied; for the owner). Answered natively since #165 and #168, where it used to hand back: a write that fails, in node:fs's words (`download into a directory that is not there`), a file: URL (`runtime: download of a file: URL`), an answer that redirects (`runtime: download that redirects`), and a compressed body decoded as bun's fetch decodes it, exactly one of gzip, deflate, br and zstd, two codings or an unknown one left as they came, a corrupt one failing in fetch's lines (12 `download: … body` cases). Rust-only, with no case: a body cut off mid-way is jsonOrSay's `the answer (HTTP n) was cut off` where bun throws its own network error, and fetch's redirect limit is 20 where the binary's is reqwest's 10 (#165; for the owner). On Windows bun 1.4 ends at a fetch of a file: URL, so `runtime: download of a file: URL` is not compared there."
+ts = "ts/cli.ts:5948 parseFileId; ts/cli.ts:5953 cmdDownload; ts/slack.ts:117 publicCookie; ts/cli.ts:8611 download"
+rs = "rs/src/files.rs:291 cmd_download; rs/src/api.rs:695 public_cookie; rs/src/api.rs:929 raw_get"
+proof = "tests/parity/channel-files.test.ts; tests/parity/project-env.test.ts"
+note = "Native on Linux, macOS and Windows: an F-id (any case) or a file permalink, files.info, the bytes fetched with the token and a cookie only for desktop tokens, written to dest, into dest when it is a directory (the name's basename), else to the file's own name; then `✓ Downloaded name (size) → path`. Proven by `parity: download` (every byte written compared, statuses with node's reason phrases, no answer), `-w: download with a desktop session` and a terminal case. Without dest the file's name is used as a path, so a name like `../x` is written outside the working directory (a TypeScript bug, copied; for the owner). Answered natively since #165 and #168, where it used to hand back: a write that fails, in node:fs's words (`download into a directory that is not there`), a file: URL (`runtime: download of a file: URL`), an answer that redirects (`runtime: download that redirects`), and a compressed body decoded as bun's fetch decodes it, exactly one of gzip, deflate, br and zstd, two codings or an unknown one left as they came, a corrupt one failing in fetch's lines (12 `download: … body` cases). Rust-only, with no case: a body cut off mid-way is jsonOrSay's `the answer (HTTP n) was cut off` where bun throws its own network error (#165; for the owner). On Windows bun 1.4 ends at a fetch of a file: URL, so `runtime: download of a file: URL` is not compared there. The file lookup and download use the same credentials and route settings. The desktop and other-token cases in channel-files.test.ts and the two downloads in project-env.test.ts compare both requests."
 
 [[feature]]
 name = "files ls"
@@ -354,18 +367,18 @@ note = "Native: a list URL or F-id; its rows through the desktop session's lists
 [[feature]]
 name = "watch <target> (one thread or an existing DM)"
 status = "verified"
-ts = "ts/cli.ts:8980 watch; ts/stream.ts runStream; ts/slack.ts resolveChannel (existingDmOnly)"
-rs = "rs/src/stream.rs watch, watch_setup; rs/src/resolve.rs resolve_channel_existing_dm"
+ts = "ts/cli.ts:9015 watch; ts/cli.ts:9043 relayUrlFor; ts/stream.ts runStream; ts/slack.ts resolveChannel"
+rs = "rs/src/stream.rs:520 watch_setup; rs/src/stream.rs:566 relay_env; rs/src/resolve.rs resolve_channel_existing_dm"
 proof = "tests/parity/realtime.test.ts"
-note = "New in slack-hub #139 and #141 (after 1e0a142). Follows one thread (a permalink, `#channel:<ts>`, a scope alias with its thread_ts) or an existing DM or MPIM (`@me`, `@alice`, a D… or G… id; it never opens a new DM, and a public channel without a thread or a private group is refused), through the stream's machinery: --filter (a JavaScript RegExp), --format jsonl|text, --since, --once (exit 2 without a match), the saved thread cursor under $XDG_STATE_HOME or the legacy slack-term state directory, the relay's WebSocket when SLACK_RELAY_URL is set (with --as-user too), else polling with a warning. Proven by `parity: watch` (16 cases; the 3 ended by SIGTERM are skipped on Windows), and the watch cases of `parity: main's diagnostics in the realtime commands` (the token note, SLACK_HUB_TIMING). Answered natively since #171, where it used to hand back: a --filter JavaScriptCore refuses (its message), `\\u{2}` meaning `uu` without the u flag, --since given twice (parseSince's TypeError), and a non-string auth.test user_id (`parity: watch`). Rust-only, with no case: --watch-thread given twice is `--watch-thread: \"a,b\" is not a valid ts or permalink` (#171; for the owner)."
+note = "New in slack-hub #139 and #141 (after 1e0a142). Follows one thread (a permalink, `#channel:<ts>`, a scope alias with its thread_ts) or an existing DM or MPIM (`@me`, `@alice`, a D… or G… id; it never opens a new DM, and a public channel without a thread or a private group is refused), through the stream's machinery: --filter (a JavaScript RegExp), --format jsonl|text, --since, --once (exit 2 without a match), the saved thread cursor under $XDG_STATE_HOME or the legacy slack-term state directory, the relay's WebSocket when the relay token and an allowed SLACK_RELAY_URL are set (with --as-user too), else polling with a warning. Proven by `parity: watch` (16 cases; the 3 ended by SIGTERM are skipped on Windows), and the watch cases of `parity: main's diagnostics in the realtime commands` (the token note, SLACK_HUB_TIMING). Answered natively since #171, where it used to hand back: a --filter JavaScriptCore refuses (its message), `\\u{2}` meaning `uu` without the u flag, --since given twice (parseSince's TypeError), and a non-string auth.test user_id (`parity: watch`). Rust-only, with no case: --watch-thread given twice is `--watch-thread: \"a,b\" is not a valid ts or permalink` (#171; for the owner)."
 
 [[feature]]
 name = "stream --threads-file (threads polled at any age)"
 status = "verified"
-ts = "ts/stream.ts:495 readTrackedThreads; ts/cli.ts:9044 the option"
+ts = "ts/stream.ts:495 readTrackedThreads; ts/cli.ts:9079 threads-file"
 rs = "rs/src/stream.rs read_tracked_threads"
 proof = "tests/parity/realtime.test.ts"
-note = "New in slack-hub #142 (after 1e0a142). A file of CHANNEL_ID:THREAD_TS lines, read again on each poll; each thread is polled however old it is, beyond the history window, and its replies (a thread_broadcast among them) are delivered as matches, to --inbox too. Proven by `parity: stream`'s two --threads-file cases: a months-old DM thread resumed from the state file and delivered to its inbox, and an invalid line refused (`--threads-file: <file>:<n>: expected CHANNEL_ID:THREAD_TS`, exit 3) before any poll. A file that cannot be read is fatal in the same words in both (`--threads-file: cannot read <file>`), which no case covers."
+note = "New in slack-hub #142 (after 1e0a142). A file of CHANNEL_ID:THREAD_TS lines, read again on each poll; each thread is polled however old it is, beyond the history window, and its replies (a thread_broadcast among them) are delivered as matches, to --inbox too. Proven by the --threads-file cases in `parity: stream`, including a byte order mark before a thread, a months-old DM thread resumed from the state file and delivered to its inbox, and an invalid line refused (`--threads-file: <file>:<n>: expected CHANNEL_ID:THREAD_TS`, exit 3) before any poll. A file that cannot be read is fatal in the same words in both (`--threads-file: cannot read <file>`), which no case covers."
 
 # ───────────────────────────── Sending ─────────────────────────────
 
@@ -548,10 +561,10 @@ note = "Native; no confirm gate. Proven by react (23 cases): #chan:<ts>, a perma
 [[feature]]
 name = "upload <target> <file..>"
 status = "verified"
-ts = "ts/cli.ts:5550 cmdUpload + ts/slack.ts:1392 uploadFile + dispatch ts/cli.ts:8366"
-rs = "rs/src/files.rs upload; rs/src/writers.rs fmt_size"
+ts = "ts/cli.ts:5588 cmdUpload; ts/slack.ts:1405 uploadFile; ts/cli.ts:8443 upload"
+rs = "rs/src/files.rs upload; rs/src/writers.rs fmt_size; rs/src/api.rs:939 raw_post"
 proof = "tests/parity/channel-files.test.ts"
-note = "Native on Linux, macOS and Windows. Proven by upload (22 cases), upload, sent (18) and the upload cases of 'channel writes and files with -w' and '… on a terminal': one file or a batch, --title, a thread, a permalink's thread, an alias, --channel-id, --user-id, a DM to yourself, a file not there, --comment's URL guard (the comment on the first file only), --as-bot, a desktop token's cookie, files.getUploadURLExternal, the bytes POSTed, files.completeUploadExternal and every failure on the way. Under --as-bot the preview's From line lacks `[as bot]` (fromLine without asBot, ts/cli.ts:5592 and 5599): a TypeScript bug, copied; for the owner. Answered natively since #168, where it used to hand back: a directory (its preview, then `EISDIR` at the read: `upload: a directory, its size as stat gives it`, `upload: a directory, sent`), --title or --channel-id given twice, sent as arrays as in the TypeScript (`upload --title twice`, `upload --channel-id twice`, and their sent twins), an upload URL that is not a string (`upload: an upload URL that is not a string`)."
+note = "Native on Linux, macOS and Windows. Proven by upload (22 cases), upload, sent (18) and the upload cases of 'channel writes and files with -w' and '… on a terminal': one file or a batch, --title, a thread, a permalink's thread, an alias, --channel-id, --user-id, a DM to yourself, a file not there, --comment's URL guard (the comment on the first file only), --as-bot, a desktop token's cookie, files.getUploadURLExternal, the bytes POSTed, files.completeUploadExternal and every failure on the way. Under --as-bot the preview's From line lacks `[as bot]` (fromLine without asBot, ts/cli.ts:5592 and 5599): a TypeScript bug, copied; for the owner. Answered natively since #168, where it used to hand back: a directory (its preview, then `EISDIR` at the read: `upload: a directory, its size as stat gives it`, `upload: a directory, sent`), --title or --channel-id given twice, sent as arrays as in the TypeScript (`upload --title twice`, `upload --channel-id twice`, and their sent twins), an upload URL that is not a string (`upload: an upload URL that is not a string`). The raw upload sends bytes without Slack headers. Rust reuses the network settings for the request that supplied the URL. The reference chooses settings again with the token and supplied cookie. The project routing suite covers downloads but has no equivalent upload case."
 
 [[feature]]
 name = "schedule send"
@@ -646,10 +659,10 @@ note = "Alias `rm`. Native; --code gate. Proven by 'drafts delete: the preview',
 [[feature]]
 name = "ask <target> <question> [choices..]"
 status = "verified"
-ts = "ts/cli.ts:3698 cmdAsk + dispatch ts/cli.ts:7319; ts/ask.ts; ts/reactionSeed.ts"
+ts = "ts/cli.ts:3721 cmdAsk; ts/cli.ts:7396 ask; ts/ask.ts; ts/reactionSeed.ts"
 rs = "rs/src/ask/mod.rs; rs/src/ask/post.rs; rs/src/ask/model.rs; rs/src/ask/slack.rs"
 proof = "tests/parity/ask-poll.test.ts"
-note = "Since slack-hub #137 the link `✓ Asked:` shows for a question in a thread, and the one `ask --pending` names, carry the thread (`?thread_ts=…&cid=…`), so that collecting it reads the thread (`post: in a thread` compares that line). Proven by 'ask: the confirm gate' (40 cases: the addressee rules, @here/@channel/@everyone and <!here>, raw <@U> tags, unresolved and ambiguous tags, a 1:1 DM, a DM to yourself and tagging yourself from an agent, threads, permalinks, --body, --lang, --channel-id, --user-id, @ops identities, the clock line, a bot's last message masked), 'ask: arguments' (20) and 'ask: posting' (14, with the code: the post, the 1️⃣..🔟 and ➕ pills seeded in order, a pill or the marker that will not go on, a bot that joins the channel to seed them, the metadata retry, Slack's refusals), on Linux, macOS and Windows. Handler errors exit 3. The pause between pills (SLACK_REACTION_SEED_GAP_MS, 1100 ms by default) is off in every case. The gate, the URL guard, mention encoding and the sent-log row are shared: see confirm-hash safety gate (--code), URL boundary guard, @handle → <@USERID> mention encoding, sent log and message attribution. Answered natively since #167, where it used to hand back: a binary without the package's locales/ (the en and ja packs are built in: `ask and poll: a binary without the package's locales`, 5 cases against the TypeScript), text with code points bun's Unicode does not assign (`ask: the copy overridden, and what a reply is read as`). Rust-only, `native()` cases in `ask and poll: answered natively`, for the owner: --body, --channel-id or --user-id given twice is `Error: --<key> was given more than once`, exit 1, where the TypeScript throws a TypeError or, for --user-id, opens a group DM with both (#167, #172); a pack whose `ask` entry is not a string is `slack: language pack en: ask.<key> is not a string`, exit 1."
+note = "Since slack-hub #137 the link `✓ Asked:` shows for a question in a thread, and the one `ask --pending` names, carry the thread (`?thread_ts=…&cid=…`), so that collecting it reads the thread (`post: in a thread` compares that line). Proven by 'ask: the confirm gate' (40 cases: the addressee rules, @here/@channel/@everyone and <!here>, raw <@U> tags, unresolved and ambiguous tags, a 1:1 DM, a DM to yourself and tagging yourself from an agent, threads, permalinks, --body, --lang, --channel-id, --user-id, @ops identities, the clock line, a bot's last message masked), 'ask: arguments' (20) and 'ask: posting' (14, with the code: the post, the 1️⃣..🔟 and ➕ pills seeded in order, a pill or the marker that will not go on, a bot that joins the channel to seed them, the metadata retry, Slack's refusals), on Linux, macOS and Windows. Handler errors exit 3. The pause between pills (SLACK_REACTION_SEED_GAP_MS, 1100 ms by default) is off in every case. The gate, the URL guard, mention encoding and the sent-log row are shared: see confirm-hash safety gate (--code), URL boundary guard, @handle → <@USERID> mention encoding, sent log and message attribution. Answered natively since #167, where it used to hand back: a binary without the package's locales/ (the en and ja packs are built in: `ask and poll: a binary without the package's locales`, 5 cases against the TypeScript), text with code points bun's Unicode does not assign (`ask: the copy overridden, and what a reply is read as`). Rust-only, `native()` cases in `ask and poll: answered natively`, for the owner: --body, --channel-id or --user-id given twice is `Error: --<key> was given more than once`, exit 3, where the TypeScript throws a TypeError or, for --user-id, opens a group DM with both (#167, #172); a pack whose `ask` entry is not a string is `slack: language pack en: ask.<key> is not a string`, exit 1."
 
 [[feature]]
 name = "ask --choices \"A|B\" (alias for the positional choices; --question and --target refused)"
@@ -710,18 +723,18 @@ note = "'ask --pending' (19 cases: every outcome a look can have, --json, --unde
 [[feature]]
 name = "ask --pending --push / --watch (hand answers to the asking agent)"
 status = "verified"
-ts = "ts/cli.ts:4597 askPushAll + ts/cli.ts:4535 askPushWatch; ts/askPush.ts"
-rs = "rs/src/ask/push.rs; rs/src/ask/pending.rs; rs/src/ask/mod.rs"
+ts = "ts/cli.ts:4620 selfCommand; ts/cli.ts:4634 askPushAll; ts/cli.ts:4558 askPushWatch; ts/askPush.ts:53 ay; ts/projectEnv.ts:80 programsIgnored"
+rs = "rs/src/ask/push.rs:85 ay; rs/src/ask/push.rs:349 push_each; rs/src/ask/pending.rs; rs/src/ask/mod.rs; rs/src/package.rs:45 exe"
 proof = "tests/parity/ask-bookkeeping.test.ts"
-note = "'ask --pending --push' (28 cases): `ay send <pid> --force` to the asker or a parent, then the collect run as a child (`slack ask --waitFor=… --timeout 0`, the binary itself; 'ask --pending --push: the collect is the binary's own', 3 cases with a package whose JavaScript only prints its arguments), free-text replies delivered but not collected, late tags, a gone asker's answer to the one live agent in its directory (with two there it stays undelivered; 75d7879), a push longer than 850 characters (answer and question) written whole to a private file under $XDG_STATE_HOME or ~/.local/state, slack-hub/ask-inbox (modes 700/600; 75d7879), the push lock, the legacy slack-term state directory, -w passed to the collect. `ay` is a fake (SLACK_HUB_AY). 'ask --pending --push --watch' (4) proves the first pass without a relay; each run is killed before the second, so later passes and the 2-minute retry after a 429 are not compared. With a relay: its own entry. Since #167 a lock or inbox directory that cannot be made ends the pass with bun's fs error after the sent-log marks (2 cases of 'ask --pending --push'). Rust-only, a `native()` case: --watch --interval past setTimeout's range (over 35,791 minutes) waits the interval asked for, where bun warns TimeoutOverflowWarning and waits 1 ms, passing again and again (#167; `--watch past setTimeout's range waits it out` in `ask --pending: answered natively`; for the owner)."
+note = "The `ask --pending --push` cases cover `ay send <pid> --force` to the asker or a parent, then the collect run as a child (`slack ask --waitFor=… --timeout 0`, the binary itself; 'ask --pending --push: the collect is the binary's own', 3 cases with a package whose JavaScript only prints its arguments), free-text replies delivered but not collected, late tags, a gone asker's answer to the one live agent in its directory (with two there it stays undelivered; 75d7879), a push longer than 850 characters (answer and question) written whole to a private file under $XDG_STATE_HOME or ~/.local/state, slack-hub/ask-inbox (modes 700/600; 75d7879), the push lock, the legacy slack-term state directory, -w passed to the collect. `ay` is a fake (SLACK_HUB_AY). 'ask --pending --push --watch' (4) proves the first pass without a relay; each run is killed before the second, so later passes and the 2-minute retry after a 429 are not compared. With a relay: its own entry. Since #167 a lock or inbox directory that cannot be made ends the pass with bun's fs error after the sent-log marks (2 cases of 'ask --pending --push'). Rust-only, a `native()` case: --watch --interval past setTimeout's range (over 35,791 minutes) waits the interval asked for, where bun warns TimeoutOverflowWarning and waits 1 ms, passing again and again (#167; `--watch past setTimeout's range waits it out` in `ask --pending: answered natively`; for the owner). A project file cannot select the notification program, even through its legacy name, or set its loader options. The user's own configuration may select it. Rust filters every key starting with LD_ or DYLD_. TypeScript requires a nonempty suffix of letters, digits or underscores. This distinction has no comparison case. The shell stand-ins check program selection on Linux and macOS. There, `upgraded under a running pass` compares output and exit status after replacement of the Rust executable and checks for one update. Separately, tests/ask-pending.test.ts checks the hybrid watcher's use of the package launcher when an upgrade removes ts/cli.ts. That case exercises TypeScript alone."
 
 [[feature]]
 name = "ask --pending --push --watch with a relay (SLACK_RELAY_URL / SLACK_RELAY_TOKEN)"
 status = "verified"
-ts = "ts/cli.ts:4535 askPushWatch; ts/relay.ts:125 relaySubscriber"
-rs = "rs/src/ask/push.rs; rs/src/ask/mod.rs; rs/src/relay.rs Subscriber::subscribe_from"
+ts = "ts/cli.ts:4558 askPushWatch; ts/cli.ts:4581 relayUrlFor; ts/relay.ts:6 relaySubscriber"
+rs = "rs/src/ask/watch.rs:161 relay_env; rs/src/ask/push.rs; rs/src/relay.rs Subscriber"
 proof = "tests/parity/ask-bookkeeping.test.ts"
-note = "Native since #167, ported from askPushWatch: the relay client on its own thread (WebSocket, SSE fallback, SLACK_RELAY_TRANSPORT), a bell for an open question starting a pass of it 3 s later, failures printed as `slack ask --watch: relay: … — reconnecting` and retried with the φ backoff (2 s, at most 5 min), a hello on another protocol printing the relayNotice line. Proven by `ask --pending --push --watch over the relay` (5 cases, Linux and macOS: a bell over the WebSocket pushes and acks; a bell for no open question ignored while one in its thread runs a pass, with the protocol notice; a closed socket, a reconnect, then a bell; SSE; a refused token). Each case ends by a signal, so they are skipped on Windows (see the Windows signal entry), and later passes, back-off past one reconnect and the 5-minute cap are covered by no case."
+note = "Native since #167, ported from askPushWatch: the relay client on its own thread (WebSocket, SSE fallback, SLACK_RELAY_TRANSPORT), a bell for an open question starting a pass of it 3 s later, failures printed as `slack ask --watch: relay: … — reconnecting` and retried with the φ backoff (2 s, at most 5 min), a hello on another protocol printing the relayNotice line. Proven by `ask --pending --push --watch over the relay` (5 cases, Linux and macOS: a bell over the WebSocket pushes and acks; a bell for no open question ignored while one in its thread runs a pass, with the protocol notice; a closed socket, a reconnect, then a bell; SSE; a refused token). Each case ends by a signal, so they are skipped on Windows (see the Windows signal entry), and later passes, back-off past one reconnect and the 5-minute cap are covered by no case. Relay address selection follows the same per-token rule as relay health."
 
 [[feature]]
 name = "ask --explain / --explain-exit (ℹ️ pill; SLACK_HUB_ASK_EXPLAIN)"
@@ -750,10 +763,10 @@ note = "The posted text is a wire format later commands parse. It is compared in
 [[feature]]
 name = "poll / vote"
 status = "verified"
-ts = "ts/cli.ts:5054 cmdPoll + dispatch ts/cli.ts:7686; ts/poll.ts"
+ts = "ts/cli.ts:5092 cmdPoll; ts/cli.ts:7763 poll; ts/poll.ts"
 rs = "rs/src/ask/poll.rs; rs/src/ask/poll_model.rs"
 proof = "tests/parity/ask-poll.test.ts"
-note = "'poll: the gate' (13: the ballot preview, vote with --multi --until, an unresolved tag only a warning, 2..10 choices, no target, an empty question, a DM to yourself, a glued URL, --as-bot without a token, --results with --close or with a target, --no-notify) and 'poll: posting' (4 with the code: the marker, then the pills; as the bot; a marker that will not go on; the sent-log row of kind poll). Errors exit 3. Not compared: --as-bot with an @user target (the DM resolved with the bot token). Rust-only, `native()` cases: --body or --channel-id given twice is refused (`poll: --body given twice`, `poll: --channel-id given twice` in `ask and poll: answered natively`; for the owner)."
+note = "'poll: the gate' (13: the ballot preview, vote with --multi --until, an unresolved tag only a warning, 2..10 choices, no target, an empty question, a DM to yourself, a glued URL, --as-bot without a token, --results with --close or with a target, --no-notify) and 'poll: posting' (4 with the code: the marker, then the pills; as the bot; a marker that will not go on; the sent-log row of kind poll). Errors exit 3. Not compared: --as-bot with an @user target (the DM resolved with the bot token). Rust-only, `native()` cases: --body or --channel-id given twice exits 3 (`poll: --body given twice`, `poll: --channel-id given twice` in `ask and poll: answered natively`; for the owner)."
 
 [[feature]]
 name = "poll --results / --close (--names, --no-notify)"
@@ -768,15 +781,15 @@ note = "'poll --results / --close' (15 cases): the tally and bars with the poste
 [[feature]]
 name = "pinlog new"
 status = "verified"
-ts = "ts/cli.ts:1936 cmdPinlogCreate + dispatch ts/cli.ts:8093; ts/pinlog.ts"
-rs = "rs/src/pinlog.rs"
+ts = "ts/cli.ts:1952 cmdPinlogCreate; ts/cli.ts:8170 new; ts/cli.ts:1918 pinlogWriteRejected; ts/pinlog.ts"
+rs = "rs/src/pinlog.rs:384 write_rejected; rs/src/pinlog.rs:648"
 proof = "tests/parity/pinlog-todo.test.ts"
-note = "'parity: pinlog new, the gate and its refusals' (42 cases: the preview with the other boards in the channel, over pages, and the JST footer; codes; the clock; a message, board id or permalink instead of a channel; --file from a file, --file=- from stdin, missing, empty, a directory, bytes that are not UTF-8; the URL guard; sizes past 40000; unknown channels; --as-bot, and -w naming the bot's workspace or another; a DM) and 'parity: pinlog new, confirmed' (16: posted, pinned, the reason in the thread; not pinned for want of pins:write; the HEAD refused, maybe landed, rate limited, not JSON, without a ts; the reason refused or maybe landed with the retry command; metadata and the sent-log row; quiet hours). The runner normalises the footer's minute. A --file that cannot be read for another reason is reported in bun's fs words since #169, and `--file` under a file is `ENOTDIR … open` (`parity: pinlog and todo, odd answers`); EACCES itself is covered by no case."
+note = "'parity: pinlog new, the gate and its refusals' (42 cases: the preview with the other boards in the channel, over pages, and the JST footer; codes; the clock; a message, board id or permalink instead of a channel; --file from a file, --file=- from stdin, missing, empty, a directory, bytes that are not UTF-8; the URL guard; sizes past 40000; unknown channels; --as-bot, and -w naming the bot's workspace or another; a DM) and 'parity: pinlog new, confirmed' (16: posted, pinned, the reason in the thread; not pinned for want of pins:write; the HEAD refused, maybe landed, rate limited, not JSON, without a ts; the reason refused or maybe landed with the retry command; metadata and the sent-log row; quiet hours). The runner normalises the footer's minute. A --file that cannot be read for another reason is reported in bun's fs words since #169, and `--file` under a file is `ENOTDIR … open` (`parity: pinlog and todo, odd answers`); EACCES itself is covered by no case. A non-JSON response from a gateway leaves the outcome uncertain. The HTTP 502 case checks exit 1 and rejects a definite claim that the post failed."
 
 [[feature]]
 name = "pinlog set"
 status = "verified"
-ts = "ts/cli.ts:2064 cmdPinlogUpdate + dispatch ts/cli.ts:8128; ts/readback.ts; ts/pinlog.ts:162 acquireLock"
+ts = "ts/cli.ts:2080 cmdPinlogUpdate; ts/cli.ts:8205 set; ts/cli.ts:1918 pinlogWriteRejected; ts/readback.ts; ts/pinlog.ts:162 acquireLock"
 rs = "rs/src/pinlog.rs; rs/src/readback.rs"
 proof = "tests/parity/pinlog-todo.test.ts"
 note = "'parity: pinlog set, the gate and its refusals' (27: the preview with the current HEAD, an unchanged state, not a board and --adopt, a hand-edited footer, #chan:ts and permalinks, a channel instead of a board, a missing or empty state or reason, --file, sizes, no message there, replies refused, the URL guard, the lock under ~/.config/slack-cli/locks held, a dead holder's lock broken, unreadable and empty locks young and old, a breaker's mutex, --as-bot) and 'parity: pinlog set, confirmed' (15: updated, read back and logged; the read-back not JSON, not returned, failed, or not matching (exit 3, shortcodes and links normalised as readback.ts does); not the author; maybe landed; the log line refused or maybe landed, with the `pinlog note` retry; the metadata rows; quiet hours; --file=-; --adopt). Since #169 a lock that cannot be made is bun's fs error (the locks directory a file, `EEXIST … mkdir`; the config directory a file, `ENOTDIR … mkdir`: `parity: pinlog and todo, odd answers`). Rust-only, with no case, for the owner (#169): a new state with code points bun's Unicode leaves unassigned is normalised (NFC) with the binary's Unicode for the read-back; a lock holder's pid past i32 counts as gone, so its lock is broken."
@@ -784,7 +797,7 @@ note = "'parity: pinlog set, the gate and its refusals' (27: the preview with th
 [[feature]]
 name = "pinlog note"
 status = "verified"
-ts = "ts/cli.ts:2064 cmdPinlogUpdate (log only) + dispatch ts/cli.ts:8170"
+ts = "ts/cli.ts:2080 cmdPinlogUpdate; ts/cli.ts:8247 note; ts/cli.ts:1918 pinlogWriteRejected"
 rs = "rs/src/pinlog.rs"
 proof = "tests/parity/pinlog-todo.test.ts"
 note = "'parity: pinlog note, the gate' (4: the preview, an empty reason, not a board, a channel) and 'parity: pinlog note, confirmed' (2: logged with the HEAD untouched; refused). Shares set's lock and target forms."
@@ -947,9 +960,9 @@ note = "Reads only the local log; no token, no network. --channel, --since, --se
 name = "sent log and message attribution"
 status = "verified"
 ts = "ts/sentlog.ts:301 recordSent; ts/sentlog.ts:138 captureAttribution; ts/sentlog.ts:186 attributionMetadata"
-rs = "rs/src/sentlog.rs; rs/src/attribution.rs"
+rs = "rs/src/sentlog.rs; rs/src/attribution.rs; rs/src/project_env.rs:40 labels; rs/src/config.rs:255"
 proof = "tests/parity/send.test.ts; tests/parity/send-family.test.ts; tests/parity/ask-poll.test.ts; tests/parity/pinlog-todo.test.ts"
-note = "Every send/ask/poll/edit is recorded in ~/.config/slack-cli/sent.sqlite (SLACK_HUB_SENT_DB) with pid, agent pid, host, cwd, git branch, agent CLI and session id, and stamped into Slack message metadata (event_type slack_hub_sent). SLACK_HUB_ATTRIBUTION=off turns both off. Proven as far as these cases exercise it: `parity: send with attribution and the sent log` (9 cases: the SLACK_HUB_AGENT_* overrides, AI_AGENT / CLAUDE_PID / CLAUDE_CODE_SESSION_ID, as the bot, SLACK_HUB_SENT_DB, a log that cannot be opened, metadata refused and the message posted without it, SLACK_HUB_ATTRIBUTION=No) and the rows that edit, tick, ask, ask --wait, poll and pinlog new/set leave. Covered by no case: a git branch (the runs are not in a git repository) and an agent CLI found up the process tree (CI has none)."
+note = "Every send/ask/poll/edit is recorded in ~/.config/slack-cli/sent.sqlite (SLACK_HUB_SENT_DB) with pid, agent pid, host, cwd, git branch, agent CLI and session id, and stamped into Slack message metadata (event_type slack_hub_sent). SLACK_HUB_ATTRIBUTION=off turns both off. Proven as far as these cases exercise it: `parity: send with attribution and the sent log` (the SLACK_HUB_AGENT_* overrides, AI_AGENT / CLAUDE_PID / CLAUDE_CODE_SESSION_ID, as the bot, SLACK_HUB_SENT_DB, a log that cannot be opened, metadata refused and the message posted without it, SLACK_HUB_ATTRIBUTION=No) and the rows that edit, tick, ask, ask --wait, poll and pinlog new/set leave. Covered by no case: a git branch (the runs are not in a git repository) and an agent CLI found up the process tree (CI has none). The project metadata case in send.test.ts checks that a session label written as a variable reference stays literal and the referenced value does not reach the request."
 
 [[feature]]
 name = "doctor (bot token can carry a two-way DM)"
@@ -971,9 +984,9 @@ note = "--title, --bot-token-env. Bot token only. Proven by `parity: agent statu
 name = "agent run <target> -- <command...>"
 status = "verified"
 ts = "ts/agent.ts:40 runAgent; ts/agent.ts:128"
-rs = "rs/src/agent.rs; rs/src/realtime.rs"
-proof = "tests/parity/realtime.test.ts"
-note = "Heartbeat while the child runs (--every 300), --close, forwards SIGINT and SIGTERM, exits with the child's code or 128+signal. Proven by `parity: agent run` (21 cases, Linux and macOS): exit codes, a command that cannot start (127), a 2 s heartbeat and a failed one retried, the session or the final status failing, and SIGTERM / SIGINT sent to `slack` alone 100 ms after the command printed (passed on; exit 143 / 130). Covered by no case: the SIGKILL 5 s after a command ignores the signal, a second signal, Ctrl-C on a terminal (which reaches the command as well), a heartbeat at the default 300 s. --every given twice is answered as in the TypeScript since #171 (`parity: agent run`)."
+rs = "rs/src/agent.rs; rs/src/realtime.rs; rs/src/config.rs:389 child_vars"
+proof = "tests/parity/realtime.test.ts; tests/parity/robustness.test.ts"
+note = "Heartbeat while the child runs (--every 300), --close, forwards SIGINT and SIGTERM, exits with the child's code or 128+signal. Proven by `parity: agent run` (21 cases, Linux and macOS): exit codes, a command that cannot start (127), a 2 s heartbeat and a failed one retried, the session or the final status failing, and SIGTERM / SIGINT sent to `slack` alone 100 ms after the command printed (passed on; exit 143 / 130). Covered by no case: the SIGKILL 5 s after a command ignores the signal, a second signal, Ctrl-C on a terminal (which reaches the command as well), a heartbeat at the default 300 s. --every given twice is answered as in the TypeScript since #171 (`parity: agent run`). The wrapped command receives the CLI's filtered environment, including the selected identity. The shell and identity cases in robustness.test.ts skip Windows."
 
 # ───────────────────────────── .slack-hub/ directory scope ─────────────────────────────
 
@@ -1091,10 +1104,10 @@ note = "Proven by `parity: outbox ls` (7 cases). A queued file bun fails on is s
 [[feature]]
 name = "outbox flush (one --code for the batch)"
 status = "verified"
-ts = "ts/cli.ts:7249; ts/inbox.ts:174 recordSent; ts/inbox.ts:185 recordFailure"
-rs = "rs/src/outbox.rs flush; rs/src/send.rs; rs/src/gate.rs"
+ts = "ts/cli.ts:7326 flush; ts/cli.ts:7385 recordFailure; ts/cli.ts:1918 pinlogWriteRejected; ts/inbox.ts:175 recordSent; ts/inbox.ts:186 recordFailure"
+rs = "rs/src/outbox.rs:335 send_batch; rs/src/pinlog.rs:384 write_rejected; rs/src/send.rs; rs/src/gate.rs"
 proof = "tests/parity/outbox-sent.test.ts"
-note = "Resolves each queued reply as `reply` does (alias, #chan:ts, permalink, a bare ts in settings' channel; the lane prefix; the URL guard; restrict_to_subscriptions), one --code for the batch, posts each, moves it to sent/ and archives the inbox entry it answers; a failure stays queued with attempts and error. Proven by `parity: outbox flush` (37 cases, Linux and macOS). An in_reply_to or attempts of another type is coerced as JavaScript coerces it since #170 (`parity: outbox and sent, as the TypeScript answers them`). Rust-only, a `native()` case: --code (or --as-bot) given twice is `Error: --code was given more than once`, exit 1 (#170; `outbox flush: --code twice` in `native: outbox and sent`; for the owner). A string `attempts` is counted up by concatenation (\"2\" becomes \"21\"), and a reply that was posted but could not be moved to sent/ is kept as a failure, so the next flush posts it again: TypeScript bugs, copied; for the owner. Its posts carry no attribution metadata and leave no sent-log row, unlike `reply`'s (copied, and proven by every confirmed case; whether that is meant is for the owner)."
+note = "Resolves each queued reply as `reply` does (alias, #chan:ts, permalink, a bare ts in settings' channel; the lane prefix; the URL guard; restrict_to_subscriptions), one --code for the batch, posts each, moves it to sent/ and archives the inbox entry it answers; a failure stays queued with attempts and error. Proven by `parity: outbox flush`. An in_reply_to or attempts of another type is coerced as JavaScript coerces it since #170 (`parity: outbox and sent, as the TypeScript answers them`). Rust-only, a `native()` case: --code (or --as-bot) given twice is `Error: --code was given more than once`, exit 1 (#170; `outbox flush: --code twice` in `native: outbox and sent`; for the owner). A string `attempts` is counted up by concatenation (\"2\" becomes \"21\"), and a reply that was posted but could not be moved to sent/ is kept as a failure, so the next flush posts it again: TypeScript bugs, copied; for the owner. Its posts carry no attribution metadata and leave no sent-log row, unlike `reply`'s (copied, and proven by every confirmed case; whether that is meant is for the owner). If Slack may already have accepted a post, stderr and the queued item warn the user to read the thread before retrying. The gateway case checks the warning in both places, exit 1 and a single post."
 
 [[feature]]
 name = "secret redaction of inbox/outbox files"
@@ -1115,17 +1128,17 @@ note = "Scaffolds a Worker folder that re-exports the npm package's `slack-hub/w
 [[feature]]
 name = "relay health"
 status = "verified"
-ts = "ts/relayInit.ts:182 relayHealth; ts/cli.ts:8920 dispatch"
-rs = "rs/src/relay_init.rs health"
-proof = "tests/parity/auth.test.ts"
-note = "GET <url>/health with Bearer SLACK_RELAY_TOKEN (--url, --token), 10 s limit; exit 0 ok, 1 not, 2 not configured. Proven by the 16 health cases of `parity: relay init and health` and `parity: relay health without an answer in 10 s` (Linux and macOS), against the mock's http:// endpoint. A relay that cannot be reached has its own entry. Since #163 a body that is `null`, `1e400` or holds lone surrogates is read as JSON.parse reads it, and --url or --token given twice is answered as in the TypeScript (`parity: relay init and health`); a redirect, a compressed body, a URL that is not http(s) or carries credentials are answered in the binary's words (see the next entry)."
+ts = "ts/relayInit.ts:184 relayHealth; ts/cli.ts:9004 relay health; ts/projectEnv.ts:254 relayUrlFor; ts/projectEnv.ts:297 relayFetch"
+rs = "rs/src/relay_init.rs:446 relay_env; rs/src/relay_init.rs:361 get_health"
+proof = "tests/parity/auth.test.ts; tests/parity/project-env.test.ts; tests/parity/robustness.test.ts"
+note = "GET <url>/health with Bearer SLACK_RELAY_TOKEN (--url, --token), 10 s limit; exit 0 ok, 1 not, 2 not configured. Proven by the 16 health cases of `parity: relay init and health` and `parity: relay health without an answer in 10 s` (Linux and macOS), against the mock's http:// endpoint. A relay that cannot be reached has its own entry. Since #163 a body that is `null`, `1e400` or holds lone surrogates is read as JSON.parse reads it, and --url or --token given twice is answered as in the TypeScript (`parity: relay init and health`); a redirect, a compressed body, a URL that is not http(s) or carries credentials are answered in the binary's words (see the next entry). The project environment suite compares a saved relay token and one written beside its address. The HTTP proxy and local TLS checks are described under proxy and certificate variables."
 
 [[feature]]
 name = "relay health: a relay that cannot be reached"
 status = "ported"
-ts = "ts/relayInit.ts:182 relayHealth"
+ts = "ts/relayInit.ts:184 relayHealth"
 rs = "rs/src/relay_init.rs get_health"
-note = "Native since #163; the words differ, so no case compares it with the TypeScript. `slack relay health: cannot reach <url>/health: <why>`, exit 1, where `<why>` is bun's current wording for a refused connection (`ECONNREFUSED: Unable to connect. Is the computer able to access the url?`) and a name that does not resolve (`getaddrinfo ENOTFOUND <host>`), and plain words otherwise: `the relay URL must be http:// or https://` (bun reads `file:` itself), `fetch() URL is invalid`, `the answer is compressed (gzip), which this slack does not decode`, or the TLS or IO error's own text; credentials in the URL are left out of the request. Shown by 7 `native()` cases of `native: auth and relay` (nothing listening, credentials in the URL, a name that does not resolve, not http, not a URL, a redirect followed to nothing, a compressed body), which check the binary's answer only. Rust-only, for the owner to bless (#163)."
+note = "Native since #163; the failure details can differ. The local TLS case compares status, without requiring identical diagnostics. `slack relay health: cannot reach <url>/health: <why>`, exit 1, where `<why>` is bun's current wording for a refused connection (`ECONNREFUSED: Unable to connect. Is the computer able to access the url?`) and a name that does not resolve (`getaddrinfo ENOTFOUND <host>`), and plain words otherwise: `the relay URL must be http:// or https://` (bun reads `file:` itself), `fetch() URL is invalid`, `the answer is compressed (gzip), which this slack does not decode`, or the TLS or IO error's own text; credentials in the URL are left out of the request. Shown by 7 `native()` cases of `native: auth and relay` (nothing listening, credentials in the URL, a name that does not resolve, not http, not a URL, a redirect followed to nothing, a compressed body), which check the binary's answer only. Rust-only, for the owner to bless (#163)."
 
 [[feature]]
 name = "the relay's slack-hub version and protocol (relay health, stream over the relay)"
@@ -1140,50 +1153,61 @@ note = "New in slack-hub #148 (after 1e0a142): the relay reports its slack-hub v
 [[feature]]
 name = "token resolution order"
 status = "verified"
-ts = "ts/profiles.ts:263 resolveToken + ts/cli.ts:6288 middleware"
-rs = "rs/src/config.rs resolve_token; rs/src/middleware.rs run"
-proof = "tests/parity.test.ts; tests/parity/auth.test.ts; tests/parity/diagnostics.test.ts"
-note = "All of resolveToken: -w, SLACK_TOKEN, the legacy SLACK_BOT_TOKEN / SLACK_MCP_XOXP_TOKEN and their once-per-run warning, the directory walk (.slack-hub/, .slack-term/ and .env.local up to HOME, then ~/.slack-hub/.env.local), SLACK_WORKSPACE, both lockfiles and every error text, and which commands the middleware lets through without a token. Proven by the 28 `token:` cases of `parity: TypeScript against Rust` (search), the auth token cases of `parity: auth (reading)` and `parity: the token's source` (21, through search, channel ls, user ls, send); every other suite resolves its token the same way. Copied TypeScript bugs, for the owner: an empty SLACK_BOT_TOKEN hides SLACK_MCP_XOXP_TOKEN (`??`, ts/profiles.ts:282; `token: an empty SLACK_BOT_TOKEN hides SLACK_MCP_XOXP_TOKEN`), and init, alias, inbox ls/listen, done and outbox add/ls demand a token although they call no Slack API (ts/cli.ts:6298; `init: no token`, `alias ls: no token`). Answered natively since #162, where it used to hand back: HOME unset (the system's user record, as os.homedir() reads it; not run on Windows), a lockfile that is a directory, a -w naming an Object.prototype member (the environment cases of `parity: TypeScript against Rust`). The middleware's `No profiles configured` branch is reached by nothing (dead code in the TypeScript)."
+ts = "ts/profiles.ts:274 resolveToken; ts/cli.ts:6363 middleware"
+rs = "rs/src/config.rs:506 resolve_token; rs/src/middleware.rs run"
+proof = "tests/parity.test.ts; tests/parity/auth.test.ts; tests/parity/diagnostics.test.ts; tests/parity/robustness.test.ts"
+note = "All of resolveToken: -w, SLACK_TOKEN, the legacy SLACK_BOT_TOKEN / SLACK_MCP_XOXP_TOKEN and their once-per-run warning, the directory walk (.slack-hub/, .slack-term/ and .env.local up to HOME, then ~/.slack-hub/.env.local), SLACK_WORKSPACE, both lockfiles and every error text, and which commands the middleware lets through without a token. Proven by the 28 `token:` cases of `parity: TypeScript against Rust` (search), the auth token cases of `parity: auth (reading)` and `parity: the token's source` (21, through search, channel ls, user ls, send); every other suite resolves its token the same way. Copied TypeScript bugs, for the owner: an empty SLACK_BOT_TOKEN hides SLACK_MCP_XOXP_TOKEN (`??`, ts/profiles.ts:293; `token: an empty SLACK_BOT_TOKEN hides SLACK_MCP_XOXP_TOKEN`), and init, alias, inbox ls/listen, done and outbox add/ls demand a token although they call no Slack API (ts/cli.ts:6374; `init: no token`, `alias ls: no token`). Answered natively since #162, where it used to hand back: HOME unset (the system's user record, as os.homedir() reads it; not run on Windows), a lockfile that is a directory, a -w naming an Object.prototype member (the environment cases of `parity: TypeScript against Rust`). The middleware's `No profiles configured` branch is reached by nothing (dead code in the TypeScript). A command that needs profile resolution checks the file even when a token is set. Commands that bypass resolution can run with a broken profiles file."
 
 [[feature]]
 name = "dotenv files"
 status = "verified"
-ts = "ts/cli.ts:181 loadDotenv + ts/cli.ts:210 loadDotenvFiles"
+ts = "ts/cli.ts:187 loadDotenv; ts/cli.ts:220 loadDotenvFiles; ts/projectEnv.ts:25 GLOBAL_DOTENVS"
 rs = "rs/src/config.rs Config::load; rs/src/dotenv.rs cli_line"
-proof = "tests/parity.test.ts; tests/parity/diagnostics.test.ts"
-note = "ts/cli.ts's own five files (~/.slack-cli/.env.local, ~/.config/slack-cli/.env, ./.slack-cli/.env.local, ./.env.local, ./.env) with its parser (trimmed, one pair of quotes stripped, no `export`), the first value of a key winning and the shell's beating them all, and which file set SLACK_BOT_TOKEN or SLACK_TOKEN (for the refusals and the token's source). Proven by the 9 `dotenv:` cases of `parity: TypeScript against Rust` (search) and `timing: set in a dotenv file`. The first value wins although ts/cli.ts:213 says the project's files are loaded last so that they win (plan G2): a TypeScript bug, copied; for the owner. SLACK_RATELIMIT_WAIT_SEC set only in these files does not count (ts/slack.ts reads it at import, before them): copied likewise. A dotenv file that is a directory is bun's EISDIR since #162 (`a dotenv file that is a directory`); proxy variables or LANG set here act as their own entries say, and TZ set here is never set, as bun's process.env always has TZ (since #166; `parity: a TZ in the CLI's dotenv files is never set`)."
+proof = "tests/parity.test.ts; tests/parity/diagnostics.test.ts; tests/parity/project-env.test.ts"
+note = "ts/cli.ts's own five files (~/.slack-cli/.env.local, ~/.config/slack-cli/.env, ./.slack-cli/.env.local, ./.env.local, ./.env) with its parser (trimmed, one pair of quotes stripped, no `export`), the first value of a key winning and the shell's beating them all, and which file set SLACK_BOT_TOKEN or SLACK_TOKEN (for the refusals and the token's source). Proven by the 9 `dotenv:` cases of `parity: TypeScript against Rust` (search) and `timing: set in a dotenv file`. The first value wins although ts/cli.ts:223 says the project's files are loaded last so that they win (plan G2): a TypeScript bug, copied; for the owner. SLACK_RATELIMIT_WAIT_SEC set only in these files does not count (ts/slack.ts reads it at import, before them): copied likewise. A dotenv file that is a directory is bun's EISDIR since #162 (`a dotenv file that is a directory`); proxy variables or LANG set here act as their own entries say, and TZ set here is never set, as bun's process.env always has TZ (since #166; `parity: a TZ in the CLI's dotenv files is never set`). The working directory has separate rules for network destinations and child programs, described below."
 
 [[feature]]
-name = "bun's .env files in the working directory (.env, .env.local, .env.<NODE_ENV>[.local])"
+name = "Bun's working-directory dotenv files and mode selection"
 status = "verified"
-ts = "ts/cli.ts:5946 main() (bun loads them before the script runs)"
-rs = "rs/src/dotenv.rs bun_env; rs/src/config.rs Config::load"
-proof = "tests/parity/global.test.ts; tests/parity/cli.test.ts"
-note = "Since #162 rs/src/dotenv.rs is a port of bun 1.4's own .env parser (src/dotenv/env_loader.rs): `: ` separators, dotted keys, values over several lines, backticks, `${VAR:-default}`, expansion of keys the files define, the files' precedence by NODE_ENV, and the variables bun's runtime also reads (NO_COLOR, NODE_OPTIONS, BUN_*, LANG, TZ when the environment has none), which are only values here. Proven by `parity: dotenv files` (search and news), `parity: bun's .env forms` (19 cases, a .env that is a directory among them), `a .env form only bun's own parser reads` in `cli: the environment and files read before yargs`, and the corpus tests/parity/dotenv.json (what bun adds for 31 sets of files), which `dotenv corpus` checks bun still gives and cargo test (dotenv::tests::reads_as_bun_reads) holds the Rust to."
+ts = "ts/cli.ts:6011 keepRoutesApart; ts/projectEnv.ts:98 startEnv; ts/projectEnv.ts:142 takeOut"
+rs = "rs/src/dotenv.rs:354 bun_env_by_file; rs/src/config.rs:232 Config::load"
+proof = "tests/parity/global.test.ts; tests/parity/cli.test.ts; tests/parity/project-env.test.ts"
+note = "Since #162 rs/src/dotenv.rs is a port of bun 1.4's own .env parser (src/dotenv/env_loader.rs): `: ` separators, dotted keys, values over several lines, backticks, `${VAR:-default}`, expansion of keys the files define, the file order chosen by BUN_ENV before NODE_ENV in the starting environment, and values such as LANG and TZ. A mode set in the files cannot change that order. The tests in project-env.test.ts exercise both modes and that precedence. Proven by `parity: dotenv files` (search and news), `parity: bun's .env forms` (19 cases, a .env that is a directory among them), `a .env form only bun's own parser reads` in `cli: the environment and files read before yargs`, and the corpus tests/parity/dotenv.json (what bun adds for 31 sets of files), which `dotenv corpus` checks bun still gives and cargo test (dotenv::tests::reads_as_bun_reads) holds the Rust to."
+
+[[feature]]
+name = "Which API and relay addresses a project can choose"
+status = "verified"
+ts = "ts/projectEnv.ts:142 takeOut; ts/projectEnv.ts:229 routesFor; ts/cli.ts:187 loadDotenv; ts/slack.ts:43 base"
+rs = "rs/src/project_env.rs:139 routes_for; rs/src/dotenv.rs:354 bun_env_by_file; rs/src/config.rs:372 api_env; rs/src/config.rs:377 relay_env"
+proof = "tests/parity/project-env.test.ts"
+note = """
+A working-directory dotenv file can supply an address for a request when it contains the address and every credential sent, including a desktop cookie. A reference to a saved value does not qualify. A conflicting setting from the starting environment wins. Ignored route names are reported once on stderr.
+The mock compares search, downloads, a queued job and relay health, including credentials split across files, interpolated addresses and mode-specific files. All 33 cases in project-env.test.ts passed on each of the three platforms at 6f176fc9. These cases establish address selection for those requests. Transport differences are recorded under proxy and certificate variables. Child program selection is covered under ask --pending --push.
+"""
 
 [[feature]]
 name = "-w / --workspace"
 status = "verified"
-ts = "ts/cli.ts:6286"
+ts = "ts/cli.ts:6361 workspace"
 rs = "rs/src/yargs.rs; rs/src/middleware.rs run; rs/src/config.rs resolve_token, resolve_cookie"
-proof = "tests/parity.test.ts; tests/parity/cli.test.ts; tests/parity/auth.test.ts; tests/parity/channel-files.test.ts"
-note = "Before or after the command: `-w x`, `--workspace x`, `--workspace=x`; the profile's token and cookie, the missing-profile error. Proven through search, news and thread (10 cases of `parity: TypeScript against Rust`), `search: a global option before the command` and `a usage error after a global option` (cli.test.ts), the auth token / env / tokens / save -w cases, `parity: channel writes and files with -w` (4) and `parity: the token's source`. The subcommands that declare -w again (auth tokens, save, cookie, firefox, login firefox) are read as yargs reads them. Answered as yargs and the TypeScript answer them since #162: -w with no value, empty, `constructor` (the environment cases of `parity: TypeScript against Rust`), given twice or as `--workspace=-x` (`cli: the environment and files read before yargs`)."
+proof = "tests/parity.test.ts; tests/parity/cli.test.ts; tests/parity/auth.test.ts; tests/parity/channel-files.test.ts; tests/parity/robustness.test.ts"
+note = "Before or after the command: `-w x`, `--workspace x`, `--workspace=x`; the profile's token and cookie, the missing-profile error. Proven through search, news and thread (10 cases of `parity: TypeScript against Rust`), `search: a global option before the command` and `a usage error after a global option` (cli.test.ts), the auth token / env / tokens / save -w cases, `parity: channel writes and files with -w` (4) and `parity: the token's source`. The subcommands that declare -w again (auth tokens, save, cookie, firefox, login firefox) are read as yargs reads them. Answered as yargs and the TypeScript answer them since #162: -w with no value, empty, `constructor` (the environment cases of `parity: TypeScript against Rust`), given twice or as `--workspace=-x` (`cli: the environment and files read before yargs`). The empty workspace cases in robustness.test.ts cover auth save and auth tokens."
 
 [[feature]]
 name = "profiles.json (several workspaces; one cookie shared per identity; mode 0600)"
 status = "verified"
-ts = "ts/profiles.ts:65 load + ts/profiles.ts:71 save + ts/profiles.ts:225 cookieFor"
-rs = "rs/src/config.rs load_profiles; rs/src/profiles_write.rs"
-proof = "tests/parity.test.ts; tests/parity/auth.test.ts; tests/parity/auth-import.test.ts"
-note = "Read for the token and the cookie (a profile's own, else its identity's in `users`); written by auth token --token, login (and its imports), auth app, auth logout, auth login chrome, auth cookie and auth firefox: rewritten whole as JSON.stringify(…, null, 2) writes it, mode 0600 (made 0600 when it was not), one identity's cookie set once for all its workspaces. Proven by the profiles cases of `parity: TypeScript against Rust`, `parity: auth token and login (saving a token)` and `parity: auth save, use and logout` (contents and modes compared), and the imports that save a shared cookie (`auth login chrome: added to the profiles there, the identity's cookie kept` and `auth firefox --yes: an identity's workspace` on Linux and macOS, `auth cookie --yes: an identity's workspace, the cookie shared` on Linux). Answered natively since #162 and #163: a profiles.json that is not JSON, has no `profiles` or is a directory ends with the TypeScript's message (`JSON Parse error: …`, `EISDIR: …`) at the same point; odd value types are read as JavaScript reads them; profile names that are Object.prototype members behave as JavaScript objects make them (`auth use toString`, `auth logout __proto__`, `--name __proto__` in `parity: auth save, use and logout` and `parity: auth token and login (saving a token)`). Rust-only, with no case: a profiles.json that is not an object holding a `profiles` object, where a command reaches it past the load, is `<path> is not a profiles file: …` (#163; for the owner)."
+ts = "ts/profiles.ts:65 load; ts/profiles.ts:82 save; ts/profiles.ts:236 cookieFor"
+rs = "rs/src/config.rs:400 read_profiles; rs/src/profiles_write.rs:350 parse_store; rs/src/relay.rs:231 json_error"
+proof = "tests/parity.test.ts; tests/parity/auth.test.ts; tests/parity/auth-import.test.ts; tests/parity/robustness.test.ts"
+note = "Read for the token and the cookie (a profile's own, else its identity's in `users`); written by auth token --token, login (and its imports), auth app, auth logout, auth login chrome, auth cookie and auth firefox: rewritten whole as JSON.stringify(…, null, 2) writes it, mode 0600 (made 0600 when it was not), one identity's cookie set once for all its workspaces. Proven by the profiles cases of `parity: TypeScript against Rust`, `parity: auth token and login (saving a token)` and `parity: auth save, use and logout` (contents and modes compared), and the imports that save a shared cookie (`auth login chrome: added to the profiles there, the identity's cookie kept` and `auth firefox --yes: an identity's workspace` on Linux and macOS, `auth cookie --yes: an identity's workspace, the cookie shared` on Linux). Both implementations now validate the store when a command needs it. A missing file means an empty store. A JSON syntax error names the file, and the top level and its `profiles` member must both be objects. The Rust configuration caches the first read. The malformed-store cases in robustness.test.ts cover search and auth ls with truncated, empty, null, array, BOM-prefixed and incomplete stores, a lone surrogate, and commands such as help and jobs that proceed without reading the store. Other parse errors may still differ in wording. The auth suites also cover names inherited from Object.prototype."
 
 [[feature]]
 name = "desktop session tokens (xoxc-) with the xoxd cookie"
 status = "verified"
-ts = "ts/slack.ts:113 callOnce + ts/slack.ts:186 callSessionOnce + ts/profiles.ts:365 resolveCookie"
-rs = "rs/src/api.rs; rs/src/config.rs resolve_cookie, default_cookie"
-proof = "tests/parity.test.ts; tests/parity/session-apis.test.ts; tests/parity/auth.test.ts"
-note = "Where the cookie comes from (-w's profile, SLACK_COOKIE, SLACK_MCP_XOXD_COOKIE, the directory walk, the profile SLACK_WORKSPACE or a lockfile selects, an identity's shared cookie), the `Cookie: d=…` header on the public Web API and on the session-only endpoints (drafts, lists, saved), and the errors when it is missing or stale. Proven by the 8 `cookie:` cases of `parity: TypeScript against Rust` (search, news, thread), the xoxc cases of tests/parity/session-apis.test.ts (`todos: the session wants its cookie` among them), auth env and `auth token --token xoxc-`, and the xoxc profile cases of send, read and channel writes. read without a target, dump, news and the drafts mention lookups never pass the -w profile's cookie (plan B12; `news: xoxc- profile via -w sends resolveCookie()'s cookie, not the profile's`): a TypeScript bug, copied; for the owner."
+ts = "ts/slack.ts:117 publicCookie; ts/slack.ts:120 callOnce; ts/slack.ts:195 callSessionOnce; ts/profiles.ts:376 resolveCookie"
+rs = "rs/src/api.rs:695 public_cookie; rs/src/api.rs:747 call_session_once; rs/src/config.rs:633 resolve_cookie"
+proof = "tests/parity.test.ts; tests/parity/session-apis.test.ts; tests/parity/auth.test.ts; tests/parity/channel-files.test.ts; tests/parity/project-env.test.ts"
+note = "Where the cookie comes from (-w's profile, SLACK_COOKIE, SLACK_MCP_XOXD_COOKIE, the directory walk, the profile SLACK_WORKSPACE or a lockfile selects, an identity's shared cookie), the `Cookie: d=…` header on the public Web API and on the session-only endpoints (drafts, lists, saved), and the errors when it is missing or stale. Proven by the 8 `cookie:` cases of `parity: TypeScript against Rust` (search, news, thread), the xoxc cases of tests/parity/session-apis.test.ts (`todos: the session wants its cookie` among them), auth env and `auth token --token xoxc-`, and the xoxc profile cases of send, read and channel writes. read without a target, dump, news and the drafts mention lookups never pass the -w profile's cookie (plan B12; `news: xoxc- profile via -w sends resolveCookie()'s cookie, not the profile's`): a TypeScript bug, copied; for the owner. Public API calls, auth scopes and downloads use only a desktop token's cookie. Session API calls still use the cookie passed to them."
 
 [[feature]]
 name = "--as-bot / SLACK_BOT_TOKEN"
@@ -1252,10 +1276,10 @@ note = "xoxc tokens from the app's local storage (LevelDB logs and Snappy tables
 [[feature]]
 name = "auth token (print the active token, or save one)"
 status = "verified"
-ts = "ts/auth.ts:635 cmdAuthToken + ts/auth.ts:64 saveToken + dispatch ts/cli.ts:8727"
+ts = "ts/auth.ts:635 cmdAuthToken; ts/auth.ts:64 saveToken; ts/cli.ts:8804 token"
 rs = "rs/src/auth.rs token, save_token; rs/src/auth_import.rs token_wizard"
-proof = "tests/parity/auth.test.ts; tests/parity/auth-import.test.ts"
-note = "Without --token, resolveToken (with -w) printed; with --token, verified with auth.test and saved under --name or the team's slug; an empty --token reads the token from stdin, or asks on a terminal. Proven by 10 cases of `parity: auth (reading)`, 25 of `parity: auth token and login (saving a token)` (rate limits, Slack's errors, no answer and not JSON, xoxc and xoxb tokens, piped tokens) and the existing-app questions of `parity: auth's prompts on a terminal`. --token given twice, a token outside visible ASCII, a team that is not a string and `--name __proto__` are answered as for login since #163. Rust-only, with no case: control characters other than NUL, CR and LF in a token are `no answer` at api.rs's header check, where bun sends some of them (#163; for the owner)."
+proof = "tests/parity/auth.test.ts; tests/parity/auth-import.test.ts; tests/parity/robustness.test.ts"
+note = "Without --token, resolveToken (with -w) printed; with --token, verified with auth.test and saved under --name or the team's slug; an empty --token reads the token from stdin, or asks on a terminal. Proven by 10 cases of `parity: auth (reading)`, 25 of `parity: auth token and login (saving a token)` (rate limits, Slack's errors, no answer and not JSON, xoxc and xoxb tokens, piped tokens) and the existing-app questions of `parity: auth's prompts on a terminal`. --token given twice, a token outside visible ASCII, a team that is not a string and `--name __proto__` are answered as for login since #163. Rust-only, with no case: control characters other than NUL, CR and LF in a token are `no answer` at api.rs's header check, where bun sends some of them (#163; for the owner). The `auth token --no-token` case in robustness.test.ts also checks the empty-stdin refusal."
 
 [[feature]]
 name = "auth env"
@@ -1268,18 +1292,18 @@ note = "SLACK_TOKEN and, for an xoxc- token, SLACK_COOKIE as single-quoted doten
 [[feature]]
 name = "auth tokens"
 status = "verified"
-ts = "ts/auth.ts:676 cmdAuthTokens + dispatch ts/cli.ts:8824"
+ts = "ts/auth.ts:676 cmdAuthTokens; ts/cli.ts:8901 tokens"
 rs = "rs/src/auth.rs tokens"
-proof = "tests/parity/auth.test.ts"
-note = "SLACK_TOKEN, SLACK_COOKIE and (without -w) SLACK_BOT_TOKEN as dotenv assignments, quoted as JSON.stringify quotes where needed, the newline refusal. Proven by the 8 auth tokens cases of `parity: auth (reading)`."
+proof = "tests/parity/auth.test.ts; tests/parity/robustness.test.ts"
+note = "SLACK_TOKEN, SLACK_COOKIE and (without -w) SLACK_BOT_TOKEN as dotenv assignments, quoted as JSON.stringify quotes where needed, the newline refusal. Proven by the 8 auth tokens cases of `parity: auth (reading)`. With an empty `-w`, the bot token is still included."
 
 [[feature]]
 name = "auth save --envfile"
 status = "verified"
-ts = "ts/auth.ts:692 cmdAuthSave + ts/profiles.ts:148 saveToEnvFile + dispatch ts/cli.ts:8830"
+ts = "ts/auth.ts:692 cmdAuthSave; ts/profiles.ts:159 saveToEnvFile; ts/cli.ts:8907 save"
 rs = "rs/src/auth.rs save; rs/src/profiles_write.rs save_to_env_file"
-proof = "tests/parity/auth.test.ts"
-note = "The selected (or only) profile's token and cookie written to an env file: lines replaced where they stand, the rest kept, directories made, mode 0600. Proven by the 13 auth save cases of `parity: auth save, use and logout` (contents and modes compared). An --envfile that is a directory, empty or given twice is answered as bun answers it since #163 (`parity: auth save, use and logout`)."
+proof = "tests/parity/auth.test.ts; tests/parity/robustness.test.ts"
+note = "The selected (or only) profile's token and cookie written to an env file: lines replaced where they stand, the rest kept, directories made, mode 0600. Proven by the 13 auth save cases of `parity: auth save, use and logout` (contents and modes compared). An --envfile that is a directory, empty or given twice is answered as bun answers it since #163 (`parity: auth save, use and logout`). An empty `-w` uses the current workspace."
 
 [[feature]]
 name = "auth app (--bot)"
@@ -1341,17 +1365,17 @@ note = "Since #162 neither is read: they configure bun, which no longer runs, so
 [[feature]]
 name = "proxy and certificate variables (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, NO_PROXY, NODE_EXTRA_CA_CERTS, NODE_TLS_REJECT_UNAUTHORIZED, NODE_USE_SYSTEM_CA, SSL_CERT_FILE, SSL_CERT_DIR)"
 status = "partial"
-ts = "ts/slack.ts:55 fetchOrSay (bun's fetch reads them)"
-rs = "rs/src/netenv.rs; rs/src/api.rs"
-note = "Native since #162: rs/src/netenv.rs ports bun 1.4's rules (https_proxy/HTTPS_PROXY for https, http_proxy/HTTP_PROXY for http, the lower-case name first unless empty, ALL_PROXY when it names an http(s) proxy; no_proxy/NO_PROXY with hosts, subdomains, ports, IPs and CIDR; NODE_TLS_REJECT_UNAUTHORIZED=0; NODE_EXTRA_CA_CERTS; the system roots for SSL_CERT_FILE, SSL_CERT_DIR), read from the environment and the dotenv files, and the API client uses them. Compared with the TypeScript by four cases of `parity: TypeScript against Rust` (HTTPS_PROXY, no_proxy, NODE_EXTRA_CA_CERTS naming no file, NODE_TLS_REJECT_UNAUTHORIZED in a dotenv file); against the mock's http:// address none of them routes a request or checks a certificate, so they show only that the variables leave such a command alike. No case sends a request through a proxy, or over TLS with a CA of the user's, in both, and the rules are checked by unit tests written by hand (netenv::tests), not recorded from bun: hence partial. Rust-only, for the owner (#162): a proxy set only in the CLI's own dotenv file (~/.config/slack-cli/.env) is used, as newer bun does, where bun 1.4.0, which the parity job runs, reads proxies only at startup (a `native()` case: `native: a proxy in a dotenv file is used`); WebSocket connections (RTM, the relay) do not go through a proxy yet; an HTTP client that cannot start (a proxy or certificate setting it cannot read) is its message, exit 1, in every command (#172, no case)."
+ts = "ts/projectEnv.ts:199 keepRoutesApart; ts/projectEnv.ts:270 fetchInit; ts/slack.ts:57 fetchOrSay"
+rs = "rs/src/netenv.rs; rs/src/api.rs:637 net; rs/src/relay_init.rs:361 get_health; rs/src/relay.rs; rs/src/ws.rs:115 connect"
+note = "HTTP requests use the proxy and certificate settings selected for their credentials. The Rust HTTP client supports per-scheme and fallback proxies, NO_PROXY, extra roots and a bundled root fallback. tests/parity/project-env.test.ts covers which settings reach a search. tests/parity/robustness.test.ts compares relay health through a local proxy and HTTP with no system certificate store. Its local TLS test checks the exit codes of each implementation with default and overridden trust, where OpenSSL is available outside Windows. The tests do not establish full proxy or certificate parity. WebSockets still connect directly. Rust's NO_PROXY matcher includes CIDR, which the TypeScript helper for project routes does not implement. Rust-only, for the owner to review, an unusable HTTP proxy can stop a request with a diagnostic naming the variable. The TypeScript reference reports a connection error. The native-only cases in robustness.test.ts check both the API and relay refusals."
 
 [[feature]]
 name = "SLACK_API_BASE"
 status = "verified"
-ts = "ts/slack.ts:41 base"
-rs = "rs/src/api.rs base"
-proof = "tests/parity.test.ts"
-note = "Every case points both implementations at the mock with it; one sets it in a dotenv file with a trailing slash. An empty value is kept (`??`), so every request fails with `no answer from /<method>…` in both (`search: an empty SLACK_API_BASE`): a TypeScript bug, copied; for the owner. Since #165 a `file:` base is read as bun reads it and a `data:` URL is decoded; any other scheme is fetchOrSay's `no answer`. Rust-only: a scheme bun's fetch answers itself (`s3:`) is `no answer` here (#165; for the owner); `native: a file: base URL` checks the binary's answer for a file: base that is not there, which on Windows bun 1.4 ends at silently (exit 0)."
+ts = "ts/slack.ts:43 base; ts/projectEnv.ts:250 apiBase"
+rs = "rs/src/api.rs:548 base_of; rs/src/config.rs:372 api_env"
+proof = "tests/parity.test.ts; tests/parity/project-env.test.ts"
+note = "The mock API cases include a trailing slash. The project environment suite checks the selected base separately for each set of credentials. An empty value is kept (`??`), so every request fails with `no answer from /<method>…` in both (`search: an empty SLACK_API_BASE`): a TypeScript bug, copied; for the owner. Since #165 a `file:` base is read as bun reads it and a `data:` URL is decoded; any other scheme is fetchOrSay's `no answer`. Rust-only: a scheme bun's fetch answers itself (`s3:`) is `no answer` here (#165; for the owner); `native: a file: base URL` checks the binary's answer for a file: base that is not there, which on Windows bun 1.4 ends at silently (exit 0)."
 
 [[feature]]
 name = "rate-limit waiting (HTTP 429 / ratelimited; SLACK_RATELIMIT_WAIT_SEC)"
@@ -1364,7 +1388,7 @@ note = "HTTP 429 and `ratelimited`, Retry-After as parseInt reads it (60 when ab
 [[feature]]
 name = "error messages and exit codes"
 status = "verified"
-ts = "ts/cli.ts:6276 .fail + ts/cli.ts:9155 main().catch + ts/cli.ts:1217 friendlySlackError"
+ts = "ts/cli.ts:6351 .fail; ts/cli.ts:9305 main().catch; ts/cli.ts:1227 friendlySlackError"
 rs = "rs/src/main.rs usage_error; rs/src/cli.rs fail; rs/src/gate.rs friendly_slack_error; rs/src/api.rs"
 proof = "tests/parity.test.ts; tests/parity/cli.test.ts; tests/parity/channels-users.test.ts; tests/parity/send-family.test.ts"
 note = "A handler's thrown error as its message with exit 1, Slack's errors with the query as URLSearchParams spells it, the xoxc- and xoxb- guidance, friendlySlackError's mappings, the source of a failing token (own entry), exit 2 for refusals and identities, exit 3 for ask's. Proven through every suite: the `error:` and `bot token:` cases of `parity: TypeScript against Rust` and each block's failure cases. Since #165 what only bun used to word is answered natively: an answer JSON.parse reads and serde_json does not (js::parse_json), a lone surrogate, a `null` answer (`null is not an object (evaluating 'body.ok')`, `runtime: user ls, a null answer`), bun's TypeError and RangeError at the newline repair. A command with no handler is an internal error (#172; every_command_has_a_handler checks there is none)."
@@ -1372,10 +1396,10 @@ note = "A handler's thrown error as its message with exit 1, Slack's errors with
 [[feature]]
 name = "a request with no answer, or an answer that is not JSON"
 status = "verified"
-ts = "ts/slack.ts:55 fetchOrSay + ts/slack.ts:65 jsonOrSay"
-rs = "rs/src/api.rs no_answer, json_body"
-proof = "tests/parity.test.ts; tests/parity/channels-users.test.ts; tests/parity/auth.test.ts"
-note = "`Slack request failed on <method>: no answer from <origin>` and `Slack error on <method>: the answer (HTTP <status>) is not JSON`, exit 1, after a write too. Proven by `parity: channel/user/thread, no answer or no JSON` (19), 5 search and news cases of `parity: TypeScript against Rust`, 3 auth token cases, and single cases in read, dump, react, send, upload, channel invite, pinlog, todos, session APIs, agent status and the jobs worker. A header value bun's fetch refuses (a character past U+00FF) is the no-answer error here too. `… the answer (HTTP <status>) was cut off` is ported but covered by no case. Since #165 a redirect is followed as fetch follows it (Authorization and Cookie dropped on the way to another origin, a 301/302/303 POST made a GET); Rust-only, with no case: reqwest's limit of 10 redirects where fetch's is 20, and `statusText` over HTTP/2 is the standard phrase (#165; for the owner)."
+ts = "ts/slack.ts:57 fetchOrSay; ts/slack.ts:67 jsonOrSay"
+rs = "rs/src/api.rs:218 no_answer; rs/src/api.rs:233 json_body; rs/src/api.rs:505 exchange; rs/src/netenv.rs:162 IDLE"
+proof = "tests/parity.test.ts; tests/parity/channels-users.test.ts; tests/parity/auth.test.ts; tests/parity/pinlog-todo.test.ts; tests/parity/outbox-sent.test.ts"
+note = "`Slack request failed on <method>: no answer from <origin>` and `Slack error on <method>: the answer (HTTP <status>) is not JSON`, exit 1, after a write too. Proven by `parity: channel/user/thread, no answer or no JSON` (19), 5 search and news cases of `parity: TypeScript against Rust`, 3 auth token cases, and single cases in read, dump, react, send, upload, channel invite, pinlog, todos, session APIs, agent status and the jobs worker. A header value bun's fetch refuses (a character past U+00FF) is the no-answer error here too. `… the answer (HTTP <status>) was cut off` is ported but covered by no case. The Rust HTTP client now allows 20 redirects and drops authorization and cookies on a redirect to another origin. Rust may retry a dropped GET once after an earlier successful exchange. It does not repeat a write or a request that timed out in silence. The default read timeout is 300 seconds, with extra time for uploads. Rust unit tests exercise a dropped read, a write and a silent connection. They do not compare Bun's timing. Rust-only, for the owner to review, HTTP/2 statusText uses the standard phrase."
 
 [[feature]]
 name = "--help and usage errors"
@@ -1396,26 +1420,66 @@ note = "Since #164 every locale yargs ships is native: chosen as yargs chooses i
 [[feature]]
 name = "--version"
 status = "verified"
-ts = "ts/cli.ts:6300 .version(…); ts/cli.ts:5952 versionBanner"
+ts = "ts/cli.ts:6344 .version; ts/cli.ts:5985 versionBanner"
 rs = "rs/src/main.rs version"
 proof = "tests/parity/cli.test.ts"
-note = "The version in the package.json of the npm package the binary was installed with, anywhere on the command line (--help wins). Proven by `cli: --version` (6, run with the real package as root) and `cli: --version is answered by the binary` (a stand-in package's 9.8.7). Without a package root the binary prints the version built into it, as `<version> (rust, dev)`. Rust-only, checked by `a package.json without a version: the binary's own` in `cli: --version is answered by the binary`: a package.json without a version prints the binary's own version (`1.8.0 (rust, release)`), where yargs prints `unknown` (#172; for the owner). Since slack-hub #140 (08f7507; this entry was checked there, the rest of the ledger is still reconciled at 1e0a142) both print a banner, `<version> (<runtime>, <source>)`: TypeScript `(bun|node, release|git <sha>|dev)`, Rust `(rust, …)`. The second line `-> <version> (bun, …)` the binary printed while the package shipped its JavaScript is gone since #172. The six `cli: --version` cases and `@bot --version` mask the runtime part (`VERSION_RUNTIME`), so they prove the version, not the banner; `cli: --version is answered by the binary` checks the Rust banner exactly. The different runtime is by design (rustify docs/npm-distribution.md, `Report the runtime in --version`)."
+note = "The version in the package.json of the npm package the binary was installed with, anywhere on the command line (--help wins). Proven by `cli: --version` (6, run with the real package as root) and `cli: --version is answered by the binary` (a stand-in package's 9.8.7). Without a package root the binary prints the version built into it, as `<version> (rust, dev)`. Rust-only, checked by `a package.json without a version: the binary's own` in `cli: --version is answered by the binary`: a package.json without a version prints the binary's own version (`1.8.0 (rust, release)`), where yargs prints `unknown` (#172; for the owner). Since slack-hub #140 (08f7507) both print a banner, `<version> (<runtime>, <source>)`: TypeScript `(bun|node, release|git <sha>|dev)`, Rust `(rust, …)`. The second line `-> <version> (bun, …)` the binary printed while the package shipped its JavaScript is gone since #172. The six `cli: --version` cases and `@bot --version` mask the runtime part (`VERSION_RUNTIME`), so they prove the version, not the banner; `cli: --version is answered by the binary` checks the Rust banner exactly. The different runtime is by design (rustify docs/npm-distribution.md, `Report the runtime in --version`)."
+
+# Updater review only. The hybrid release tagged v2.6.1 (d8c2fb7)
+# predates the guard. PR #173 at d98cb127 includes it in the hybrid
+# package. PR #172 at 6f176fc proposes a native package without the guard.
+# Local merge 7c6fe5f retains the guard in a native package. The next
+# commit, 59e3231, changes only the workflow and scripts/test-packed.mjs.
+# Its package check compares both scripts in the npm tarball with their source files.
+# The hybrid CLI calls the guard at ts/cli.ts:6001 and ts/cli.ts:9258.
+#
+# On Linux d98cb127 and 7c6fe5f each passed type checking, 78 tests in
+# tests/updates.test.ts and 43 in tests/parity/updates.test.ts with the
+# compiled binary. tests/updates-harness.ts provides a loopback registry
+# and stand-in package managers. Most cases exercise one implementation
+# at a time. Only the help and usage group directly compares the two.
+# These results cover Linux only. The package manager cases use POSIX
+# scripts and skip Windows. Terminal cases require a pseudo-terminal.
 
 [[feature]]
-name = "the update check in the background, its notice, and slack upgrade"
-status = "verified"
-ts = "updates.mjs; ts/cli.ts:9230 upgrade; ts/cli.ts:6342 the notice's exceptions"
-rs = "rs/src/update_check.rs; rs/src/main.rs"
-proof = "tests/parity/updates.test.ts"
-note = "New in slack-hub #146 to #149 (after 1e0a142). The binary starts the same background check of the registry that the TypeScript does (updates.mjs, the template shared with the other rustified CLIs; its state file read and written by both), prints the same notice after the command's output and after a usage error, at most once per check, never under CI, SLACK_HUB_UPDATES=off, NO_UPDATE_NOTIFIER, SLACK_HUB_NO_UPDATE_NOTIFIER or sudo, installs a newer version in the background with the package manager that installed this copy (level auto), and answers `slack upgrade` (--check, --to) itself. Proven against a stand-in registry and stand-in package managers by `the binary's update check` (22 tests, tests/updates.test.ts holding the TypeScript to the same) and `cli: slack upgrade, the yargs way` (help and usage errors from the table; since #172 the command lines only yargs reads, an option given twice or -w, run the handler with the last of each option). Rust-only, a `native()` case: `slack upgrade --to` with no value gets the TypeScript's words and exit code, but updates.mjs runs as a child in slack-hub's cache directory, which is left in HOME (#172; `cli: slack upgrade --to with no value`; for the owner). The update check's tests are skipped on Windows (their package managers are POSIX shell stand-ins), so on Windows the check and `slack upgrade` are native and compared by no case."
+name = "Daily background update check and notice on stderr"
+status = "partial"
+ts = "ts/cli.ts:6017 guardedOnStart; ts/cli.ts:6023 markEnv; update-guard.mjs:360 guardedOnStart; updates.mjs:1184 onStart"
+rs = "rs/src/main.rs:330; rs/src/update_check.rs:104 start; rs/src/update_check.rs:135 finish; rs/src/config.rs:389 child_vars"
+note = """
+Rust schedules the check per installed copy and prints the terminal notice once per check, after output or a usage error. Both entry points skip the background check for `upgrade`. The TypeScript entry calls the scheduler once, including when a check becomes due during startup. Node or Bun runs the guard and contacts the registry.
+`SLACK_HUB_UPDATES` defaults to `auto` for writable global installs. `notify` leaves installation to the user. `off`, `NO_UPDATE_NOTIFIER`, `SLACK_HUB_NO_UPDATE_NOTIFIER`, CI, `NODE_ENV=test` and sudo disable background checks and notices. The v9 updater tracks settings inherited by child processes. A project file cannot turn on automatic installation or override the user's lower level. Ambiguous settings that could steer an install block the update.
+"""
+
+[[feature]]
+name = "slack upgrade [--check] [--to <version or dist-tag>]"
+status = "partial"
+ts = "ts/cli.ts:9277 guardedUpgrade; update-guard.mjs:369 guardedUpgrade; updates.mjs:1291 upgrade"
+rs = "rs/src/main.rs:291 upgrade_args; rs/src/main.rs:385 upgrade; rs/src/update_check.rs:206 upgrade"
+proof = "tests/parity/updates.test.ts cli: slack upgrade, the yargs way (help and usage errors only)"
+note = """
+Rust parses options, handles help and usage errors, filters settings and runs the JavaScript updater with Node or Bun. It returns 1 when the helper cannot run. The native rehearsal handles repeated options and `-w` using the last value of each option. In the hybrid CLI these forms can go back to TypeScript.
+`--check` reports the latest version. The updater omits npm sign-in variables when it starts a helper for `--check` or help. An install omits a sign-in variable also set by the project and names the omission on failure. The updater waits for a background install. For `latest` it rechecks the version on disk under the install lock. An explicit version can reinstall the current hybrid release.
+The rehearsal's Rust-only case `cli: slack upgrade --to with no value` checks exit 2 and the error text. One difference remains for the owner to review. The binary can leave a cache directory when it starts the JavaScript helper. In a checkout the TypeScript reference rejects that option in-process.
+"""
+
+[[feature]]
+name = "Guard against losing a working slack command during an upgrade"
+status = "missing"
+ts = "update-guard.mjs:175 installNative; update-guard.mjs:248 nativeCheck; update-guard.mjs:342 guardedCheck; update-guard.mjs:393 upgradeHere; updates.mjs:1324 pinnedVersion"
+note = """
+The guard runs entirely in JavaScript. Rust selects `update-guard.mjs` when present and otherwise uses `updates.mjs` (rs/src/update_check.rs, `script_of`). In the local rehearsal, scripts/test-packed.mjs:34 checks both scripts in the unpacked tarball.
+Without a working native program, the hybrid updater skips a native-only release and explains how to get the platform package when available. Naming that exact version with `--to` overrides the refusal with a warning. With a working native program, the guard tries a native-only target in a separate directory before replacing the global copy. If the installed command fails to start, it attempts to restore the previous copy offline. After a rollback the user can retry with `slack upgrade`.
+Moving tags cannot change the inspected hybrid version passed to the installer. A manual trial that finds a hybrid package pins that version too. If the background trial finds a hybrid package for a native-only manifest, the updater records a failure. tests/updates.test.ts covers these paths, startup timing and rollback. tests/parity/updates.test.ts also exercises rollback from both the binary's background check and `slack upgrade`.
+"""
 
 [[feature]]
 name = "complete output on a pipe; exit 141 when the reader goes away"
 status = "verified"
 ts = "ts/stdout.ts"
 rs = "rs/src/out.rs"
-proof = "tests/parity.test.ts; tests/parity/cli.test.ts"
-note = "Every case reads both outputs whole through a pipe, and `parity: a reader that goes away` (`| head -c 100`, Linux and macOS) makes both exit 141 with nothing on stderr. A bun parent gives the child a socket pair instead (Node's libuv does the same), where the writer sees EPIPE or ENOTCONN depending on timing, for both alike; ENOTCONN is reported as the TypeScript reports it. On a terminal stderr is red as bun's console.error prints it unless NO_COLOR is set to something, and `null` yellow: `parity: on a terminal` (6) and `cli: on a terminal` (8), under a pty."
+proof = "tests/parity.test.ts; tests/parity/cli.test.ts; tests/parity/robustness.test.ts"
+note = "Every case reads both outputs whole through a pipe, and `parity: a reader that goes away` (`| head -c 100`, Linux and macOS) makes both exit 141 with nothing on stderr. A bun parent gives the child a socket pair instead (Node's libuv does the same), where the writer sees EPIPE or ENOTCONN depending on timing, for both alike; ENOTCONN is reported as the TypeScript reports it. On a terminal stderr is red as bun's console.error prints it unless NO_COLOR is set to something, and `null` yellow: `parity: on a terminal` (6) and `cli: on a terminal` (8), under a pty. The slow-reader case in robustness.test.ts compares complete output and exit status on nonblocking pipes with a search result over 300,000 characters. It requires the Unix terminal test harness."
 
 [[feature]]
 name = "lookup cache (~/.config/slack-cli/cache.json; --no-cache on todo / mytodo)"
@@ -1428,10 +1492,10 @@ note = "Users (and users' time zones) and channels, per team, for an hour; expir
 [[feature]]
 name = "lookups reused within a command (the read cache: auth.test, conversations.info, users.info)"
 status = "verified"
-ts = "ts/slack.ts:238 READ_CACHE_METHODS + ts/cli.ts:6174 enableReadCache"
-rs = "rs/src/api.rs READS"
+ts = "ts/slack.ts:249 READ_CACHE_METHODS; ts/slack.ts:260 readCacheKey; ts/cli.ts:6248 enableReadCache"
+rs = "rs/src/api.rs:797 read_key; rs/src/api.rs READS"
 proof = "tests/parity/diagnostics.test.ts; tests/parity.test.ts"
-note = "One answer per method and arguments for a minute, a failed one not kept, all forgotten after a write. Proven by `parity: the read cache` (3, send), `timing: a thread whose author is asked once, then cached` and `search: two attachments mention the same person`; every suite's request lists depend on it."
+note = "One answer per method and arguments for a minute, a failed one not kept, all forgotten after a write. Proven by `parity: the read cache` (3, send), `timing: a thread whose author is asked once, then cached` and `search: two attachments mention the same person`; every suite's request lists depend on it. The cache key includes the selected API base, token, effective public cookie, method and query. The cases do not switch project routes mid-command."
 
 [[feature]]
 name = "SLACK_HUB_TIMING=1 (a stderr line per Slack call, and one at exit)"
@@ -1466,10 +1530,10 @@ note = "SLACK_TERM_<X> behind SLACK_HUB_<X> (SLACK_TERM_TIMING, SLACK_TERM_SENT_
 [[feature]]
 name = "--async on any command (--async-callback; queued for a background worker)"
 status = "verified"
-ts = "ts/cli.ts:6203 + ts/asyncArgs.ts"
-rs = "rs/src/jobs.rs queue, async_command_args; rs/src/main.rs"
-proof = "tests/parity/jobs.test.ts"
-note = "Taken out before yargs, after `@who` (--help and -h win, `--` ends it); the job written to ~/.local/state/slack-post/jobs/<id>.json (0600, directories 0700) with any piped stdin, the worker started detached, the last failure and the jobs in flight reported, --json. Proven by `parity: --async queues the command` (13, each waiting for the worker to finish, so its requests, files and callback are compared) and `parity: --async that queues nothing` (7). The binary's worker, and the command it runs, are the binary itself where the TypeScript starts `bun ts/cli.ts`. As in the TypeScript, a command yargs refuses is queued all the same and fails in the worker, and a last-failed.json that is not an object is reported as `undefined` three times. A last-failed.json or job file only JSON.parse reads is read by js::parse_json since #165."
+ts = "ts/cli.ts:6277 asyncCommandArgs; ts/asyncArgs.ts; ts/projectEnv.ts"
+rs = "rs/src/jobs.rs queue; rs/src/package.rs:45 exe; rs/src/config.rs:389 child_vars"
+proof = "tests/parity/jobs.test.ts; tests/parity/project-env.test.ts"
+note = "Taken out before yargs, after `@who` (--help and -h win, `--` ends it); the job written to ~/.local/state/slack-post/jobs/<id>.json (0600, directories 0700) with any piped stdin, the worker started detached, the last failure and the jobs in flight reported, --json. Proven by `parity: --async queues the command` (13, each waiting for the worker to finish, so its requests, files and callback are compared) and `parity: --async that queues nothing` (7). The binary's worker, and the command it runs, are the binary itself where the TypeScript starts `bun ts/cli.ts`. As in the TypeScript, a command yargs refuses is queued all the same and fails in the worker, and a last-failed.json that is not an object is reported as `undefined` three times. A last-failed.json or job file only JSON.parse reads is read by js::parse_json since #165. The project environment suite compares the worker's handling of a route built from other variables. Rust-only, for the owner to review, the binary remembers its executable path across replacement. If the worker cannot start, the command exits 1 and attempts to record a failed job and the last failure. The replaced and removed executable cases in tests/parity/robustness.test.ts exercise the binary on Linux and macOS."
 
 [[feature]]
 name = "jobs [jobId]"
@@ -1482,10 +1546,10 @@ note = "The recent jobs newest first (--limit, at least one; --json), or one job
 [[feature]]
 name = "_post-worker <jobFile> (hidden)"
 status = "verified"
-ts = "ts/cli.ts:6878"
-rs = "rs/src/jobs.rs worker"
+ts = "ts/cli.ts:6954 _post-worker"
+rs = "rs/src/jobs.rs worker; rs/src/package.rs:45 exe; rs/src/config.rs:389 child_vars"
 proof = "tests/parity/jobs.test.ts"
-note = "Runs the queued command as the identity it was queued as, with its stdin; records done or failed (the output's last 500 UTF-16 units), writes or clears last-failed.json, runs the callback with `bash -lc` and SLACK_POST_*. Proven by `parity: _post-worker` (3) and every case of `parity: --async queues the command`, which runs it. A missing job file is bun's fs error since #170; one that is not JSON is the binary's own words (Rust-only, a `native()` case: `_post-worker: a job file that is not JSON`; for the owner)."
+note = "Runs the queued command as the identity it was queued as, with its stdin; records done or failed (the output's last 500 UTF-16 units), writes or clears last-failed.json, runs the callback with `bash -lc` and SLACK_POST_*. Proven by `parity: _post-worker` (3) and every case of `parity: --async queues the command`, which runs it. A missing job file is bun's fs error since #170; one that is not JSON is the binary's own words (Rust-only, a `native()` case: `_post-worker: a job file that is not JSON`; for the owner). The worker also looks up the installed executable again. Rust records a failure if the command cannot start."
 
 [[feature]]
 name = "the command line as yargs reads it (option shapes, aliases, --, number coercion, .strict())"
