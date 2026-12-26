@@ -76,11 +76,24 @@
 #   `partial` for other differences. tests/codex_restart_pty.py is not run in CI.
 # - ts/subcommandMirror.spec.ts compares source text, not behaviour.
 
-# - rs/parity/run.mjs (agent-yes#768): the reading commands of the binary against
-#   the TypeScript, 312 cases, on linux-x64, linux-arm64, darwin-arm64 and
-#   darwin-x64 in `Build Rust Binaries` (run `51716557748`, commit `0b24afa3`).
-#   Only the entries that name it were checked against that commit; 83
-#   TypeScript files changed since `d61b714` and are still to be read.
+# Reading commands in agent-yes #768
+#
+# - The comparison cited below is the 2026-12-25 revision 0b24afa3,
+#   Build Rust Binaries run 51716557748. Its 312 cases included control
+#   command errors and 38 expected hand-backs. The four platforms were
+#   linux-x64, linux-arm64, darwin-arm64 and darwin-x64. The reading
+#   commands have no corresponding Windows comparison.
+# - Source review at 0b6f25bb includes #770 (5ce55346). The current
+#   rs/parity.json lists 321 cases, 277 expected native and 44 marked
+#   for hand-back. The nine additions cover three Git cases, four
+#   terminal cases and two cases with a non-text note. These are test
+#   expectations only. No CI pass or release is claimed for this head.
+# - rs/parity/run.mjs checks output against TypeScript, then substitutes
+#   a JavaScript stub to check which commands hand back. Its separate
+#   18 cases in rs/parity/known.mjs must differ from TypeScript and match
+#   the binary's recorded output. They do not establish parity.
+# - This is a targeted update. The offline audit at 0b6f25bb counts 125
+#   changed TypeScript files since d61b714. Full reconciliation is pending.
 
 reconciled = "d61b714"
 
@@ -179,13 +192,14 @@ note = "Same detection (only before `--`; `--cwd DIR` and `--cwd=DIR`; `<dir>` p
 [[feature]]
 name = "auto-update before launch"
 status = "missing"
-ts = "ts/cli.ts:131; ts/versionChecker.ts:116 checkAndAutoUpdate; ts/versionChecker.ts:285 compareVersions"
-note = "Before every agent run: asks the npm registry for agent-yes/latest (3 s timeout, 1 h cache in ~/.cache/agent-yes/update-check.json), compares with prerelease-aware semver, runs `bun add -g` or `npm install -g agent-yes@<v>`, then re-execs with AGENT_YES_UPDATED=<v> (relinking native `ay` via `relinkAfterUpdate`). `front_door` probes `update_state` (`update-check.json`) and hands `CheckDue`/`InstallDue`/`PostUpdate` back to JS rather than updating itself."
+ts = "ts/cli.ts:171; ts/versionChecker.ts:135 checkAndAutoUpdate; ts/versionChecker.ts:343 compareVersions; ts/globalInstaller.ts:35 findGlobalInstall; ts/ownEnv.ts:462 ownInstall; ts/ownEnv.ts:485 runClean; updates.mjs"
+rs = "rs/src/front_door.rs:1232 update_state; rs/src/front_door_os.rs:684 update; rs/src/front_door_os.rs:1130 hand_back; rs/src/own_env.rs:117 hold"
+note = "Rust checks the one-hour cache, installed version, global install and writability. Checks that are due, updates to install and post-update launches go to TypeScript. Management subcommands bypass the check. With #770 the registry request runs in a separate process with a 3 s fetch timeout. For a writable global install, TypeScript uses the original npm, Bun or pnpm manager outside the project. It filters project settings through ownEnv and the v8 updates helper and skips the install if it cannot distinguish the user's settings. AGENT_YES_NO_UPDATE opts out. AGENT_YES_UPDATED prevents another check on restart. When the script still resolves to the old version, the update takes effect on the next launch. The shared front-door fixtures cover decisions only. ts/versionChecker.spec.ts and ts/ownEnv.spec.ts exercise the JavaScript path. No native fetch or install is proven."
 
 [[feature]]
 name = "native package migration, relink after update, and stale schedule warning"
 status = "missing"
-ts = "ts/cli.ts:138; ts/nativeMigration.ts:76 relinkAfterUpdate; ts/nativeMigration.ts:113 staleScheduleLines; ts/nativeMigration.ts:201 migrateOnce; ts/schedule.ts:74 sayStaleSchedules"
+ts = "ts/cli.ts:181; ts/nativeMigration.ts:79 relinkAfterUpdate; ts/nativeMigration.ts:121 staleScheduleLines; ts/nativeMigration.ts:209 migrateOnce; ts/schedule.ts:75 sayStaleSchedules"
 note = "Once per home directory (`~/.agent-yes/native-migration-1`) checks `migrateOnce` and warns about stale `ay schedule` registrations referencing the old script path; `relinkAfterUpdate` restores the native `ay` command after `AGENT_YES_UPDATED` self-update. `front_door` only checks marker absence (`MigrationDue`) and hands back to JS."
 
 [[feature]]
@@ -411,9 +425,11 @@ note = "Re-runs the launcher detached (AGENT_YES_ATTACH=1, AGENT_YES_NO_CWD_WARN
 
 [[feature]]
 name = "stream session state, cost and send (read by ay ls / status / send)"
-status = "missing"
+status = "partial"
 ts = "ts/stream/state.ts:82 readStreamSnapshot; ts/stream/cost.ts:40 readCumulativeCost; ts/stream/send.ts:15 sendStream"
-note = "Idle/active state, a pending question and the cumulative USD cost read back from a stream session's logs, and `ay send` delivered as a JSON user message with a receipt. Used by the management subcommands, not by the launch path."
+rs = "rs/src/cli_read.rs:1367 read_stream; rs/src/cli_read.rs:1403 stream_cost; rs/src/cli_control.rs:3453 try_native_stream_send; rs/src/stream/send.rs:124 send_stream_blocking"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs stream cases for ls, ls --json and status at 0b24afa3"
+note = "The reading cases cover idle, active, permission and input requests, errors and cumulative cost. Rust looks for the last complete turn with a cost in the final 32 MiB and hands back when it must search farther. The 40 MB fixture takes that path. The suite does not prove successful native stream message delivery."
 
 # ═════ The agent loop ════════════════════════════════════════════════════════
 
@@ -890,8 +906,8 @@ note = "`ay notifyd` holds a lock dir with owner.json {pid, started_at, ts heart
 [[feature]]
 name = "state files written only by TypeScript subcommands and daemons"
 status = "missing"
-ts = "ts/subcommands.ts:167 notesPath; ts/subcommands.ts:226 readsPath; ts/callback.ts:37; ts/resultEnvelope.ts:60; ts/notifyInbox.ts:65; ts/composerGuard.ts:324; ts/remoteCache.ts:44; ts/trayApp.ts:20; ts/schedules.ts:267"
-note = "Under $AGENT_YES_HOME: notes.jsonl, reads.jsonl, callbacks.json, .callback-secret, results/, notify/, pending/<pid> and pending/<pid>.recent.jsonl, remotes/<alias>.cache.json, cache/ls-render.json, tray.hidden, locks/. Elsewhere: ~/.config/agent-yes/schedules.json, ~/.local/share/agent-yes/schedules.*, ~/.claude-yes/ (tray). Stream mode (--stream, TS-only) writes <cwd>/.agent-yes/<pid>.events.jsonl and <pid>.native.jsonl. The Rust runner writes none of these; ayrs serve reads notes.jsonl and reads.jsonl and writes its own serve files, tracked under ay serve."
+ts = "ts/callback.ts:37; ts/resultEnvelope.ts:60; ts/notifyInbox.ts:65; ts/composerGuard.ts:324; ts/remoteCache.ts:44; ts/trayApp.ts:20; ts/schedules.ts:267"
+note = "Under $AGENT_YES_HOME: callbacks.json, .callback-secret, results/, notify/, pending/<pid> and pending/<pid>.recent.jsonl, remotes/<alias>.cache.json, cache/ls-render.json, tray.hidden, locks/. Elsewhere: ~/.config/agent-yes/schedules.json, ~/.local/share/agent-yes/schedules.*, ~/.claude-yes/ (tray). Stream mode (--stream, TS-only) writes <cwd>/.agent-yes/<pid>.events.jsonl and <pid>.native.jsonl. The reading commands in #768 also write notes.jsonl and reads.jsonl in Rust. Those stores are tracked under `note` and `read / cat`."
 
 # ───────────── Install and runtime environment ─────────────
 
@@ -910,10 +926,10 @@ note = "`ay setup` symlinks the bun-global bins into /usr/local/bin, never overw
 # ───────────── Environment variables ─────────────
 
 [[feature]]
-name = "other launcher-only variables (spawn gate, auto-update, Rust binary cache, tray)"
+name = "other launcher variables (spawn gate, Rust binary cache, tray)"
 status = "missing"
-ts = "ts/spawnGate.ts:41 spawnGateEnabled; ts/versionChecker.ts; ts/rustBinary.ts:211 cacheBinRoots; ts/tray.ts"
-note = "Read by the JS launcher before Rust is spawned: AGENT_YES_MAX_AGENTS, AGENT_YES_MIN_FREE_MB, AGENT_YES_SPAWN_WAIT_MS, AGENT_YES_NO_UPDATE, AGENT_YES_UPDATED, AGENT_YES_CACHE_DIR / XDG_CACHE_HOME, AGENT_YES_TRAY, CLAUDE_YES_HOME, AGENT_YES_NO_EXEC (`ts/execReplace.ts`), and legacy `AGENT_YES_USAGE_RUNTIME` / `AGENT_YES_USAGE_ENTRY` (no longer used by Rust, stripped in `rs/src/usage_monitor.rs:74`). Rust-only: AGENT_YES_JS_CLI names the JS launcher re-exec'd for delegated subcommands (`rs/src/cli.rs:185`)."
+ts = "ts/spawnGate.ts:41 spawnGateEnabled; ts/rustBinary.ts:216 cacheBinRoots; ts/tray.ts"
+note = "Read by the JS launcher before Rust is spawned: AGENT_YES_MAX_AGENTS, AGENT_YES_MIN_FREE_MB, AGENT_YES_SPAWN_WAIT_MS, AGENT_YES_CACHE_DIR / XDG_CACHE_HOME, AGENT_YES_TRAY, CLAUDE_YES_HOME, AGENT_YES_NO_EXEC (`ts/execReplace.ts`), and legacy `AGENT_YES_USAGE_RUNTIME` / `AGENT_YES_USAGE_ENTRY` (no longer used by Rust, stripped in `rs/src/usage_monitor.rs:74`). Rust-only: AGENT_YES_JS_CLI names the JS launcher re-exec'd for delegated subcommands (`rs/src/cli.rs:185`)."
 
 [[feature]]
 name = "runner variables Rust ignores (AGENT_YES_REPORT_PARENT, CLAUDE_PPID)"
@@ -932,7 +948,7 @@ note = "Read by both: AGENT_YES_SIGNAL_RELAY, AY_NAME, CF_TURN_KEY_ID, CF_TURN_A
 name = "variables read only by TS subcommands"
 status = "missing"
 ts = "ts/subcommands.ts; ts/todoRoot.ts:75; ts/schedules.ts; ts/callback.ts"
-note = "AGENT_YES_FORCE_SEND, AGENT_YES_SEND_RAW, AGENT_YES_SEND_NO_WAIT (`ay send`), AGENT_YES_STUCK_MS, AGENT_YES_REMOTE_SPAWN_TIMEOUT_MS, AGENT_YES_TODO_ROOT, AGENT_YES_CALLBACK_BASE, AY_SCHEDULES_STORE / AY_SCHEDULES_STATE / AY_SCHEDULES_LOG / AY_CRON_TZ, AY_TERM_TOKEN, AY_CH_NAME / AY_CH_LINK. Rust reads none; the Rust binary delegates these commands to JS."
+note = "AGENT_YES_FORCE_SEND, AGENT_YES_SEND_RAW, AGENT_YES_SEND_NO_WAIT (`ay send`), AGENT_YES_REMOTE_SPAWN_TIMEOUT_MS, AGENT_YES_TODO_ROOT, AGENT_YES_CALLBACK_BASE, AY_SCHEDULES_STORE / AY_SCHEDULES_STATE / AY_SCHEDULES_LOG / AY_CRON_TZ, AY_TERM_TOKEN, AY_CH_NAME / AY_CH_LINK. Rust reads none; the Rust binary delegates these commands to JS."
 
 # ═════ Management subcommands (ts/subcommands.ts) ════════════════════════════
 
@@ -942,38 +958,39 @@ note = "AGENT_YES_FORCE_SEND, AGENT_YES_SEND_RAW, AGENT_YES_SEND_NO_WAIT (`ay se
 name = "agent keyword resolution (--all / --latest / --cwd, picker)"
 status = "partial"
 ts = "ts/subcommands.ts matchKeyword; ts/subcommands.ts listRecords; ts/subcommands.ts resolveOne; ts/subcommands.ts suggestAgents"
-rs = "rs/src/cli_read.rs:666 match_single_token; rs/src/cli_read.rs:747 match_keyword; rs/src/cli_read.rs:784 suggest_agents; rs/src/cli_read.rs:848 list_records; rs/src/cli_read.rs:914 resolve_one"
-note = "Tier 1 CLI commands merge global `pids.jsonl`, `./.agent-yes/pid-records.jsonl`, and `--cwd` records newest-first and implement single- and multi-token matching (all-digit exact pid / agent_id prefix, 12-32 hex agent_id, `.`/`./`, cwd/workdir substring, case-insensitive exact cli, prompt substring), exact-identity priority, `--latest`, `suggest_agents`, and exited stale-id diagnostics. Still `partial`: interactive ambiguity resolution hands back (`CliOutcome::HandBack`) to JS on a Unix stderr TTY for the arrow-key picker (printing up to 10 candidates and exiting 1 when non-TTY or Windows); compared with the TypeScript in rs/parity/cases.mjs for one word, several words in one argument, ids, pids, paths, no match and several matches; and `ayrs serve` (`rs/src/serve/api.rs`) still keeps its separate daemon resolver without `.`/workdir matching."
+rs = "rs/src/cli_read.rs:667 match_single_token; rs/src/cli_read.rs:748 match_keyword; rs/src/cli_read.rs:785 suggest_agents; rs/src/cli_read.rs:849 list_records; rs/src/cli_read.rs:915 resolve_one"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
+note = "Local commands merge global and per-directory records and prioritize exact identities. The comparison covers words in a single argument, IDs, PIDs, paths, no match and ambiguous matches. An interactive picker hands back when stderr is a terminal and, on Windows, stdin is also a terminal. Otherwise ambiguity reports up to ten candidates. Rust joins separate words for the query where TypeScript takes the first. The daemon resolves agents separately."
 
 [[feature]]
 name = "agent live state (stopped / unreachable / stuck / needs_input / idle / active / quota-wait)"
 status = "partial"
 ts = "ts/subcommands.ts deriveLiveState; ts/subcommands.ts deriveLiveStatus; ts/subcommands.ts quotaWaitLabel"
-rs = "rs/src/cli_read.rs:1523 derive_live_state; rs/src/cli_read.rs:1461 find_unreachable; rs/src/cli_read.rs:1495 is_stuck; rs/src/cli_read.rs:1352 read_stream; rs/src/whoami.rs:181 derive_live_state"
+rs = "rs/src/cli_read.rs:1524 derive_live_state; rs/src/cli_read.rs:1476 find_unreachable; rs/src/cli_control.rs:190 stay_unreachable; rs/src/cli_read.rs:1496 is_stuck; rs/src/cli_read.rs:1367 read_stream; rs/src/whoami.rs:178 derive_live_state"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "`ls`, `ps`, `status` and `result` derive every state as the TypeScript does, stream sessions included, with `AGENT_YES_STUCK_MS`. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `whoami` and the daemon still have their own, without `unreachable` and the screen-stuck check."
+note = "The earlier comparison covers local list and status cases with menus, quiet logs, blocked input, stream sessions and quota waits. Rust reads AGENT_YES_STUCK_MS. At 0b6f25bb the reachability checks share a 150 ms confirmation window. The daemon and `whoami` still compute state separately."
 
 # ───────────── Listing and inspection ─────────────
 
 [[feature]]
 name = "ls / list"
 status = "partial"
-ts = "ts/subcommands.ts:4173 cmdLs; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:1885 run_ls; rs/src/front_door.rs:709; rs/src/main.rs:197,244"
+ts = "ts/subcommands.ts:4208 cmdLs; ts/subcommands.ts dispatch"
+rs = "rs/src/cli_read.rs:1923 run_ls; rs/src/front_door.rs:726; rs/src/main.rs:225"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "The local table prints what the TypeScript prints: activity, note, quota countdown, cost of stream sessions, chips, git tag, forest, column widths and hints. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--latest` keeps one row (as the help says) where the TypeScript lists all, and several words are one query where it uses the first; both are recorded in rs/parity/known.mjs and wait for the owner. Handed back: `--help`, `--hosts`, `--versions`, `--watch`, remotes without `--local`, and the entry \"unusual input of the reading commands\"."
+note = "The local table cases cover activity, note, quota countdown, cost, chips, Git tag, forest, terminal width and hints. Rust honors `--latest` alone. TypeScript applies it with `--idle-over`. For separate keyword arguments Rust joins words and TypeScript takes the first. The `--latest` differences are recorded in rs/parity/known.mjs. Help, hosts, versions, watch and remote views go to JavaScript. See also the unusual input entry."
 
 [[feature]]
 name = "ls --hosts (human/JSON multi-host fleet health table)"
 status = "missing"
-ts = "ts/subcommands.ts:3428 cmdLs; ts/lsHosts.ts:395 formatHostsTable; ts/lsHosts.ts:426 formatHostsJson; ts/lsHosts.ts:509 collectHostRows"
-note = "Probes configured HTTP and WebRTC remote hosts (`PROBE_HTTP` / `webrtcRows` + remembered members cached 7 d), marks hosts older than local version (`markOlder`), scrubs secrets from error/note text, and prints a summary table or JSON. TS-only (`--hosts` hands back to JS in `front_door.rs:713` / `cli_read.rs:run_ls`)."
+ts = "ts/subcommands.ts:4208 cmdLs; ts/lsHosts.ts:396 formatHostsTable; ts/lsHosts.ts:427 formatHostsJson; ts/lsHosts.ts:510 collectHostRows"
+note = "Probes configured HTTP and WebRTC remote hosts (`PROBE_HTTP` / `webrtcRows` + remembered members cached 7 d), marks hosts older than local version (`markOlder`), scrubs secrets from error/note text, and prints a summary table or JSON. TS-only (`--hosts` hands back to JS in `front_door.rs:730` / `cli_read.rs:run_ls`)."
 
 [[feature]]
 name = "ls --versions (wrapper and CLI version column)"
 status = "missing"
-ts = "ts/subcommands.ts:3776; ts/subcommands.ts:3857; ts/agentVersions.ts:26 wrapperVersionFromPath; ts/agentVersions.ts:31 cliVersionFromLog; ts/agentVersions.ts:97 addVersions"
-note = "Adds a `VER` column to `ay ls` (and version metadata in JSON) showing wrapper binary version and detected wrapped CLI version parsed from the log head. TS-only (`--versions` hands back to JS in `front_door.rs:719` / `cli_read.rs:run_ls`)."
+ts = "ts/subcommands.ts:4265; ts/subcommands.ts:4616; ts/agentVersions.ts:27 wrapperVersionFromPath; ts/agentVersions.ts:32 cliVersionFromLog; ts/agentVersions.ts:98 addVersions"
+note = "TypeScript adds WRAP and VER columns to `ls` and wrapper_version and cli_version to JSON. Rust hands `--versions` back in rs/src/front_door.rs:735."
 
 [[feature]]
 name = "Windows unknown-CLI recovery in ls (recoverWindowsAgent)"
@@ -982,98 +999,101 @@ ts = "ts/recoverWindowsAgent.ts:24 readWindowsAgentProcesses; ts/recoverWindowsA
 note = "On Windows, infers `cli` for recovered orphan records tagged `cli: \"unknown\"` by inspecting Windows process command lines. TS-only."
 
 [[feature]]
-name = "unusual input of the reading commands (ls, ps, status, result, tail, note)"
+name = "unusual input of the reading commands (ls, ps, status, result, read, cat, tail, head, note)"
 status = "missing"
 ts = "ts/subcommands.ts; ts/stream/cost.ts"
-note = "Handed back, each proven by a `handback` case of rs/parity/cases.mjs where one is possible: options in an unusual spelling (`--flag=true`, repeated, after `--`), words yargs reads as numbers, a `remotes.yaml` with a name that is not text, a registry the port cannot type, a record of process 0, a note that is not text, a stream session whose last cost is more than 32 MB before the end of its event file (the TypeScript keeps an index), and a terminal's picker for several matches."
+rs = "rs/src/cli_read.rs:228 read_args; rs/src/cli_read.rs:297 stay_local; rs/src/cli_read.rs:1014 notes_in_order; rs/src/cli_read.rs:1403 stream_cost"
+note = "The binary delegates ambiguous yargs spellings, repeated option values, numeric words yargs would change, unsupported registry data, process zero, non-string remote names, long cost searches and the interactive picker. A truthy non-string note anywhere in the store also requires JavaScript when a command reads notes or clears one. The two new cases in rs/parity/cases.mjs expect hand-back for `tail` and clearing a note beside such a value. Appending ordinary note text needs no compaction."
 
 [[feature]]
 name = "ls --json"
 status = "partial"
-ts = "ts/subcommands.ts:4173 cmdLs"
-rs = "rs/src/cli_read.rs:1844 ls_json_row; rs/src/cli_read.rs:1885 run_ls"
+ts = "ts/subcommands.ts:4208 cmdLs; ts/subcommands.ts:4564"
+rs = "rs/src/cli_read.rs:1882 ls_json_row; rs/src/cli_read.rs:1923 run_ls; rs/src/cli_read.rs:2016"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "Prints the registry's own fields in their own order, then workdir, live state, question, last_active, idle_for_s and, for stream sessions, cost_usd, as the TypeScript does. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--latest` prints one row, the TypeScript all. Handed back: records with `sender_token_hash` (agent-yes#763), remote flags and names."
+note = "The local JSON comparison covers registry fields, workdir, state, question, last_active, idle_for_s and stream cost, with time fields normalized. Without `--idle-over`, `--latest` prints one row in Rust and all matches in TypeScript. Remote requests go back. A row with sender_token_hash also hands back. TypeScript spreads the record into its output at this head. The fixture checks delegation and provides no evidence of redaction."
 
 [[feature]]
 name = "ls --watch (state-change stream)"
 status = "missing"
-ts = "ts/subcommands.ts:3306; ts/lsWatch.ts:60 diffLsStates"
-note = "NDJSON, one event {ts, pid, cli, cwd, state, question, prev_state} per state transition across every matched agent (keyword and --cwd honoured). Follows the pid indexes and each log with `tail -f`, rescans for replaced files every 15 x --interval s (at least 15s, so 30s by default); on Windows polls every --interval s (default 2). Runs until Ctrl-C, exit 0. `-w`/`--watch` hands back to JS (`front_door.rs:712`); the Rust daemon `GET /api/ls/subscribe` streams listing rows as SSE upsert/remove diffs, not these events."
+ts = "ts/subcommands.ts:4376; ts/lsWatch.ts:67 diffLsStates"
+rs = "rs/src/front_door.rs:729"
+note = "TypeScript emits an initial NDJSON record for each match, then changes to state or question and a stopped event for a vanished agent. It follows indexes and logs on Unix and polls on Windows. The binary hands `-w` and `--watch` back. The one-shot list cases do not cover this stream."
 
 [[feature]]
 name = "ls across remotes (cached-first fleet view)"
 status = "missing"
-ts = "ts/subcommands.ts:2569 runAllRemotesLs; ts/remoteCache.ts:158 parseWaitFor; ts/remoteCache.ts:176 jsonRemote"
+ts = "ts/subcommands.ts:3449 runAllRemotesLs; ts/remoteCache.ts:158 parseWaitFor; ts/remoteCache.ts:176 jsonRemote"
 note = "Default when remotes are configured: one status line per remote, then rows grouped by host, remote rows from their last snapshot (`*` = from cache); stale remotes are refreshed by a detached `ay ls-refresh`. `--local` skips remotes (and runs in Rust); `--waitFor all|local|<alias>,...` blocks for fresh rows with `--timeout` s per remote (default 30). `cli_read::run_ls` hands back dynamically when configured remotes exist without `--local`/`--latest`/`--json` (or on `--all-remotes`/`--waitFor`)."
 
 [[feature]]
 name = "ls-refresh (hidden background remote refresh)"
 status = "missing"
-ts = "ts/subcommands.ts:2530 cmdLsRefresh"
+ts = "ts/subcommands.ts:3410 cmdLsRefresh"
 note = "ay ls-refresh <alias...> [--all] [--active] [--keyword K]: probes each alias once, writes its snapshot and health, exits. One refresher per alias through ~/.agent-yes/remotes/<alias>.refresh.lock (owner pid)."
 
 [[feature]]
 name = "ls agent forest (sub-agents nested under their parent)"
 status = "verified"
 ts = "ts/agentTree.ts:27 buildAgentForest; ts/agentTree.ts:72 flattenForest"
-rs = "rs/src/cli_read.rs:1572 flatten_forest; rs/src/serve/graph.rs"
-proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "Links records by `parent_pid == wrapper_pid`, preserves input (newest-first) sibling order, indents children with box-drawing rails, and breaks cycles; used by both `ay ls` and `ay ps --tree`. `foldLayers` (`ts/agentTree.ts:121`) is the web-console layered view / `serve/graph.rs`. Compared for `ay ls` and `ay ps --tree`; not on Windows, and not the daemon."
+rs = "rs/src/cli_read.rs:1573 flatten_forest; rs/src/serve/graph.rs"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs forest and ps --tree at 0b24afa3"
+note = "The CLI links a child's parent_pid to its parent's wrapper_pid and preserves sibling order. The earlier run compares the tree printed by `ls` and `ps --tree`. The daemon graph and Windows are outside that comparison."
 
 [[feature]]
 name = "ls status chips (badges and task progress)"
 status = "partial"
 ts = "ts/badges.ts:31 BADGE_DEFS; ts/badges.ts:100 matchBadges; ts/badges.ts:135 badgeLabel; ts/subcommands.ts extractBadges; ts/subcommands.ts extractTaskCounts"
-rs = "rs/src/cli_read.rs:2111 decorations; rs/src/cli_read.rs:1752 badge_label; rs/src/cli_read/screen.rs:197 task_counts; rs/src/serve/meta.rs:50"
+rs = "rs/src/cli_read.rs:2150 decorations; rs/src/cli_read.rs:1790 badge_label; rs/src/cli_read/screen.rs:197 task_counts; rs/src/serve/meta.rs match_badges"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "Task progress, footer counts, `goal` and `typing` before the text of a live agent. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. The cases have no `limit` or `retry` chip, hence `partial`. The binary does not keep the TypeScript's render cache (`cache/ls-render.json`)."
+note = "The earlier cases exercise task counts, footer counts, `goal` and `typing`. They do not compare `limit` or `retry`. The binary omits the TypeScript render cache."
 
 [[feature]]
 name = "ls git and branch tag"
 status = "partial"
-ts = "ts/subcommands.ts:4094 parseGitStatus; ts/subcommands.ts:4154 gitStatusOnce"
-rs = "rs/src/cli_read.rs:1666 git_status; rs/src/cli_read.rs:1765 git_label; rs/src/serve/meta.rs:233 parse_porcelain_v2"
+ts = "ts/subcommands.ts:4127 parseGitStatus; ts/subcommands.ts:4189 gitStatusOnce; ts/ownEnv.ts:306 ownEnv"
+rs = "rs/src/cli_read.rs:1667 git_status; rs/src/cli_read.rs:1740 run_git; rs/src/cli_read.rs:1803 git_label; rs/src/own_env.rs:205 own_env; rs/src/serve/meta.rs:233 parse_porcelain_v2"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "Branch and counts of the agent's repository, 2 s per git call as in the TypeScript. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. The cases show a branch, a changed file and a git that does not answer; the counts for submodules, ahead and behind are not compared, hence `partial`."
+note = "The earlier cases cover a branch, a changed file and an unresponsive Git command. Both implementations now filter the child environment and set GIT_OPTIONAL_LOCKS=0. Rust schedules up to 16 Git queries together with a 2 s timeout per command. The revised suite adds two repositories with shared work, 24 repositories and a check of the lock setting. Ahead, behind and submodule counts remain unproven."
 
 [[feature]]
 name = "ls activity line (what the agent is doing)"
 status = "verified"
-ts = "ts/subcommands.ts:6053 extractActivity; ts/subcommands.ts:6950 extractActivityFromLines"
-rs = "rs/src/cli_read/screen.rs:107 activity; rs/src/cli_read.rs:1885 run_ls; rs/src/serve/api.rs:244"
-proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "Spinner, draft, last row above a finished spinner, or last meaningful row, cut at 80 UTF-16 units, for `ls` and `status`. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. The daemon's `/api/ls` has its own reading, which is not compared."
+ts = "ts/subcommands.ts:6092 extractActivity; ts/subcommands.ts:6989 extractActivityFromLines"
+rs = "rs/src/cli_read/screen.rs:107 activity; rs/src/cli_read.rs:1923 run_ls; rs/src/cli_read.rs:2678 status_snapshot"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs list and status activity at 0b24afa3"
+note = "Activity can come from a spinner, draft, the row above a finished spinner or the last meaningful row. The binary clips the result to 80 UTF-16 units. The earlier comparison covers local `ls` and `status`. It excludes the daemon and Windows."
 
 [[feature]]
 name = "needs_input detection (menu question)"
 status = "partial"
 ts = "ts/needsInput.ts:43 classifyNeedsInput; ts/subcommands.ts extractNeedsInput"
-rs = "rs/src/cli_read/screen.rs:51 needs_input; rs/src/serve/meta.rs:171 classify_needs_input; rs/src/whoami.rs:208"
+rs = "rs/src/cli_read/screen.rs:51 needs_input; rs/src/serve/meta.rs:171 classify_needs_input; rs/src/whoami.rs:178 derive_live_state"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "`ls`, `ps`, `status` and `result` classify as the TypeScript does, with the shared default patterns. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: the daemon and `whoami` use the older classifier in `serve/meta.rs`, and `parseMenu` (for `select`) has no Rust counterpart."
+note = "The earlier menu cases compare `ls`, `ls --json` and `status` with the shared default patterns. The daemon and `whoami` have separate paths. The four new status cases with unsupported terminal sequences expect JavaScript to answer."
 
 [[feature]]
 name = "ps"
 status = "partial"
-ts = "ts/cmdPs.ts:281 cmdPs; ts/procStats.ts:425 sampleTrees"
-rs = "rs/src/cli_read.rs:2382 run_ps; rs/src/cli_read.rs:2206 rollup_members; rs/src/cli_read.rs:2323 collect_system_snapshot; rs/src/front_door.rs:731; rs/src/main.rs:197,244"
+ts = "ts/cmdPs.ts:281 cmdPs; ts/procStats.ts:427 sampleTrees"
+rs = "rs/src/cli_read.rs:2421 run_ps; rs/src/cli_read.rs:2245 rollup_members; rs/src/cli_read.rs:2362 collect_system_snapshot; rs/src/front_door.rs:748; rs/src/own_env.rs:205 own_env"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "Table, `--all`, `--json`, `--sort` and `--tree` print the same, with swap and zombies. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. Load, free memory and the unmanaged row are masked there. Handed back: `--help`, `--procs`, `--remote`, unknown flags."
+note = "The earlier cases exercise a table, `--all`, `--json`, `--sort pid`, a keyword and `--tree`. The runner masks load, free memory, free swap, zombies and the unmanaged row. Rust uses the filtered environment for the external zombie count. Help, `--procs`, remote requests and unknown flags go back."
 
 [[feature]]
 name = "status"
 status = "partial"
-ts = "ts/subcommands.ts:11952 cmdStatus; ts/subcommands.ts:11868 snapshotStatus"
-rs = "rs/src/cli_read.rs:2639 status_snapshot; rs/src/cli_read.rs:2716 run_status; rs/src/front_door.rs:734; rs/src/main.rs:197,244"
+ts = "ts/subcommands.ts:11992 cmdStatus; ts/subcommands.ts:11908 snapshotStatus"
+rs = "rs/src/cli_read.rs:2678 status_snapshot; rs/src/cli_read.rs:2755 run_status; rs/src/front_door.rs:751"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "Prints the TypeScript's 16 fields in its order: pid, agent_id, cli, cwd, workdir, workdir_source, state, activity, question, note, log_mtime_ms, started_at, age_ms, exit_code, exit_reason, log_file. Up to 1.348.5 the binary left `agent_id` out and added `mode` and `pending_req`. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help` prints help and exits 0 where the TypeScript fails, `--json` and `--all` are the binary's own, several words are one query (rs/parity/known.mjs). `--watch` and `--wait` have their own entry."
+note = "The one-shot snapshot includes agent_id, state, activity, question and note. The earlier comparison normalizes age. Rust accepts `--json` and `--all` explicitly. rs/parity/known.mjs records different help behavior and the two-word query. A truthy non-string note sends the snapshot to JavaScript, as do watch and wait options."
 
 [[feature]]
 name = "status --watch / --wait / --wait-idle"
 status = "missing"
-ts = "ts/subcommands.ts:8973 cmdStatus"
-note = "Polls every --interval s (default 2, minimum 0.5). --watch: a JSON line with `ts` whenever state, activity, question or exit_code changes, until Ctrl-C. --wait: returns on needs_input, idle, stuck, unreachable or stopped (exit 0), exit 2 at --timeout (e.g. 30s, 5m). --wait-idle: exit 0 on idle, stuck or unreachable, 1 on stopped, 2 on timeout. Handed back to JS in `front_door.rs:737` and `cli_read.rs:2076`."
+ts = "ts/subcommands.ts:11992 cmdStatus"
+rs = "rs/src/front_door.rs:751; rs/src/cli_read.rs:2755 run_status"
+note = "Polls every --interval s (default 2, minimum 0.5). --watch: a JSON line with `ts` whenever state, activity, question or exit_code changes, until Ctrl-C. --wait: returns on needs_input, idle, stuck, unreachable or stopped (exit 0), exit 2 at --timeout (e.g. 30s, 5m). --wait-idle: exit 0 on idle, stuck or unreachable, 1 on stopped, 2 on timeout. The binary delegates all three modes."
 
 [[feature]]
 name = "whoami"
@@ -1085,10 +1105,10 @@ note = "Both `Command` and `Standalone` Rust roles now run `ay whoami [--json] [
 [[feature]]
 name = "result"
 status = "partial"
-ts = "ts/subcommands.ts:12164 cmdResult"
-rs = "rs/src/cli_read.rs:3108 load_stored_result; rs/src/cli_read.rs:3119 run_result; rs/src/front_door.rs:767; rs/src/main.rs:197,244"
+ts = "ts/subcommands.ts:12205 cmdResult"
+rs = "rs/src/cli_read.rs:3147 load_stored_result; rs/src/cli_read.rs:3158 run_result; rs/src/front_door.rs:789"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "Reads and prints a deposited result with the same bytes and exit codes. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help` prints help where the TypeScript fails (rs/parity/known.mjs). Handed back: `result set`, `--wait`, `--timeout`, `--interval`, `--remote`."
+note = "The earlier cases compare the payload and exit code for a deposited result, an absent result and malformed files. Help differs as recorded in rs/parity/known.mjs. The binary delegates `result set`, waiting, timeout, interval and remote options."
 
 [[feature]]
 name = "result set"
@@ -1145,54 +1165,56 @@ note = "Reads Claude Code and Codex transcripts on this machine backwards, print
 [[feature]]
 name = "read / cat"
 status = "partial"
-ts = "ts/subcommands.ts:4790 cmdRead; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:2974 read_log; rs/src/cli_read.rs:1127 record_read; rs/src/cli.rs:127 is_manager_invocation; rs/src/front_door.rs:743; rs/src/main.rs:197,243"
+ts = "ts/subcommands.ts:4826 cmdRead; ts/subcommands.ts:318 recordRead"
+rs = "rs/src/cli_read.rs:3013 read_log; rs/src/cli_read.rs:1142 record_read; rs/src/front_door.rs:765; rs/src/cli.rs:134 is_manager_invocation; rs/src/main.rs:225"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "Header, rows, hints, errors and the entry in `reads.jsonl` are the same, stream sessions included. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help` prints help where the TypeScript fails (rs/parity/known.mjs). Following and remote targets are handed back."
+note = "The earlier static read cases compare output, errors and reads.jsonl with timestamps masked. A missing log path in the record fails before the marker. A recorded path to a missing file or directory still records a read. For a readable log, 0b6f25bb resolves notes before appending the marker so a later JavaScript read cannot duplicate it. The Rust test at rs/src/cli_read.rs:3918 asserts that an unsupported note leaves no read marker. Help differs. Following and remote reads go to JavaScript."
 
 [[feature]]
 name = "tail"
 status = "partial"
-ts = "ts/subcommands.ts:4790 cmdRead; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:2974 read_log; rs/src/front_door.rs:743; rs/src/main.rs:197,244"
+ts = "ts/subcommands.ts:4826 cmdRead; ts/subcommands.ts:318 recordRead"
+rs = "rs/src/cli_read.rs:3013 read_log; rs/src/cli_read.rs:1142 record_read; rs/src/front_door.rs:765"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "As `read / cat`, with 16 rows, or 10 above the input box. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help` prints help where the TypeScript fails (rs/parity/known.mjs). `--all`, `-f`, `--until` and remote targets are handed back."
+note = "The default tail uses 16 rows or starts ten rows above the input box. The earlier cases include stream transcripts and reader identity. At 0b6f25bb the new non-text note fixture checks both stores and expects JavaScript to record the read. `--all`, following, `--until` and remote targets go back. The native help differs."
 
 [[feature]]
 name = "head"
 status = "partial"
-ts = "ts/subcommands.ts:4790 cmdRead; ts/subcommands.ts dispatch"
-rs = "rs/src/cli_read.rs:2974 read_log; rs/src/front_door.rs:743; rs/src/main.rs:197,244"
+ts = "ts/subcommands.ts:4826 cmdRead; ts/subcommands.ts:318 recordRead"
+rs = "rs/src/cli_read.rs:3013 read_log; rs/src/cli_read.rs:1142 record_read; rs/src/front_door.rs:765"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "As `read / cat`, from the first row. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help` prints help where the TypeScript fails (rs/parity/known.mjs)."
+note = "Shares the static read path, starting at the first row. The earlier cases cover the default window and `-n`. Help differs as recorded in rs/parity/known.mjs."
 
 [[feature]]
 name = "read pagination (--last / --head / --range / --before-line)"
 status = "verified"
-ts = "ts/subcommands.ts:5996 resolveReadWindow"
-rs = "rs/src/cli_read.rs:2898 resolve_read_window; rs/src/cli_read.rs:2974 read_log"
-proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "Same rows and same cursor for the page above. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `--range A:B` as two words is handed back: the front door takes `10:12` for host:port."
+ts = "ts/subcommands.ts:6035 resolveReadWindow"
+rs = "rs/src/cli_read.rs:2937 resolve_read_window; rs/src/cli_read.rs:3013 read_log"
+proof = "rs/parity/run.mjs; rs/parity/cases.mjs pagination at 0b24afa3"
+note = "The earlier cases compare displayed rows and the previous-page cursor for `--last`, `--head`, `--before-line` and `--range=10:12`, including reversed and out-of-bounds ranges. With `--range 10:12` as separate arguments the front door treats the value as a remote address and hands back."
 
 [[feature]]
 name = "tail -f / --follow"
 status = "missing"
-ts = "ts/subcommands.ts:4276 followPlainLocal; ts/subcommands.ts:4190 followRawLocal; ts/subcommands.ts:4123 followTranscriptLocal"
-note = "Prints the context window, then streams: ANSI-stripped raw chunks on a TTY, finalized rendered lines (line-buffered) with --plain or when stdout is not a TTY, transcript lines for stream sessions. Refreshes the read marker every 30s; stops on SIGINT/SIGTERM/SIGHUP or a closed pipe. `-f`/`--follow` hands back to JS in `front_door.rs:746` and `cli_read.rs:2266`; the Rust daemon has `GET /api/tail/<kw>` as SSE (`rs/src/serve/api.rs:1670`)."
+ts = "ts/subcommands.ts:5469 followPlainLocal; ts/subcommands.ts:5383 followRawLocal; ts/subcommands.ts:5316 followTranscriptLocal"
+rs = "rs/src/front_door.rs:768"
+note = "Prints the context window, then streams: ANSI-stripped raw chunks on a TTY, finalized rendered lines (line-buffered) with --plain or when stdout is not a TTY, transcript lines for stream sessions. Refreshes the read marker every 30s; stops on SIGINT/SIGTERM/SIGHUP or a closed pipe. Rust delegates follow mode to TypeScript. The daemon has a separate SSE endpoint."
 
 [[feature]]
 name = "tail --until (wait for output)"
 status = "missing"
-ts = "ts/subcommands.ts:3978 cmdRead; ts/untilMatch.ts:43 compileUntil; ts/subcommands.ts reportUntil"
-note = "--until TEXT implies -f and matches rendered lines that arrive from now on. Exit 0 matched, 1 agent exited first, 2 --timeout (e.g. 30s, 10m) or interrupted, 3 --fail-on TEXT seen first. --count N hits, --regex, -i, -q (print only the matching line), --match-backlog (also test the printed context). Any of these flags without --until is an error. Also works on remote targets over SSE. All `--until` / `--fail-on` flags hand back to JS (`front_door.rs:747`, `cli_read.rs:2266`)."
+ts = "ts/subcommands.ts:4826 cmdRead; ts/untilMatch.ts:43 compileUntil; ts/subcommands.ts:5776 reportUntil"
+rs = "rs/src/front_door.rs:769"
+note = "--until TEXT implies -f and matches rendered lines that arrive from now on. Exit 0 matched, 1 agent exited first, 2 --timeout (e.g. 30s, 10m) or interrupted, 3 --fail-on TEXT seen first. --count N hits, --regex, -i, -q (print only the matching line), --match-backlog (also test the printed context). Any of these flags without --until is an error. Also works on remote targets over SSE. Rust delegates these options to TypeScript."
 
 [[feature]]
 name = "raw log rendering for read / tail / head"
 status = "partial"
-ts = "ts/subcommands.ts:5877 renderRawLogLines; ts/subcommands.ts readLogForRender"
-rs = "rs/src/cli_read/xterm.rs:20 rows; rs/src/cli_read.rs:1318 render; rs/src/vterm.rs; rs/src/serve/api.rs:729"
+ts = "ts/subcommands.ts:5916 renderRawLogLines; ts/subcommands.ts:5875 readLogForRender"
+rs = "rs/src/cli_read/xterm.rs:22 rows; rs/src/cli_read.rs:1333 render; rs/src/vterm.rs:426 render_text_within; rs/src/serve/api.rs:711 read_text"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "vt100-ctt, given an input it draws as xterm.js does (`cli_read/xterm.rs`): widths of xterm.js, CSI s/u/f/r respelled. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: a log with anything else in it is handed back. That is every `cat` or `tail` of a codex session, which scrolls rows inside a region, and any log with repeat, insert mode, line drawing or a cleared scrollback; also a recorded terminal below 8x4 and more than 10,000 rows. The daemon's `/api/read` is not compared."
+note = "The binary adapts widths and control sequences for vt100-ctt. The earlier cases cover cursor moves, wrapping and overwritten frames. Unsupported scroll regions, terminals smaller than 8 columns by 4 rows, and full reads reaching 10,000 rendered rows go back. At 0b6f25bb four new status fixtures expect hand-back after scrolling with a saved cursor or encountering unsupported title or graphics strings. The daemon's read endpoint is outside the comparison."
 
 # ───────────── Sending input to an agent ─────────────
 
@@ -1348,10 +1370,10 @@ note = "Local `ay kill <pid> [--dry-run] [-h]` runs natively in Rust with strict
 [[feature]]
 name = "note"
 status = "partial"
-ts = "ts/subcommands.ts:11803 cmdNote"
-rs = "rs/src/cli_read.rs:3209 run_note; rs/src/cli_read.rs:1007 read_notes; rs/src/cli_read.rs:1048 write_note; rs/src/cli_read.rs:1057 compact_notes; rs/src/front_door.rs:779; rs/src/main.rs:197,244"
+ts = "ts/subcommands.ts:11843 cmdNote; ts/subcommands.ts:234 readNotes; ts/subcommands.ts:258 writeNote; ts/subcommands.ts:264 compactNotes"
+rs = "rs/src/cli_read.rs:3252 annotate; rs/src/cli_read.rs:1014 notes_in_order; rs/src/cli_read.rs:1049 open_notes; rs/src/cli_read.rs:1063 compact_notes; rs/src/front_door.rs:803"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "Sets and clears a note with the same output and the same file. Compared with the TypeScript on Linux and macOS (x64, arm64), not on Windows. `partial`: `--help`, `--clear`, `--json`, `--latest` and `--cwd` are the binary's own (rs/parity/known.mjs)."
+note = "The earlier cases compare setting and clearing text and retaining other notes in order, with updated_at masked. At 0b6f25bb an unsupported store on clear or failure to open it goes back before appending. Once an append starts, write failures exit 1 in Rust without replay. If an unsupported note arrives before compaction, Rust keeps the appended log. The native Unix test rs/tests/front_door_orphan.rs:170 checks file-size errors during append and compaction. It does not prove recovery from a truncated rewrite. The TypeScript test in ts/subcommands.spec.ts checks preservation of a numeric note separately. rs/parity/known.mjs records help and `--clear --json` differences. Rust also interprets `--latest` and `--cwd` here."
 
 [[feature]]
 name = "reap"
