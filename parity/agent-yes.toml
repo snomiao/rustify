@@ -76,6 +76,11 @@
 #   `partial` for other differences. tests/codex_restart_pty.py is not run in CI.
 # - ts/subcommandMirror.spec.ts compares source text, not behaviour.
 
+# Agent-yes 1.349.2 shipped on 2026-12-27 from 9a38bb7c, the version
+# update on top of #770 at 5ce55346. Tag run 52033729328 verified
+# installs from npm on Linux, macOS and Windows, each on x64 and arm64.
+# The version has six pinned platform packages. It predates #768.
+#
 # Reading commands in agent-yes #768
 #
 # - The comparison cited below is the 2026-12-25 revision 0b24afa3,
@@ -88,6 +93,10 @@
 #   for hand-back. The nine additions cover three Git cases, four
 #   terminal cases and two cases with a non-text note. These are test
 #   expectations only. No CI pass or release is claimed for this head.
+# - c5f99209 changes only the short-write test in rs/tests/front_door_orphan.rs.
+#   The test now uses a macOS-specific append limit and checks the exact
+#   resulting file length for both append and rewrite. The 321 expected
+#   results are unchanged.
 # - rs/parity/run.mjs checks output against TypeScript, then substitutes
 #   a JavaScript stub to check which commands hand back. Its separate
 #   18 cases in rs/parity/known.mjs must differ from TypeScript and match
