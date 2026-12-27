@@ -83,6 +83,11 @@
 #
 # Reading commands in agent-yes #768
 #
+# Merged on 2026-12-27 as 582d6991. The code and tests match the reviewed
+# c5f99209. The only differences are the version changes to package.json,
+# rs/Cargo.toml and rs/Cargo.lock from the 1.349.2 release. The pull request
+# passed all six staged package smoke tests in run 52035963902.
+#
 # - The comparison cited below is the 2026-12-25 revision 0b24afa3,
 #   Build Rust Binaries run 51716557748. Its 312 cases included control
 #   command errors and 38 expected hand-backs. The four platforms were
