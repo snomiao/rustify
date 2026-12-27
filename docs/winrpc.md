@@ -1,7 +1,7 @@
 # winrpc
 
-[winrpc 0.3.0](https://github.com/snomiao/winrpc/actions/runs/51809026011)
-shipped on 2026-12-25 from `e198743`. The release workflow verified the npm
+[winrpc 0.3.1](https://github.com/snomiao/winrpc/actions/runs/52022747441)
+shipped on 2026-12-27 from `05cea55`. The release workflow verified the npm
 install on Linux, macOS and Windows, each on x64 and arm64.
 
 winrpc is a Windows remote-control server (AutoHotkey, PowerShell,
@@ -9,7 +9,7 @@ screenshots, OCR, a UI lock shared with other programs) with a client for
 it. The server runs on Windows. The client runs anywhere and talks to it over
 HTTP.
 
-## Changes on main
+## Changes in 0.3.1
 
 [PR #14](https://github.com/snomiao/winrpc/pull/14) makes both entry points
 report the version from winrpc’s own package. The v9 updater checks which
@@ -17,15 +17,15 @@ settings came from the user. Child processes inherit that information so
 they can make the same decision. A conflicting npm sign-in variable is
 left out of the install. If the install fails, winrpc explains the omission.
 
-## State in 0.3.0
+## Command coverage
 
 [PR #12](https://github.com/snomiao/winrpc/pull/12) extended the native
 client. [PR #13](https://github.com/snomiao/winrpc/pull/13) fixed the order
 of replies in `ahk-repl`.
 
-- **Native commands in 0.3.0**
-  - Help, usage errors and `--version` follow yargs. A global Bun install
-    can still print `unknown` when yargs sits beside winrpc.
+- **Native commands**
+  - Help and usage errors follow yargs. A global Bun install reports the
+    installed winrpc version even when yargs sits beside the package.
   - `lock show`, `lock acquire`, `lock renew` and `lock release` run in Rust
     for supported HTTP connections. Each change is sent once.
   - `ahk-repl` accepts input from pipes and files.
@@ -39,20 +39,23 @@ of replies in `ahk-repl`.
     literals, proxies, hostnames other than `localhost` and non-English
     help and usage errors.
 
-## Release checks for 0.3.0
+## Release checks for 0.3.1
 
-The release compared Rust with Bun 1.5.0 using 645 cases and a stand-in
+The release compared Rust with the TypeScript CLI using 646 cases and a stand-in
 server on loopback (`127.0.0.1` or `::1`). No case starts `serve` or runs
 AutoHotkey.
 
 | Platform | Native | JavaScript | Skipped |
 |---|---:|---:|---:|
-| linux-x64 | 533 | 112 | 0 |
-| darwin-arm64 | 543 | 102 | 0 |
-| win32-x64 | 517 | 102 | 26 |
+| linux-x64 | 534 | 112 | 0 |
+| darwin-arm64 | 544 | 102 | 0 |
+| win32-x64 | 518 | 102 | 26 |
 
-Linux and macOS repeat the comparison on a terminal for 627 cases.
+Linux and macOS repeat the comparison on a terminal for 628 cases.
 The other 18 opt out, including the six reply-order cases below.
+The new case checks the version in a global install. The
+[0.3.0 release](https://github.com/snomiao/winrpc/actions/runs/51809026011)
+covered the other 645 cases.
 The Rust unit tests replay 9,966 command lines as yargs reads them.
 The ledger tracks 50 features, with 12 verified, 1 ported, 4 partial
 and 33 missing.

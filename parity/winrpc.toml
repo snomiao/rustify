@@ -10,12 +10,16 @@
 # its first start, and what console.* prints passes through a redaction of
 # that token.
 #
-# Reviewed through PR #14 at 05cea55. Both entry points read the package's
-# own version. The updater uses template v9. AutoHotkey, the capture worker
-# and PowerShell inherit markers for settings loaded from project files.
+# Published as winrpc 0.3.1 on 2026-12-27 from PR #14 at 05cea55.
+# Release run 52022747441 verified all six npm installations and matched
+# the PR comparison counts below. Linux x64 also passed separate Bun and
+# npm global installs with native --version and --help.
+# Both entry points read the package's own version. The updater uses
+# template v9. AutoHotkey, the capture worker and PowerShell inherit
+# markers for settings loaded from project files.
 # The temporary PowerShell script writer also adds a UTF-8 byte order mark.
 #
-# Published as winrpc 0.3.0 from e198743 on 2026-12-25 (snomiao/winrpc
+# The previous release was winrpc 0.3.0 from e198743 on 2026-12-25 (snomiao/winrpc
 # PRs #12 and #13). All six platform installs passed verification.
 # The binary handles every spelling of help,
 # --version, usage errors, `lock` with its four actions and `ahk-repl` from

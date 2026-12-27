@@ -416,6 +416,13 @@
 # terminal. The fallback and terminal cases skip Windows. The separate
 # Unix tests in rs/tests/updates.rs cover the binary. Neither suite
 # compares the CLI and the binary for the behaviors reviewed here.
+#
+# Codehost 0.42.3 shipped from 57f63aa on 2026-12-27. Release run
+# 52022888546 passed all six registry installs. In a separate Linux x64
+# Bun install, the first anonymous, print-only open used JavaScript to
+# fetch the missing node-datachannel addon. With the addon in place,
+# both codehost and ch answered that command in Rust. Setting a custom
+# Bun transpiler cache handed the command back to JavaScript.
 reconciled = "57f63aa"
 
 # ═════ The program ═══════════════════════════════════════════════════════════
@@ -1444,7 +1451,7 @@ note = "package.json has no `files` list and there is no .npmignore at the root,
 name = "native dependencies and trustedDependencies: node-datachannel"
 status = "missing"
 ts = "package.json:71; package.json:35"
-note = "Runtime dependencies with native code: node-datachannel (WebRTC; install script `prebuild-install -r napi || (npm install --ignore-scripts --production=false && npm run _prebuild)`, so where no prebuilt binary exists it falls back to an npm source build), oxmgr (a native binary fetched by its postinstall `node scripts/install.js`, hence the self-heal), @parcel/watcher (the watch export only; install script `node scripts/build-from-source.js`) and bun-pty (the legacy terminal only; no install script). package.json trusts node-datachannel alone, but bun reads trustedDependencies from the project's own package.json only (bun-types 1.4.5 docs/pm/lifecycle.mdx), so the field applies to `bun install` in a codehost checkout, where it also blocks the scripts of oxmgr and @parcel/watcher. For `bun add -g codehost` the project is ~/.bun/install/global: what runs there follows that manifest's own field or, without one, bun's default list, in which a string search of the bun 1.4.0 binary on the reading machine finds no node-datachannel (it does find node-sass). So on a fresh machine node-datachannel's script probably does not run at the global add, and the binary comes from the self-heal at the first command; the reading machine's global manifest happens to trust node-datachannel itself. Read, not run. pm2 is used when present and is no dependency. Also shipped as dependencies though only the page or the legacy server use them: react, react-dom, hono and the xterm packages; @xterm/headless is imported nowhere. If WebRTC is linked into a Rust binary the trusted install script lapses, and the binary itself then needs per-platform packages or a fetch at install time."
+note = "Runtime dependencies with native code: node-datachannel (WebRTC; install script `prebuild-install -r napi || (npm install --ignore-scripts --production=false && npm run _prebuild)`, so where no prebuilt binary exists it falls back to an npm source build), oxmgr (a native binary fetched by its postinstall `node scripts/install.js`, hence the self-heal), @parcel/watcher (the watch export only; install script `node scripts/build-from-source.js`) and bun-pty (the legacy terminal only; no install script). package.json trusts node-datachannel alone, but bun reads trustedDependencies from the project's own package.json only (bun-types 1.4.5 docs/pm/lifecycle.mdx), so the field applies to `bun install` in a codehost checkout, where it also blocks the scripts of oxmgr and @parcel/watcher. For `bun add -g codehost` the project is ~/.bun/install/global: what runs there follows that manifest's own field or, without one, bun's default list, in which a string search of the bun 1.4.0 binary on the reading machine finds no node-datachannel (it does find node-sass). In an empty Linux x64 Bun global prefix, 0.42.3 installed without the addon. The first anonymous print-only open delegated to JavaScript and fetched the addon. Both command names then ran that operation natively. Other platforms and the source-build fallback were not tested in this probe. pm2 is used when present and is no dependency. Also shipped as dependencies though only the page or the legacy server use them: react, react-dom, hono and the xterm packages; @xterm/headless is imported nowhere. If WebRTC is linked into a Rust binary the trusted install script lapses, and the binary itself then needs per-platform packages or a fetch at install time."
 
 [[feature]]
 name = "documented install paths: bun add -g codehost, bunx codehost"
