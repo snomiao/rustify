@@ -1,6 +1,6 @@
 # Parity ledger for slack-hub. Format and rules: parity/README.md.
 #
-# Reconciled through 19fbf64, the integration of PR #172 (6f176fc)
+# Reconciled through 4f65a87 on PR #172, which integrates 6f176fc
 # with main after PR #173 merged as 420eb19f on 2026-12-27.
 # This is a source comparison. The native release is still pending.
 # The last full review covered 7ecd47f on 2026-12-20. Since then the five
@@ -81,7 +81,7 @@
 # worker/ (the Cloudflare Worker) is keep_ts in projects.toml and has no
 # entry.
 
-reconciled = "19fbf64"
+reconciled = "4f65a87"
 
 # ───────────────────────────── Reading ─────────────────────────────
 
@@ -1435,6 +1435,12 @@ note = "The version in the package.json of the npm package the binary was instal
 # acknowledge the highest sequence within a 100 ms batch. The mock
 # waits for the first acknowledgement before sending the second bell
 # and the test checks that a different thread prompts no replies request.
+# At 4f65a87 the sent-log fixture seeds the running test parent's PID.
+# The former constant could coincide with one CLI child's PID and be
+# replaced by <pid> in just that child's SQLite snapshot. The mismatch
+# was reproduced by simulating that collision on Linux. All 48 focused
+# sent cases passed on Linux x64 with the 19fbf64 CI binary. The fixture
+# change leaves the comparator and the program untouched.
 # The package check compares both updater scripts in the tarball with
 # their source files. At ac95a27 type checking and all 78 tests in
 # tests/updates.test.ts passed on Linux x64 with Bun 1.4.0 and a
@@ -1448,6 +1454,13 @@ note = "The version in the package.json of the npm package the binary was instal
 # at a time. Only the help and usage group directly compares the two.
 # These results cover Linux only. The package manager cases use POSIX
 # scripts and skip Windows. Terminal cases require a pseudo-terminal.
+#
+# The hybrid slack-hub 2.6.2 reached npm on 2026-12-27 at 02:25:19 UTC.
+# Release run 52037037853 passed all six registry installs on Linux,
+# macOS and Windows on x64 and arm64. In fresh Linux x64 npm and Bun
+# prefixes, slack and slack-hub both printed 2.6.2 and their expected
+# help. Both names resolved to native executables after the checks.
+# This version still includes the JavaScript fallback.
 #
 # Staged transition on Linux x64, 2026-12-27. The actual npm-dist archives
 # from runs 52037037853 (420eb19f, hybrid 2.6.2) and 52038190485 (39d0afb,
