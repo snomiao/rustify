@@ -91,12 +91,15 @@
 # - Source review at 0b6f25bb includes #770 (5ce55346). The current
 #   rs/parity.json lists 321 cases, 277 expected native and 44 marked
 #   for hand-back. The nine additions cover three Git cases, four
-#   terminal cases and two cases with a non-text note. These are test
-#   expectations only. No CI pass or release is claimed for this head.
+#   terminal cases and two cases with a non-text note.
 # - c5f99209 changes only the short-write test in rs/tests/front_door_orphan.rs.
 #   The test now uses a macOS-specific append limit and checks the exact
-#   resulting file length for both append and rewrite. The 321 expected
-#   results are unchanged.
+#   resulting file length for both append and rewrite.
+# - The four comparison jobs in run 52035963902 at c5f99209 passed all
+#   321 cases on Linux and macOS, each on x64 and arm64. On each system
+#   Rust answered 277 cases and delegated 44 to JavaScript. The 18 known
+#   differences also matched their separate expectations. These jobs
+#   do not cover Windows or establish publication.
 # - rs/parity/run.mjs checks output against TypeScript, then substitutes
 #   a JavaScript stub to check which commands hand back. Its separate
 #   18 cases in rs/parity/known.mjs must differ from TypeScript and match
@@ -1012,7 +1015,7 @@ name = "unusual input of the reading commands (ls, ps, status, result, read, cat
 status = "missing"
 ts = "ts/subcommands.ts; ts/stream/cost.ts"
 rs = "rs/src/cli_read.rs:228 read_args; rs/src/cli_read.rs:297 stay_local; rs/src/cli_read.rs:1014 notes_in_order; rs/src/cli_read.rs:1403 stream_cost"
-note = "The binary delegates ambiguous yargs spellings, repeated option values, numeric words yargs would change, unsupported registry data, process zero, non-string remote names, long cost searches and the interactive picker. A truthy non-string note anywhere in the store also requires JavaScript when a command reads notes or clears one. The two new cases in rs/parity/cases.mjs expect hand-back for `tail` and clearing a note beside such a value. Appending ordinary note text needs no compaction."
+note = "The binary delegates ambiguous yargs spellings, repeated option values, numeric words yargs would change, unsupported registry data, process zero, non-string remote names, long cost searches and the interactive picker. A truthy non-string note anywhere in the store also requires JavaScript when a command reads notes or clears one. The two new cases in rs/parity/cases.mjs confirmed hand-back for `tail` and clearing a note beside such a value. Appending ordinary note text needs no compaction."
 
 [[feature]]
 name = "ls --json"
@@ -1185,7 +1188,7 @@ status = "partial"
 ts = "ts/subcommands.ts:4826 cmdRead; ts/subcommands.ts:318 recordRead"
 rs = "rs/src/cli_read.rs:3013 read_log; rs/src/cli_read.rs:1142 record_read; rs/src/front_door.rs:765"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "The default tail uses 16 rows or starts ten rows above the input box. The earlier cases include stream transcripts and reader identity. At 0b6f25bb the new non-text note fixture checks both stores and expects JavaScript to record the read. `--all`, following, `--until` and remote targets go back. The native help differs."
+note = "The default tail uses 16 rows or starts ten rows above the input box. The earlier cases include stream transcripts and reader identity. At c5f99209 the non-text note fixture confirmed hand-back and compared notes.jsonl and reads.jsonl against TypeScript. `--all`, following, `--until` and remote targets go back. The native help differs."
 
 [[feature]]
 name = "head"
@@ -1223,7 +1226,7 @@ status = "partial"
 ts = "ts/subcommands.ts:5916 renderRawLogLines; ts/subcommands.ts:5875 readLogForRender"
 rs = "rs/src/cli_read/xterm.rs:22 rows; rs/src/cli_read.rs:1333 render; rs/src/vterm.rs:426 render_text_within; rs/src/serve/api.rs:711 read_text"
 proof = "rs/parity/run.mjs; rs/parity/cases.mjs"
-note = "The binary adapts widths and control sequences for vt100-ctt. The earlier cases cover cursor moves, wrapping and overwritten frames. Unsupported scroll regions, terminals smaller than 8 columns by 4 rows, and full reads reaching 10,000 rendered rows go back. At 0b6f25bb four new status fixtures expect hand-back after scrolling with a saved cursor or encountering unsupported title or graphics strings. The daemon's read endpoint is outside the comparison."
+note = "The binary adapts widths and control sequences for vt100-ctt. The earlier cases cover cursor moves, wrapping and overwritten frames. Unsupported scroll regions, terminals smaller than 8 columns by 4 rows, and full reads reaching 10,000 rendered rows go back. At c5f99209 four new status fixtures confirmed hand-back after scrolling with a saved cursor or encountering unsupported title or graphics strings. The daemon's read endpoint is outside the comparison."
 
 # ───────────── Sending input to an agent ─────────────
 
