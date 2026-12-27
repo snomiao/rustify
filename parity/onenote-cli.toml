@@ -1,5 +1,11 @@
 # Parity ledger for onenote-cli. Format and rules: parity/README.md.
 #
+# PR #16 shipped on 2026-12-27 as onenote-cli 0.8.0 from 4d598354.
+# Run 52022637740 passed all six registry installations on Linux, macOS
+# and Windows, each on x64 and arm64. In an isolated Bun global prefix
+# on Linux x64, both onenote and onenote-cli returned 0.8.0 and the
+# expected help. Both names resolved to ELF executables after the checks.
+#
 # This ledger tracks the merged port in rs/. Local search runs natively
 # on Linux and macOS, `auth setup` on those systems and Windows.
 # Since snomiao/onenote-cli PR #11 (merged as
