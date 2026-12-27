@@ -4,7 +4,16 @@
 # First checked at 3961959 (1.20.1) on 2026-12-24. Rechecked the changes
 # to binary lookup, setup and updates at 327df03 (PR #18) on 2026-12-26.
 # updates.mjs, updates.d.mts and rs/update_check.rs match rustify's v9
-# templates. This review covers source. See docs/cli-rollout.md for delivery.
+# templates.
+#
+# Release run 52022916515 shipped fbi-proxy 1.20.3 on 2026-12-27.
+# All six registry installs passed on Linux, macOS and Windows, each
+# on x64 and arm64. A Linux x64 Bun global install with --ignore-scripts ran
+# `fbi-proxy --dev --version` and `fbip --dev --help` through
+# JavaScript. With a missing routes file, `fbi-proxy --dev` started
+# the packaged Rust proxy, which exited 2 before listening. A file-open
+# event confirmed use of fbi-proxy-linux-x64/bin/fbi-proxy. No local
+# build or container binary was present. This covers lookup and startup.
 #
 # Both commands enter dist/cli.js, a bun script built from ts/cli.ts.
 # The package declares the Rust proxy as an extra platform binary. The
