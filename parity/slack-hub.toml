@@ -1,6 +1,6 @@
 # Parity ledger for slack-hub. Format and rules: parity/README.md.
 #
-# Reconciled through 39d0afb, the integration of PR #172 (6f176fc)
+# Reconciled through 19fbf64, the integration of PR #172 (6f176fc)
 # with main after PR #173 merged as 420eb19f on 2026-12-27.
 # This is a source comparison. The native release is still pending.
 # The last full review covered 7ecd47f on 2026-12-20. Since then the five
@@ -81,7 +81,7 @@
 # worker/ (the Cloudflare Worker) is keep_ts in projects.toml and has no
 # entry.
 
-reconciled = "39d0afb"
+reconciled = "19fbf64"
 
 # ───────────────────────────── Reading ─────────────────────────────
 
@@ -1430,8 +1430,11 @@ note = "The version in the package.json of the npm package the binary was instal
 # as d98cb127. Merge 07a8608 carries the guard into the native package.
 # Its tree matches 7c6fe5f. Commit ac95a27 removes the warning-only
 # exception for incomplete packages and matches the tree of 59e3231.
-# Only README.md changed after that, correcting the instructions for
-# Cargo updates and watcher restarts.
+# At 39d0afb the README explains Cargo updates and watcher restarts.
+# The next commit, 19fbf64, changes only a relay test. Both clients
+# acknowledge the highest sequence within a 100 ms batch. The mock
+# waits for the first acknowledgement before sending the second bell
+# and the test checks that a different thread prompts no replies request.
 # The package check compares both updater scripts in the tarball with
 # their source files. At ac95a27 type checking and all 78 tests in
 # tests/updates.test.ts passed on Linux x64 with Bun 1.4.0 and a
@@ -1445,6 +1448,19 @@ note = "The version in the package.json of the npm package the binary was instal
 # at a time. Only the help and usage group directly compares the two.
 # These results cover Linux only. The package manager cases use POSIX
 # scripts and skip Windows. Terminal cases require a pseudo-terminal.
+#
+# Staged transition on Linux x64, 2026-12-27. The actual npm-dist archives
+# from runs 52037037853 (420eb19f, hybrid 2.6.2) and 52038190485 (39d0afb,
+# native test version 0.2.0) were checked against their GitHub digests.
+# scripts/test-packed.mjs passed on the native package. With a loopback
+# registry and disposable global installs, Bun 1.4.0 and npm each ran
+# `slack upgrade --to staged`. The guard looked up the test tag and tried
+# the exact version. Both `slack` and `slack-hub` then ran the native
+# candidate and returned its version and help. The native package had no
+# ts/cli.ts. This checks a manual, explicit transition. Automatic selection
+# of a newer version and installation from public npm are separate checks.
+# The native CI binary passed all 43 tests in tests/parity/updates.test.ts
+# locally. Both CI binaries passed the stricter relay case three times.
 
 [[feature]]
 name = "Daily background update check and notice on stderr"
