@@ -1,8 +1,8 @@
 # Parity ledger for slack-hub. Format and rules: parity/README.md.
 #
-# Reconciled through 59e3231, a local rehearsal combining PR #172
-# (6f176fc, native CLI) with PR #173 (d98cb127, guarded hybrid updater).
-# This is a source comparison. It does not establish a merge or a release.
+# Reconciled through 39d0afb, the integration of PR #172 (6f176fc)
+# with main after PR #173 merged as 420eb19f on 2026-12-27.
+# This is a source comparison. The native release is still pending.
 # The last full review covered 7ecd47f on 2026-12-20. Since then the five
 # changed TypeScript files were ts/askPush.ts, ts/cli.ts, ts/profiles.ts,
 # ts/projectEnv.ts and ts/slack.ts. Their affected features were checked
@@ -51,7 +51,7 @@
 #   win32-x64       3,410 passed, 183 skipped
 # Earlier run 50505334094 at 7ecd47f had 3,547, 3,500 and 3,339 passes
 # respectively. A `verified` entry covers only comparisons its suite ran.
-# The local rehearsal has no full three-platform run. Its additional
+# The counts above predate the integration of #173. The additional
 # updater evidence is recorded below. The corpora recorded from
 # bun (tests/parity/dotenv.json, post-at.json, settings-yaml.json,
 # yaml-stringify.json, write-text.json, redact.json, ask-model.json,
@@ -69,7 +69,7 @@
 # owner to bless or remove; PR #172 lists them all. Also Rust-only, with no
 # TypeScript counterpart: SLACK_HUB_PACKAGE_ROOT (rs/src/package.rs, the
 # launcher's rootEnv), the package root from which the binary reads
-# package.json, locales/ and updates.mjs. The local rehearsal also includes
+# package.json, locales/ and updates.mjs. The integrated package also includes
 # update-guard.mjs. (`nativeWithRoot`, and
 # the local helpers named `native` or `nativeParity` in channel-files,
 # diagnostics, pinlog-todo and outbox-sent, compare with the TypeScript
@@ -81,7 +81,7 @@
 # worker/ (the Cloudflare Worker) is keep_ts in projects.toml and has no
 # entry.
 
-reconciled = "59e3231"
+reconciled = "39d0afb"
 
 # ───────────────────────────── Reading ─────────────────────────────
 
@@ -1426,11 +1426,16 @@ proof = "tests/parity/cli.test.ts"
 note = "The version in the package.json of the npm package the binary was installed with, anywhere on the command line (--help wins). Proven by `cli: --version` (6, run with the real package as root) and `cli: --version is answered by the binary` (a stand-in package's 9.8.7). Without a package root the binary prints the version built into it, as `<version> (rust, dev)`. Rust-only, checked by `a package.json without a version: the binary's own` in `cli: --version is answered by the binary`: a package.json without a version prints the binary's own version (`1.8.0 (rust, release)`), where yargs prints `unknown` (#172; for the owner). Since slack-hub #140 (08f7507) both print a banner, `<version> (<runtime>, <source>)`: TypeScript `(bun|node, release|git <sha>|dev)`, Rust `(rust, …)`. The second line `-> <version> (bun, …)` the binary printed while the package shipped its JavaScript is gone since #172. The six `cli: --version` cases and `@bot --version` mask the runtime part (`VERSION_RUNTIME`), so they prove the version, not the banner; `cli: --version is answered by the binary` checks the Rust banner exactly. The different runtime is by design (rustify docs/npm-distribution.md, `Report the runtime in --version`)."
 
 # Updater review only. The hybrid release tagged v2.6.1 (d8c2fb7)
-# predates the guard. PR #173 at d98cb127 includes it in the hybrid
-# package. PR #172 at 6f176fc proposes a native package without the guard.
-# Local merge 7c6fe5f retains the guard in a native package. The next
-# commit, 59e3231, changes only the workflow and scripts/test-packed.mjs.
-# Its package check compares both scripts in the npm tarball with their source files.
+# predates the guard. PR #173 merged at 420eb19f with the same tree
+# as d98cb127. Merge 07a8608 carries the guard into the native package.
+# Its tree matches 7c6fe5f. Commit ac95a27 removes the warning-only
+# exception for incomplete packages and matches the tree of 59e3231.
+# Only README.md changed after that, correcting the instructions for
+# Cargo updates and watcher restarts.
+# The package check compares both updater scripts in the tarball with
+# their source files. At ac95a27 type checking and all 78 tests in
+# tests/updates.test.ts passed on Linux x64 with Bun 1.4.0 and a
+# loopback registry.
 # The hybrid CLI calls the guard at ts/cli.ts:6001 and ts/cli.ts:9258.
 #
 # On Linux d98cb127 and 7c6fe5f each passed type checking, 78 tests in
@@ -1458,9 +1463,9 @@ ts = "ts/cli.ts:9277 guardedUpgrade; update-guard.mjs:369 guardedUpgrade; update
 rs = "rs/src/main.rs:291 upgrade_args; rs/src/main.rs:385 upgrade; rs/src/update_check.rs:206 upgrade"
 proof = "tests/parity/updates.test.ts cli: slack upgrade, the yargs way (help and usage errors only)"
 note = """
-Rust parses options, handles help and usage errors, filters settings and runs the JavaScript updater with Node or Bun. It returns 1 when the helper cannot run. The native rehearsal handles repeated options and `-w` using the last value of each option. In the hybrid CLI these forms can go back to TypeScript.
+Rust parses options, handles help and usage errors, filters settings and runs the JavaScript updater with Node or Bun. It returns 1 when the helper cannot run. The integrated CLI handles repeated options and `-w` using the last value of each option. In the hybrid CLI these forms can go back to TypeScript.
 `--check` reports the latest version. The updater omits npm sign-in variables when it starts a helper for `--check` or help. An install omits a sign-in variable also set by the project and names the omission on failure. The updater waits for a background install. For `latest` it rechecks the version on disk under the install lock. An explicit version can reinstall the current hybrid release.
-The rehearsal's Rust-only case `cli: slack upgrade --to with no value` checks exit 2 and the error text. One difference remains for the owner to review. The binary can leave a cache directory when it starts the JavaScript helper. In a checkout the TypeScript reference rejects that option in-process.
+The Rust-only case `cli: slack upgrade --to with no value` checks exit 2 and the error text. One difference remains for the owner to review. The binary can leave a cache directory when it starts the JavaScript helper. In a checkout the TypeScript reference rejects that option in-process.
 """
 
 [[feature]]
@@ -1468,7 +1473,7 @@ name = "Guard against losing a working slack command during an upgrade"
 status = "missing"
 ts = "update-guard.mjs:175 installNative; update-guard.mjs:248 nativeCheck; update-guard.mjs:342 guardedCheck; update-guard.mjs:393 upgradeHere; updates.mjs:1324 pinnedVersion"
 note = """
-The guard runs entirely in JavaScript. Rust selects `update-guard.mjs` when present and otherwise uses `updates.mjs` (rs/src/update_check.rs, `script_of`). In the local rehearsal, scripts/test-packed.mjs:34 checks both scripts in the unpacked tarball.
+The guard runs entirely in JavaScript. Rust selects `update-guard.mjs` when present and otherwise uses `updates.mjs` (rs/src/update_check.rs, `script_of`). In the integrated tree, scripts/test-packed.mjs checks both scripts in the unpacked tarball.
 Without a working native program, the hybrid updater skips a native-only release and explains how to get the platform package when available. Naming that exact version with `--to` overrides the refusal with a warning. With a working native program, the guard tries a native-only target in a separate directory before replacing the global copy. If the installed command fails to start, it attempts to restore the previous copy offline. After a rollback the user can retry with `slack upgrade`.
 Moving tags cannot change the inspected hybrid version passed to the installer. A manual trial that finds a hybrid package pins that version too. If the background trial finds a hybrid package for a native-only manifest, the updater records a failure. tests/updates.test.ts covers these paths, startup timing and rollback. tests/parity/updates.test.ts also exercises rollback from both the binary's background check and `slack upgrade`.
 """
